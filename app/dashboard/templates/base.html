@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{% block title %}Interview Prep{% endblock %}</title>
+  <meta name="theme-color" content="#0f1115" />
+  <link rel="stylesheet" href="/static/app.css" />
+  <script src="/static/htmx.min.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="nav">
+    <a href="/" class="brand">InterviewPrep</a>
+    <div class="crumbs">
+      {% block crumbs %}{% endblock %}
+    </div>
+    <form class="nav-search" method="get" action="/search" role="search">
+      <input type="search" name="q" placeholder="Search questions..." value="{{ q or '' }}" aria-label="Search" />
+    </form>
+    <a class="btn btn-ghost" href="/mock">Mock</a>
+    <a class="btn btn-ghost" href="/progress">Progress</a>
+    <a class="btn btn-ghost" href="/bookmarks">Bookmarks</a>
+  </header>
+
+  <main id="main" class="main {% block main_class %}{% endblock %}">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

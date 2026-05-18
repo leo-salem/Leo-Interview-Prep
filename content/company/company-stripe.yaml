@@ -1,0 +1,515 @@
+section: company
+topic:
+  slug: company-stripe
+  name: Stripe - API Design, Payments, Reliability
+  description: Stripe's practical-engineering interview style, the integration and debugging rounds, and the technical themes (idempotency, API versioning, online migrations, webhook reliability) that come up in payment-systems interviews.
+  sort_order: 30
+
+resources:
+  - title: Stripe Engineering Blog
+    url: https://stripe.com/blog/engineering
+    description: Stripe's engineering blog. Posts on Ruby/Sorbet, Rails monolith scaling, machine learning for fraud, distributed systems, and payment infra.
+  - title: Stripe - APIs as infrastructure - future-proofing Stripe with versioning
+    url: https://stripe.com/blog/api-versioning
+    description: Brandur Leach's deep post on how Stripe versions its API, ships breaking changes safely, and runs request/response transformers per version.
+  - title: Stripe - Designing robust and predictable APIs with idempotency
+    url: https://stripe.com/blog/idempotency
+    description: Brandur Leach on the Idempotency-Key header, recovery points, atomic phases, and how Stripe makes retries safe.
+  - title: Stripe - Online migrations at scale
+    url: https://stripe.com/blog/online-migrations
+    description: Jacqueline Xu's four-step migration playbook (dual-writing, backfill, dual-reading, removal) for zero-downtime schema changes.
+  - title: Stripe Engineering jobs
+    url: https://stripe.com/jobs/teams/engineering
+    description: Stripe's engineering team values and what they hire for.
+  - title: Interviewing.io blog
+    url: https://www.interviewing.io/blog
+    description: Aline Lerner's collection of interview reports and analysis; Stripe-style integration and debugging rounds are widely discussed.
+
+questions:
+  - slug: stripe-interview-style-overview
+    title: What's special about Stripe interviews?
+    difficulty: medium
+    frequency: high
+    tags: [stripe, interview-style]
+    source_repo: interviewing-io
+    source_url: https://www.interviewing.io/blog
+    source_section: Stripe interview process write-ups
+    body: |
+      Stripe deliberately avoids the abstract whiteboard
+      algorithm round and instead tests skills closer to
+      what an engineer actually does day to day at a
+      payments company. What rounds should you expect and
+      how is it different from FAANG?
+    answer:
+      hint: Less LeetCode gotcha, more "build a thing that works end-to-end with error handling, retries and idempotency."
+      brief: |
+        Stripe runs a practical, real-world engineering loop:
+
+        - Integration round - given an API spec, you build
+          a small client end-to-end against a mock Stripe-
+          like API. Real-world coding: HTTP, retries,
+          idempotency, structured errors.
+        - Debugging round - you are dropped into a broken
+          codebase and have to find and fix the bug live.
+          Tests your reading speed, hypothesis discipline
+          and tooling fluency.
+        - System design - concrete payments-flavored
+          prompts (idempotent payment APIs, ledgers,
+          exactly-once webhooks, reconciliation jobs).
+        - Behavioral - values-aligned ("an opinion you've
+          changed", "a time you were wrong").
+
+        Prep: build a small backend that talks to an
+        external HTTP API with timeouts, retries with
+        backoff, idempotency keys, signed webhooks and a
+        ledger. That mock project covers ~80% of Stripe's
+        signal surface.
+      common_mistakes: |
+        - Treating it like a LeetCode loop and grinding
+          medium graph problems instead of practicing
+          real HTTP/retry/idempotency code.
+        - Skipping error handling in the integration round
+          because "it works on the happy path."
+        - Defending a buggy hypothesis in the debugging
+          round instead of going back to the data.
+      related_concepts: [integration-interview, debugging-interview, idempotency, webhooks]
+    follow_ups:
+      - How is the integration round scored?
+      - Can I use any language in the integration round?
+      - How long is the loop end-to-end?
+
+  - slug: stripe-engineering-culture
+    title: What is Stripe's engineering culture and how does it show up in interviews?
+    difficulty: easy
+    frequency: high
+    tags: [stripe, culture]
+    source_repo: stripe-engineering
+    source_url: https://stripe.com/jobs/teams/engineering
+    source_section: Engineering team values
+    body: |
+      Stripe describes itself as builders of "economic
+      infrastructure for the internet." What does that
+      translate to in day-to-day engineering values, and
+      what behaviors do interviewers reward?
+    answer:
+      hint: Operational rigor, writing, "trusted by default", micro-pragmatism over micro-correctness.
+      brief: |
+        Recurring themes from Stripe's engineering writing
+        and careers material:
+
+        - Operational rigor - payments fail in ways that
+          cost real money. Engineers are expected to think
+          about failure modes, retries, idempotency,
+          observability and reconciliation from day one.
+        - Writing matters - Stripe is famously document-
+          heavy. Design docs, RFCs, postmortems and
+          internal essays carry decisions; engineers who
+          can write clearly get leverage.
+        - Pragmatism over purity - the codebase has a
+          large Ruby monolith ("Stripe's monolith") and
+          they ship breaking changes safely via API
+          versioning rather than chasing architectural
+          fashion.
+        - Customer-developer obsession - Stripe's
+          customers are developers; API ergonomics and
+          documentation quality are first-class.
+
+        In interviews this shows up as: interviewers want
+        you to talk about failure modes proactively, write
+        clean code with thoughtful error handling and
+        comment your reasoning rather than just shipping
+        green tests.
+      common_mistakes: |
+        - Ignoring developer-experience signals (bad error
+          messages, no docstrings, no example usage).
+        - Designing only the happy path in system design.
+        - Treating writing/communication as a "soft" skill
+          when it is core signal at Stripe.
+      related_concepts: [developer-experience, design-docs, operational-rigor]
+    follow_ups:
+      - How important is Ruby at Stripe today?
+      - Do they have a strict design-doc process?
+
+  - slug: stripe-tech-idempotency
+    title: Why does Stripe care so much about idempotency, and how does the Idempotency-Key header work?
+    difficulty: medium
+    frequency: high
+    tags: [stripe, tech, payments, idempotency]
+    source_repo: stripe-engineering
+    source_url: https://stripe.com/blog/idempotency
+    source_section: Designing robust and predictable APIs with idempotency
+    related_to: ["system-design/idempotency/stripe-idempotency-key-header", "system-design/idempotency/idempotency-token-format"]
+    body: |
+      Stripe's POST endpoints accept an Idempotency-Key
+      header and guarantee that retrying the same key
+      produces the same outcome. Why is this such a load-
+      bearing piece of Stripe's API contract?
+    answer:
+      hint: Network failures are inherent in payments; double-charging is unacceptable; the client cannot tell apart a lost request from a lost response.
+      brief: |
+        Canonical idempotency treatment lives under
+        system-design/idempotency. Stripe-specific notes:
+
+        - Stripe builds its mutating API around the
+          Idempotency-Key header because payment retries
+          are inherent (TCP resets, mobile networks,
+          client crashes) and double-charging is
+          unacceptable.
+        - The server stores the request body's hash and
+          the response keyed by (account_id,
+          idempotency_key); replays return the cached
+          response.
+        - Stripe uses "recovery points" / atomic phases
+          internally so a partially-completed request can
+          resume from where it failed rather than re-doing
+          side effects.
+        - Keys typically live ~24 hours; clients should
+          generate a UUIDv4 per logical operation, not per
+          HTTP attempt.
+      related_concepts: [idempotency-key, atomic-phases, recovery-points, exactly-once]
+    follow_ups:
+      - What happens if you send the same key with a different body?
+      - How long does Stripe retain idempotency keys?
+
+  - slug: stripe-tech-api-versioning
+    title: How does Stripe version its API and ship breaking changes without breaking customers?
+    difficulty: hard
+    frequency: medium
+    tags: [stripe, tech, api-design]
+    source_repo: stripe-engineering
+    source_url: https://stripe.com/blog/api-versioning
+    source_section: APIs as infrastructure - future-proofing Stripe with versioning
+    related_to: ["system-design/rest-vs-graphql/graphql-versioning-vs-rest"]
+    body: |
+      Stripe has shipped many breaking API changes since
+      2011 without forcing customers to migrate. Their
+      versioning scheme uses date-stamped versions and
+      per-version request/response transformers. How does
+      it work?
+    answer:
+      hint: Each account is pinned to an API version; transformers translate between versions on the way in and out; canonical objects live in the newest shape.
+      brief: |
+        Stripe's versioning model:
+
+        - Every account is pinned to a specific API
+          version (e.g. 2022-11-15). Requests can override
+          via the Stripe-Version header.
+        - Internally, all business logic operates on the
+          NEWEST version of objects. There is one source
+          of truth.
+        - Versioned request transformers translate
+          incoming old-version requests into the latest
+          shape; versioned response transformers translate
+          outgoing responses back to whatever version the
+          caller is on.
+        - Each breaking change is captured as a small,
+          composable transformer plus a changelog entry.
+          Engineers do not maintain N parallel code paths
+          for N versions.
+        - Customers can upgrade explicitly via the Stripe
+          dashboard; older versions are supported almost
+          indefinitely.
+
+        Tradeoff: huge engineering investment in the
+        transformer infrastructure, paid back by never
+        breaking the integration of millions of merchants.
+      common_mistakes: |
+        - Confusing it with URL-path versioning (/v1, /v2)
+          - Stripe uses a header + per-account pin.
+        - Assuming the codebase has parallel implementations
+          per version - it does not.
+      tradeoffs: |
+        Build cost is real (every breaking change requires
+        a transformer pair, tests, docs) but the
+        alternative - forcing merchants to migrate on
+        Stripe's schedule - would damage trust permanently.
+      related_concepts: [api-versioning, request-transformers, backwards-compatibility, monolith]
+    follow_ups:
+      - How does Stripe deprecate fields without breaking old versions?
+      - Why not URL-path versioning?
+
+  - slug: stripe-tech-online-migrations
+    title: How does Stripe perform online database migrations with zero downtime?
+    difficulty: hard
+    frequency: medium
+    tags: [stripe, tech, migrations, distributed-systems]
+    source_repo: stripe-engineering
+    source_url: https://stripe.com/blog/online-migrations
+    source_section: Online migrations at scale
+    related_to: ["system-design/database-sharding/resharding-pain"]
+    body: |
+      Migrating a hot table that backs payment processing
+      cannot have a maintenance window. Stripe documented
+      a four-step pattern for online migrations. What is
+      it and why does each step exist?
+    answer:
+      hint: Dual-write, backfill, dual-read with comparison, remove the old path. Each step is reversible.
+      brief: |
+        Stripe's four-step online migration playbook:
+
+        1. Dual-write - every new write goes to BOTH the
+           old and new schema/table. New writes are now
+           consistent across both stores.
+        2. Backfill - copy historical rows from old to
+           new. Done in idempotent batches with progress
+           tracking. The two stores now agree on past data
+           too.
+        3. Dual-read with comparison - reads return the
+           OLD answer to the user but also read from the
+           NEW path and compare; mismatches log loudly
+           without affecting customers. This is the
+           verification phase.
+        4. Cut over - promote new reads, then remove the
+           old write path and finally drop the old store.
+
+        Why each step matters: every step is independently
+        reversible; you can sit at any phase as long as
+        you want; the comparison step is the one that
+        catches schema bugs without harming customers.
+      common_mistakes: |
+        - Skipping the comparison step ("we'll just cut
+          over") - this is where most data loss happens.
+        - Backfilling non-idempotently so re-running a
+          batch corrupts data.
+        - Not throttling backfills against production load.
+      tradeoffs: |
+        The pattern is slow (weeks for big tables) and
+        engineering-heavy. The alternative - a maintenance
+        window - is unavailable for a 24x7 payments API.
+      related_concepts: [dual-writes, backfill, shadow-reads, zero-downtime-migration]
+    follow_ups:
+      - How do you handle a backfill that hits a bug halfway through?
+      - How do you detect drift after cutover?
+
+  - slug: stripe-tech-webhook-reliability
+    title: How would you design a webhook delivery system that retries safely without double-firing the customer?
+    difficulty: medium
+    frequency: high
+    tags: [stripe, tech, webhooks, reliability]
+    source_repo: stripe-engineering
+    source_url: https://stripe.com/blog/engineering
+    source_section: Webhook delivery
+    related_to: ["system-design/webhooks/stripe-webhook-signature-verification", "system-design/webhooks/webhook-retry-semantics", "system-design/webhooks/idempotent-webhook-handlers"]
+    body: |
+      Stripe delivers webhooks to merchants for events
+      like charge.succeeded. The customer endpoint might
+      be slow, down, or might 200 then crash. How do you
+      design the producer side?
+    answer:
+      hint: Treat webhook delivery as at-least-once over an event queue with signed payloads, exponential backoff, an event id and a dead-letter inspection UI.
+      brief: |
+        Canonical webhook design lives under
+        system-design/webhooks. Stripe-specific points
+        that come up in interviews:
+
+        - Every event has a stable event_id; merchants are
+          expected to dedupe by it (idempotency on the
+          consumer side).
+        - Payloads are signed with HMAC-SHA256 using a
+          per-endpoint signing secret; merchants verify
+          the Stripe-Signature header before trusting the
+          body.
+        - Producer retries with exponential backoff for
+          up to ~3 days on non-2xx. After exhaustion the
+          event lands in a dashboard inspection queue, not
+          a silent drop.
+        - Delivery is at-least-once; ordering is NOT
+          guaranteed - merchants must use updated_at /
+          version fields rather than assuming arrival
+          order.
+      related_concepts: [at-least-once, signed-payloads, dead-letter-queue, event-ordering]
+    follow_ups:
+      - What stops a malicious actor from forging webhooks?
+      - How long should the consumer endpoint take to respond?
+
+  - slug: stripe-behavioral-opinion-changed
+    title: "Stripe behavioral - tell me about an engineering opinion you've changed."
+    difficulty: medium
+    frequency: high
+    tags: [stripe, behavioral]
+    source_repo: interviewing-io
+    source_url: https://www.interviewing.io/blog
+    source_section: Stripe behavioral interview patterns
+    body: |
+      One of Stripe's signature behavioral prompts.
+      Tests intellectual honesty and "strong opinions,
+      loosely held." How do you answer it well?
+    answer:
+      hint: Pick a real technical opinion you held strongly, the new data that changed it, what you did differently afterward.
+      brief: |
+        A strong answer has four parts:
+
+        1. The opinion - specific and technical (e.g. "I
+           used to think microservices were the right
+           default for any team over 5 people").
+        2. Why you held it - the evidence/experience that
+           grounded it.
+        3. The disconfirming experience - a concrete
+           project, postmortem, or piece of writing that
+           changed your mind, with details.
+        4. What you do differently now - the lasting
+           behavior change.
+
+        Anti-patterns: "I used to think X but then I read
+        a book" (no skin in the game), or picking an
+        opinion no engineer would hold to begin with
+        ("I used to think tests were optional").
+
+        Stripe's culture rewards public revision of
+        beliefs based on evidence - this question is
+        directly probing for that.
+      common_mistakes: |
+        - Picking a too-shallow opinion.
+        - No concrete moment of change.
+        - No lasting behavior change.
+      related_concepts: [intellectual-honesty, strong-opinions-loosely-held, postmortem-mindset]
+    follow_ups:
+      - What was the cost of being wrong before you changed your mind?
+      - What opinion do you currently hold weakly?
+
+  - slug: stripe-behavioral-customer-trust
+    title: "Stripe behavioral - tell me about a time you protected a customer from a mistake."
+    difficulty: medium
+    frequency: medium
+    tags: [stripe, behavioral, customer-obsession]
+    source_repo: stripe-engineering
+    source_url: https://stripe.com/jobs/teams/engineering
+    source_section: Engineering values
+    body: |
+      Stripe processes money; an engineering mistake can
+      cost customers real revenue. They look for engineers
+      who treat customer outcomes as their personal
+      problem. How do you answer this?
+    answer:
+      hint: Concrete moment where you caught or prevented harm to a user, the action you personally took, and the structural fix you put in place after.
+      brief: |
+        STAR pattern that lands:
+
+        - S: a specific moment where a customer was about
+          to be harmed (data loss, double-charge, broken
+          integration after a release).
+        - T: why YOU - what was your role and why was
+          this yours to fix?
+        - A: the immediate mitigation (rollback, manual
+          refund, communication to the customer) AND the
+          structural fix (test, alert, runbook, design
+          change).
+        - R: measurable outcome (refund issued in N
+          minutes, alert prevented recurrence N times
+          since).
+
+        The two things Stripe looks for: you treated the
+        customer outcome as your problem (not "another
+        team's bug"), and you made the fix LAST beyond
+        the incident.
+      related_concepts: [customer-obsession, incident-response, structural-fix]
+    follow_ups:
+      - What was the post-incident process you ran?
+      - What would you do differently next time?
+
+  - slug: stripe-followup-payment-reconciliation
+    title: "Stripe follow-up - how would you reconcile your ledger with the bank?"
+    difficulty: hard
+    frequency: medium
+    tags: [stripe, tech, payments, ledger]
+    source_repo: stripe-engineering
+    source_url: https://stripe.com/blog/engineering
+    source_section: Ledger and reconciliation engineering
+    related_to: ["system-design/batch-vs-stream/lambda-vs-kappa-architecture"]
+    body: |
+      A common Stripe system-design follow-up: you have a
+      ledger of charges/refunds/transfers; the bank gives
+      you a daily settlement file. How do you build
+      reconciliation that catches discrepancies without
+      false alarms?
+    answer:
+      hint: Treat the bank file as the source of truth for cash, your ledger as the source of truth for intent; reconcile per-day, surface deltas, never auto-mutate without human approval.
+      brief: |
+        Sketch:
+
+        - Ingest the bank settlement file (CSV/JSON)
+          nightly into an immutable raw table.
+        - Join bank rows to internal ledger entries on a
+          stable correlation id (the charge id you sent
+          to the processor).
+        - Produce three buckets: matched, unmatched-on-
+          bank-side, unmatched-on-ledger-side.
+        - For matched rows, compare amounts and currency;
+          flag mismatches.
+        - Surface all three buckets in a reconciliation
+          dashboard with workflow states (open,
+          investigating, resolved).
+        - NEVER auto-mutate the ledger from a reconciliation
+          discrepancy - human approval required, with an
+          audit trail.
+        - Backfill rules: cutoff dates, late-arriving
+          transactions, currency-conversion windows.
+
+        Failure modes interviewers probe: duplicate bank
+        files, partial files, late-arriving rows
+        (T+2 settlement), currency rounding,
+        multi-currency netting.
+      tradeoffs: |
+        Stream vs batch: most reconciliation is daily
+        batch because settlement files arrive that way;
+        the system can be near-real-time only for events
+        Stripe controls end-to-end.
+      related_concepts: [ledger, settlement, double-entry-accounting, reconciliation]
+    follow_ups:
+      - What if the bank file is partial or duplicated?
+      - How do you reconcile across multiple processors?
+
+  - slug: stripe-curveball-debugging-failed-charge
+    title: "Stripe curveball - here is a real codebase; this charge keeps failing. Debug it."
+    difficulty: hard
+    frequency: medium
+    tags: [stripe, debugging, surprise]
+    source_repo: interviewing-io
+    source_url: https://www.interviewing.io/blog
+    source_section: Stripe debugging round reports
+    body: |
+      The signature Stripe debugging round: a small
+      service that integrates with a mock Stripe API has
+      a bug - charges intermittently fail or double-fire.
+      You have ~45 minutes, the test suite, and your
+      editor. What's the playbook?
+    answer:
+      hint: Reproduce first, then read the logs/tests for hypotheses, then form-test-iterate. Talk constantly. Don't pattern-match - look at the actual data.
+      brief: |
+        Playbook for the debugging round:
+
+        1. Reproduce - run the failing test or hit the
+           failing endpoint locally. Confirm you see the
+           reported symptom yourself. Surprisingly many
+           candidates skip this and debug a phantom.
+        2. Read the data, not the code first - what does
+           the log/response/database actually show? Is the
+           failure consistent or intermittent? Does the
+           same input always produce the same output?
+        3. Form a hypothesis OUT LOUD. "I think the bug
+           is X because Y." This lets the interviewer
+           steer you and scores communication.
+        4. Test the hypothesis with the cheapest possible
+           experiment (a print, a unit test, a curl).
+        5. If wrong, drop the hypothesis - DO NOT defend
+           it. Restate from the data.
+        6. When you find it: fix it, add a regression
+           test, mention what guardrail would have caught
+           it earlier (linter, type, observability,
+           contract test).
+
+        Common bug archetypes in Stripe-style debugging
+        rounds: missing idempotency key on retry, wrong
+        timezone in scheduled job, currency stored as
+        float, race condition between webhook and API
+        write, signature verification using the wrong
+        secret.
+      common_mistakes: |
+        - Reading the whole codebase before reproducing.
+        - Falling in love with the first hypothesis.
+        - Going silent.
+        - Fixing only the symptom; not adding a test.
+      related_concepts: [debugging-methodology, hypothesis-testing, regression-test, observability]
+    follow_ups:
+      - What would you add to the codebase to catch this in CI?
+      - What's the smallest change you can ship safely?

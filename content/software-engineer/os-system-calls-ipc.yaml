@@ -1,0 +1,398 @@
+section: software-engineer
+topic:
+  slug: os-system-calls-ipc
+  name: OS - System Calls & IPC
+  description: User/kernel mode transitions, syscall cost, pipes, FIFOs, shared memory, message queues, Unix domain sockets, signals.
+  sort_order: 40
+
+resources:
+  - title: "System call - Wikipedia"
+    url: https://en.wikipedia.org/wiki/System_call
+    description: What syscalls are, how they cross into the kernel, common Unix syscalls.
+  - title: "Inter-process communication - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Inter-process_communication
+    description: Survey of IPC mechanisms - pipes, FIFOs, queues, shared memory, sockets, signals.
+  - title: "Pipeline (Unix) - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Pipeline_(Unix)
+    description: How Unix pipelines connect stdout to stdin, kernel buffering.
+
+questions:
+  - slug: what-is-syscall
+    title: What is a system call, and what makes it different from a regular function call?
+    difficulty: easy
+    frequency: high
+    tags: [syscall, kernel, fundamentals]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/System_call
+    source_section: "Overview"
+    body: |
+      When your program calls `printf("hello\n")`, somewhere underneath
+      there's a system call. What is a system call, and how is it
+      different from any other function call?
+    answer:
+      hint: It crosses the user/kernel privilege boundary via a controlled trap.
+      brief: |
+        A system call is "the programmatic way in which a computer
+        program requests a service from the operating system on which
+        it is executed." Things only the kernel can do - read a file,
+        send bytes on a socket, allocate memory pages, create a
+        process - all go through syscalls.
+
+        Unlike a regular function call (a `CALL` instruction within
+        the same privilege level), a syscall changes CPU privilege.
+        Wikipedia: "an interrupt automatically puts the CPU into some
+        elevated privilege level and then passes control to the kernel,
+        which determines whether the calling program should be granted
+        the requested service." User code cannot just jump into kernel
+        code - it has to go through a controlled trap (software
+        interrupt or dedicated instruction).
+      deep: |
+        On x86_64, the modern instructions for syscalls are SYSCALL/
+        SYSRET (AMD) and SYSENTER/SYSEXIT (Intel). They are "designed
+        to quickly transfer control to the kernel for a system call
+        without the overhead of an interrupt." The kernel's syscall
+        dispatcher reads the syscall number from a register (rax on
+        Linux x86_64), looks up the handler in the syscall table, and
+        invokes it.
+
+        Common Unix syscalls: `open`, `read`, `write`, `close`, `wait`,
+        `exec`, `fork`, `exit`, `kill`, `mmap`, `socket`, `bind`,
+        `accept`. The Linux kernel has ~400 syscalls.
+
+        Some apparent syscalls actually run entirely in userspace via
+        the vDSO (virtual dynamic shared object) - `gettimeofday` and
+        `clock_gettime` typically read a kernel-maintained timestamp
+        from a shared page without trapping, saving the syscall cost
+        on a hot operation.
+      related_concepts: [user-vs-kernel-mode, vdso, libc, trap]
+    follow_ups:
+      - What's the vDSO and which syscalls live there?
+      - How does libc relate to syscalls?
+
+  - slug: user-kernel-transition-cost
+    title: Why does crossing user-to-kernel mode cost real cycles?
+    difficulty: medium
+    frequency: high
+    tags: [syscall, performance, kernel]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/System_call
+    source_section: "Implementation"
+    body: |
+      "Just" trapping into the kernel and returning sounds cheap. Why do
+      performance-sensitive systems obsess over reducing syscall counts?
+    answer:
+      hint: Privilege switch + register save/restore + KPTI page-table swap + post-call TLB cold start.
+      brief: |
+        Each syscall involves:
+
+        1. The CPU switches privilege level (ring 3 -> ring 0 on x86).
+        2. Save user-space register state.
+        3. Switch to the kernel stack.
+        4. With KPTI (Spectre/Meltdown mitigations), swap the page
+           table to the kernel's separate copy - that costs a CR3
+           reload and partial TLB invalidation.
+        5. Run the kernel handler.
+        6. Restore user state, switch back to ring 3.
+
+        Direct cost without mitigations is roughly 100-300 cycles per
+        syscall. With KPTI on Intel it became 500-1000+ cycles,
+        producing the famous 5-30% slowdown for syscall-heavy
+        workloads (Postgres, Redis, network servers) after the 2018
+        patches.
+      deep: |
+        Mitigations from the userspace side:
+
+        - Batch syscalls: `sendmmsg`/`recvmmsg` for sending/receiving
+          multiple packets in one call; `readv`/`writev` (vectored
+          I/O) for scatter/gather.
+        - io_uring (Linux 5.1+): a shared ring buffer between user
+          and kernel for queueing I/O without a syscall per op.
+        - vDSO: time and CPU-id reads stay in userspace.
+        - Userspace networking (DPDK, AF_XDP): the application takes
+          over from the kernel for the data path entirely.
+
+        For comparison: a function call is ~1-5 cycles; an L1 cache
+        hit is ~4 cycles; an L3 miss to DRAM is ~100-300 cycles. So
+        a syscall is comparable to a single DRAM access - which is
+        also why doing a thousand of them in a hot loop matters.
+      related_concepts: [io-uring, kpti, vdso, spectre]
+
+  - slug: anonymous-pipes
+    title: How does an anonymous pipe work?
+    difficulty: easy
+    frequency: high
+    tags: [ipc, pipe, unix]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Pipeline_(Unix)
+    source_section: "Implementation"
+    body: |
+      You type `ls | grep foo` in a shell. What's happening at the OS
+      level?
+    answer:
+      hint: A kernel-buffered FIFO between two file descriptors; one process's stdout becomes another's stdin.
+      brief: |
+        An anonymous pipe is a unidirectional kernel-buffered byte
+        stream with two file descriptors - the read end and the write
+        end. The `pipe()` syscall creates the pair; one process writes
+        to fd[1], another reads from fd[0].
+
+        In a shell pipeline, the shell `pipe()`s, then `fork()`s twice.
+        The first child's stdout is `dup2`'d to the pipe's write end
+        and it `exec`s `ls`. The second child's stdin is `dup2`'d to
+        the read end and it `exec`s `grep`. As the article puts it,
+        the `|` "tells the shell to connect the standard output of the
+        command on the left to the standard input of the command on
+        the right by an inter-process communication mechanism called
+        an (anonymous) pipe."
+
+        On Linux the pipe buffer is "16 pages, equivalent to 65,536
+        bytes (64 KiB) on most systems." Once full, writers block.
+      deep: |
+        Properties:
+
+        - Unidirectional: need a second pipe for bidirectional
+          communication.
+        - Anonymous: no name in the filesystem; only inheritable via
+          fork(). That's why pipes work between parent/child but not
+          between unrelated processes.
+        - Atomic writes: writes of up to PIPE_BUF (4096 bytes on
+          Linux) are guaranteed atomic - no interleaving.
+        - Backpressure: writer blocks on full, reader blocks on
+          empty. SIGPIPE if you write to a pipe with no readers.
+      related_concepts: [fifo, fork, dup2, sigpipe]
+    follow_ups:
+      - What happens if the reader closes the pipe while the writer is still writing?
+      - How does the shell wire pipelines using dup2?
+
+  - slug: named-pipe-fifo
+    title: What is a named pipe (FIFO), and how does it differ from an anonymous pipe?
+    difficulty: medium
+    frequency: medium
+    tags: [ipc, fifo, named-pipe]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Pipeline_(Unix)
+    source_section: "Named pipes"
+    body: |
+      You want two unrelated processes (not in a parent/child
+      relationship) to communicate via a pipe. What do you reach for?
+    answer:
+      hint: Named pipe (FIFO) - a pipe with a filesystem name created by mkfifo.
+      brief: |
+        A named pipe, also called a FIFO, is a pipe "named by making
+        it a file" - it has a filename in the filesystem and "remains
+        after the processes are completed." Created with `mkfifo
+        myfifo` (or the `mkfifo()` syscall).
+
+        Any process that can `open()` the file can read or write the
+        pipe, so unrelated processes can communicate. The semantics
+        are otherwise the same as an anonymous pipe: byte stream,
+        kernel-buffered, backpressure on full/empty.
+      deep: |
+        Use cases:
+
+        - Quick scripted IPC between unrelated processes (logger ->
+          consumer).
+        - The classic "named pipe trick" - run a command and capture
+          its progress in another terminal by writing to a FIFO.
+        - Backup pipelines: `mkfifo /tmp/backup; tar > /tmp/backup &;
+          gzip < /tmp/backup > out.tgz` (mostly historical now).
+
+        Notes:
+        - The file in the directory is just a marker; the bytes
+          aren't stored on disk, only in the kernel buffer.
+        - `open()` for read blocks until a writer opens it (and
+          vice versa), unless O_NONBLOCK.
+        - More modern alternatives for unrelated-process IPC: Unix
+          domain sockets (bidirectional, message-oriented option,
+          credentials passing).
+      related_concepts: [pipe, unix-socket, mkfifo]
+
+  - slug: shared-memory-ipc
+    title: How does shared-memory IPC work, and why is it the fastest?
+    difficulty: medium
+    frequency: medium
+    tags: [ipc, shared-memory, performance]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Inter-process_communication
+    source_section: "Approaches"
+    body: |
+      You measure that Postgres beats SQLite/network DBs for local
+      single-machine IPC by an order of magnitude. Shared memory is
+      part of why. How does it work?
+    answer:
+      hint: Map the same physical pages into both processes' address spaces. No copies, no syscalls per op.
+      brief: |
+        Shared memory IPC means "multiple processes are given access
+        to the same block of memory, which creates a shared buffer
+        for the processes to communicate." Implementations: POSIX
+        `shm_open` + `mmap`, System V `shmget/shmat`, or `mmap` of a
+        regular file with MAP_SHARED.
+
+        Once both processes have mapped the same physical pages, a
+        write by one is immediately visible to the other - no copy,
+        no syscall, no kernel involvement at all per access. That's
+        why "merging data from two processes can often incur
+        significantly higher costs compared to processing the same
+        data on a single thread, potentially by two or more orders
+        of magnitude" - and shared memory is the trick to claw most
+        of that back for local IPC.
+      deep: |
+        Cost: you need separate synchronization. The kernel doesn't
+        serialize accesses, so you must coordinate using semaphores
+        (System V or POSIX), futexes, or atomic operations in the
+        shared region. That makes shared memory the most complex IPC
+        to get right.
+
+        Real-world uses:
+        - Postgres shared buffers (the buffer pool is one big shared
+          memory segment all backends mmap).
+        - Chrome's renderer/IPC.
+        - High-frequency trading: cross-process queues backed by
+          shared memory + atomics, often lock-free.
+        - X11 shared memory extension (MIT-SHM) for fast pixmap
+          uploads.
+
+        Limits: only works on the same machine.
+      common_mistakes: |
+        - Forgetting synchronization - two processes writing the same
+          word race exactly like two threads do.
+        - Storing pointers in shared memory - the same physical address
+          may be mapped at different virtual addresses in each process.
+          Use offsets instead.
+      related_concepts: [mmap, semaphore, futex, postgres-shared-buffers]
+
+  - slug: unix-domain-sockets
+    title: When would you use a Unix domain socket instead of a TCP socket?
+    difficulty: medium
+    frequency: high
+    tags: [ipc, sockets, unix]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Inter-process_communication
+    source_section: "Sockets"
+    body: |
+      Docker, Postgres, MySQL all default to a Unix socket for local
+      connections, even though they support TCP. What's the advantage?
+    answer:
+      hint: Faster than localhost TCP, filesystem-permission protected, supports passing FDs.
+      brief: |
+        A Unix domain socket is "similar to an internet socket, but
+        all communication occurs within the kernel" - same socket()/
+        bind()/listen()/accept() API but with AF_UNIX and a filesystem
+        path instead of an IP/port.
+
+        Advantages over TCP/loopback:
+        - Faster: skips the TCP/IP stack (no checksums, no sequence
+          numbers, no congestion control, no port bind).
+        - Filesystem permissions: the socket file's mode controls who
+          can connect (no need for a TCP-level firewall).
+        - Credential passing: SCM_CREDENTIALS lets the receiver verify
+          the sender's UID/GID/PID.
+        - File-descriptor passing: SCM_RIGHTS lets one process hand
+          an open fd to another (used by browsers for sandbox
+          separation and by systemd for socket activation).
+      deep: |
+        Two modes: SOCK_STREAM (TCP-like, ordered byte stream) and
+        SOCK_DGRAM (UDP-like, message-oriented, preserves boundaries).
+
+        Used by:
+        - Docker daemon: `/var/run/docker.sock`.
+        - X11: `/tmp/.X11-unix/X0`.
+        - PostgreSQL: `/var/run/postgresql/.s.PGSQL.5432`.
+        - systemd activation: passes listening sockets to services.
+        - D-Bus.
+
+        Available on Windows 10+ as well.
+      related_concepts: [sockets, scm-rights, systemd-activation, docker-socket]
+
+  - slug: message-queues
+    title: What is a message queue (System V / POSIX), and when is it useful?
+    difficulty: medium
+    frequency: low
+    tags: [ipc, message-queue, posix]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Inter-process_communication
+    source_section: "Message queues"
+    body: |
+      Distinct from broker-based message queues (RabbitMQ, Kafka), the
+      kernel offers System V and POSIX message queues. What are they?
+    answer:
+      hint: Kernel-managed queues that "preserve message boundaries" (unlike pipes).
+      brief: |
+        Kernel message queues are "a data stream similar to a socket,
+        but which usually preserves message boundaries." Multiple
+        processes can read/write without a direct connection; messages
+        are tagged with a type/priority and queued by the kernel.
+
+        Two flavors:
+        - System V (`msgget`, `msgsnd`, `msgrcv`) - older, identified
+          by an integer key.
+        - POSIX (`mq_open`, `mq_send`, `mq_receive`) - newer,
+          identified by a name like `/myqueue`, supports priority,
+          message-boundary preserving, integrates with poll/epoll.
+
+        Use case: small structured messages with priority, where you
+        want the kernel to handle queuing (don't have to manage your
+        own buffer). Less common today than sockets or shared-memory
+        ring buffers, but still in some embedded and real-time
+        systems.
+      common_mistakes: |
+        - Confusing kernel message queues with broker queues
+          (RabbitMQ, Kafka, SQS) - completely different concept and
+          scope.
+      related_concepts: [pipe, unix-socket, sysv-ipc, posix]
+
+  - slug: signals
+    title: What is a Unix signal and what's tricky about handling one?
+    difficulty: medium
+    frequency: medium
+    tags: [ipc, signals, unix]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Inter-process_communication
+    source_section: "Signals"
+    body: |
+      You press Ctrl-C and your program exits. You send `kill -9`
+      and it dies instantly. What's actually happening, and why is
+      "signal handler" code so notoriously hard to write correctly?
+    answer:
+      hint: A kernel-delivered async interrupt to a process; handlers must be async-signal-safe.
+      brief: |
+        A signal is "a system message sent from one process to
+        another" (or from the kernel to a process), used for events
+        like Ctrl-C (SIGINT), process termination (SIGTERM/SIGKILL),
+        segfault (SIGSEGV), child death (SIGCHLD), and many more.
+
+        Sending: `kill(pid, signo)` or the `kill` command. Delivery:
+        the kernel sets a pending bit and, when the process next runs,
+        either invokes a registered signal handler or applies the
+        default disposition (often terminate). SIGKILL and SIGSTOP
+        cannot be caught or ignored.
+
+        The trickiness: signal handlers run asynchronously, possibly
+        in the middle of any other code (including malloc, printf,
+        etc.). Most libc functions are NOT "async-signal-safe" - you
+        cannot safely call them from a handler. The safe set is
+        small: write, _exit, signal, sigaction, and a few others.
+        Listed in `man 7 signal-safety`.
+      deep: |
+        Patterns to escape the trap:
+
+        - Self-pipe trick: handler writes one byte to a pipe; main
+          event loop reads from the pipe and reacts. The handler
+          itself does almost nothing.
+        - signalfd (Linux): convert signal delivery into a file
+          descriptor you can read in an event loop.
+        - sigwait + dedicated signal-handling thread: synchronously
+          wait for signals; no async surprise.
+
+        Common bugs:
+        - Calling printf in a handler (not async-signal-safe;
+          can deadlock if it interrupted another printf holding the
+          stdio lock).
+        - Using setjmp/longjmp out of a handler in a thread that was
+          deep in a libc call.
+        - Forgetting that errno needs save/restore in the handler if
+          you call any syscall.
+      related_concepts: [async-signal-safety, signalfd, sigchld, self-pipe-trick]
+    follow_ups:
+      - What's the self-pipe trick and what does it solve?
+      - Why can't you call malloc from a signal handler?

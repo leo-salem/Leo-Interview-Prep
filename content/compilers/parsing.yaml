@@ -1,0 +1,465 @@
+section: compilers
+topic:
+  slug: parsing
+  name: Parsing
+  description: CFGs, ambiguity, LL vs LR vs LALR vs PEG, recursive descent, Pratt parsing, shift-reduce conflicts, error recovery.
+  sort_order: 30
+
+resources:
+  - title: "Wikipedia - Parsing"
+    url: https://en.wikipedia.org/wiki/Parsing
+    description: Top-down vs bottom-up, parse trees, LL vs LR overview.
+  - title: "Wikipedia - Recursive descent parser"
+    url: https://en.wikipedia.org/wiki/Recursive_descent_parser
+    description: Hand-written predictive parsers, LL(k) limits, left recursion.
+  - title: "Wikipedia - LR parser"
+    url: https://en.wikipedia.org/wiki/LR_parser
+    description: Bottom-up parsing, shift/reduce, LR(0)/SLR/LALR/LR(1), Knuth's invention.
+  - title: "Wikipedia - LL parser"
+    url: https://en.wikipedia.org/wiki/LL_parser
+    description: Top-down parsing, FIRST/FOLLOW sets, left-recursion problem.
+  - title: "Wikipedia - Parsing expression grammar"
+    url: https://en.wikipedia.org/wiki/Parsing_expression_grammar
+    description: PEGs, ordered choice, packrat parsing, no ambiguity.
+  - title: "Wikipedia - Pratt parser"
+    url: https://en.wikipedia.org/wiki/Pratt_parser
+    description: Vaughan Pratt's 1973 top-down operator-precedence parsing.
+
+questions:
+  - slug: what-is-a-cfg
+    title: What is a context-free grammar and why do parsers care?
+    difficulty: easy
+    frequency: high
+    tags: [cfg, grammars, fundamentals]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Parsing
+    source_section: "Parsing - Computer languages"
+    body: |
+      Parser theory starts from CFGs. Define one in plain terms,
+      explain why programming languages are usually specified with
+      CFGs, and explain Wikipedia's caveat about their expressive
+      limits.
+    answer:
+      hint: Rules of the form A -> something, where the left side is a single non-terminal.
+      brief: |
+        A context-free grammar describes a language with rewriting
+        rules where each rule has a single non-terminal on the left
+        and any mix of terminals and non-terminals on the right.
+        "Context-free" means the rule applies regardless of what
+        surrounds the non-terminal being rewritten.
+
+        Wikipedia points out that "programming languages tend to be
+        specified in terms of a deterministic context-free grammar
+        because fast and efficient parsers can be written for them."
+        But it warns: "Context-free grammars are limited in the
+        extent to which they can express all of the requirements of
+        a language." Things like "this variable must be declared
+        before use" or "argument count must match parameter count"
+        are usually not encodable in the CFG and get pushed into
+        semantic analysis.
+      related_concepts: [bnf, ebnf, semantic-analysis]
+    follow_ups:
+      - What is a context-sensitive grammar, and why don't we use them?
+
+  - slug: ambiguity-in-grammars
+    title: What is grammar ambiguity and why is it a problem?
+    difficulty: medium
+    frequency: high
+    tags: [ambiguity, dangling-else]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Parsing
+    source_section: "Parsing - Overview of process"
+    body: |
+      The classic dangling-else statement `if (a) if (b) x else y` has
+      two valid parse trees. Why is that bad, and what are the usual
+      ways languages resolve such ambiguities?
+    answer:
+      hint: Two trees mean two meanings; resolve with grammar rewrites or precedence rules.
+      brief: |
+        A grammar is ambiguous if the same input string has more
+        than one valid parse tree. Wikipedia notes some parsing
+        algorithms even produce a "parse forest" rather than a
+        single tree when this happens. For programming languages
+        that is unacceptable because two parse trees imply two
+        possible meanings - the compiler would not know which to
+        execute.
+
+        Common fixes: rewrite the grammar so only one parse is
+        possible (the dangling `else` is usually defined to bind to
+        the nearest `if`); attach explicit precedence and
+        associativity declarations to operators (yacc/bison style);
+        or pick a parsing formalism like PEG where the choice
+        operator is ordered and ambiguity cannot arise.
+      related_concepts: [dangling-else, precedence, peg]
+    follow_ups:
+      - How does PEG side-step ambiguity by construction?
+
+  - slug: parse-tree-vs-ast
+    title: Parse tree vs AST - what is the difference and why do we usually want the AST?
+    difficulty: easy
+    frequency: high
+    tags: [ast, parse-tree]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Parsing
+    source_section: "Parsing - Overview of process"
+    body: |
+      Wikipedia notes the parser "builds a data structure - often
+      some kind of parse tree, abstract syntax tree or other
+      hierarchical structure." Distinguish those two and explain why
+      compilers usually keep only the AST.
+    answer:
+      hint: Parse tree keeps every grammar node; AST throws away noise.
+      brief: |
+        A parse tree (concrete syntax tree) mirrors the grammar
+        derivation exactly. Every non-terminal applied and every
+        terminal consumed - including parentheses, semicolons, and
+        chains of single-child rules - is a node. It is faithful
+        but verbose.
+
+        An AST is a stripped-down structural form: only the nodes
+        that carry meaning for later phases. `(1 + 2)` becomes just
+        a binary-plus node with two children; the parentheses
+        vanish because they have already served their purpose. ASTs
+        are what semantic analysis, optimization, and code gen
+        consume because they encode meaning, not parsing minutiae.
+      tradeoffs: |
+        Tools that need to round-trip source - formatters,
+        refactoring tools - often keep the concrete tree (or a
+        loss-less variant) because they cannot afford to lose
+        whitespace and comments.
+      related_concepts: [cst, lossless-syntax-tree, ide-tooling]
+    follow_ups:
+      - How do IDE refactoring tools preserve formatting through edits?
+
+  - slug: top-down-vs-bottom-up
+    title: Contrast top-down and bottom-up parsing.
+    difficulty: medium
+    frequency: high
+    tags: [top-down, bottom-up]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Parsing
+    source_section: "Parsing - Types of parsers"
+    body: |
+      You have two architectural choices for a parser. Compare them
+      using Wikipedia's framing of each, including what derivation
+      each produces.
+    answer:
+      hint: Top-down predicts; bottom-up recognizes.
+      brief: |
+        Wikipedia describes top-down parsing as expanding the grammar
+        from the start symbol downward, consuming tokens left to
+        right and producing a leftmost derivation. LL parsers and
+        recursive descent live here.
+
+        Bottom-up parsing starts from the input tokens and rewrites
+        them upward toward the start symbol, finding the smallest
+        completed grammar patterns first, then larger ones built
+        from them. LR parsers produce a rightmost derivation (in
+        reverse) using shift and reduce actions.
+
+        LR parsers can handle a strictly larger class of grammars
+        because, as the LR article notes, they wait until they have
+        seen "an entire instance of some grammar pattern before
+        committing," while LL parsers must commit earlier.
+      related_concepts: [leftmost-derivation, rightmost-derivation]
+    follow_ups:
+      - Why does waiting longer let LR parsers accept more grammars?
+
+  - slug: ll-vs-lr-vs-lalr
+    title: How do LL, LR, LALR, and canonical LR(1) parsers differ?
+    difficulty: hard
+    frequency: high
+    tags: [ll, lr, lalr]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/LR_parser
+    source_section: "LR parser - Variants of LR parsers"
+    body: |
+      A teammate asks you to pick between LL(1), LALR(1), and full
+      LR(1) for a parser-generator-based project. Distinguish the
+      four flavors using Wikipedia's descriptions, including the
+      practical tradeoff that drove tools like yacc and bison to
+      LALR.
+    answer:
+      hint: LL is top-down with limited lookahead; LR family is bottom-up; LALR is the practical LR.
+      brief: |
+        LL(k) is top-down predictive parsing using k tokens of
+        lookahead. LL(1) is "of great practical interest, as parsers
+        for these grammars are easy to construct." It cannot handle
+        left recursion or grammars where multiple alternatives share
+        a common prefix beyond k tokens.
+
+        LR(0) is bottom-up with no lookahead before reducing. SLR
+        adds FOLLOW-based lookahead. LALR(1) computes a smarter,
+        state-specific lookahead, accepting more grammars than SLR
+        but with the same state count as LR(0). Canonical LR(1)
+        splits states to remember more context and accepts the most
+        grammars, but its parse tables are huge.
+
+        Wikipedia explains LALR's popularity in tools like yacc and
+        bison directly: canonical LR(1) tables were "impractically
+        large for the limited memory of computers," so LALR became
+        the practical middle ground.
+      tradeoffs: |
+        LL(1) gives the cleanest hand-written parsers but constrains
+        your grammar. LALR(1) handles most real languages with
+        small tables. LR(1) is theoretically most powerful but
+        rarely worth the table size.
+      related_concepts: [yacc, bison, antlr, parser-generators]
+    follow_ups:
+      - Why is FOLLOW-based lookahead in SLR weaker than LALR's?
+
+  - slug: recursive-descent
+    title: How does a recursive descent parser work?
+    difficulty: medium
+    frequency: high
+    tags: [recursive-descent, hand-written]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Recursive_descent_parser
+    source_section: "Recursive descent parser - lead"
+    body: |
+      You are writing a parser by hand for a small language. Why is
+      recursive descent the default choice, and how does it map a
+      grammar to code? Mention the famous limitation.
+    answer:
+      hint: One function per non-terminal; calls between functions follow the grammar.
+      brief: |
+        Per Wikipedia a recursive descent parser is "a kind of
+        top-down parser built from a set of mutually recursive
+        procedures" where each procedure implements one
+        non-terminal. The structure of the code mirrors the grammar:
+        if `Expr -> Term ('+' Term)*` then there is a `parseExpr`
+        function that calls `parseTerm`, then loops while the next
+        token is `+`.
+
+        Predictive (non-backtracking) recursive descent is limited
+        to LL(k) grammars - linear time, no ambiguous grammars, no
+        left recursion. Backtracking variants accept more grammars
+        but can run in exponential time and may not terminate.
+        Wikipedia notes that the Clang C++ front-end uses a
+        hand-written recursive-descent parser, despite C++ being
+        famously hostile.
+      common_mistakes: |
+        - Writing `Expr -> Expr '+' Term` (left recursion) and
+          watching the parser loop forever.
+        - Backtracking unnecessarily when one-token lookahead would do.
+      related_concepts: [ll-grammars, predictive-parsing, left-recursion]
+    follow_ups:
+      - How do you rewrite a left-recursive rule for recursive descent?
+
+  - slug: left-recursion-problem
+    title: Why is left recursion a problem for top-down parsers?
+    difficulty: medium
+    frequency: medium
+    tags: [left-recursion, ll]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Recursive_descent_parser
+    source_section: "Recursive descent parser - Predictive parser"
+    body: |
+      The rule `Expr -> Expr '+' Term | Term` naturally expresses
+      left-associative addition. Why does it break a recursive
+      descent parser, and what is the standard fix?
+    answer:
+      hint: parseExpr would call itself before consuming any input.
+      brief: |
+        A top-down parser asked to parse `Expr` would immediately
+        call `parseExpr` again - the leftmost symbol on the
+        right-hand side is also `Expr`. Without consuming a token
+        first, this recurses forever. The LL article says left
+        recursion "will cause a FIRST/FIRST conflict with all
+        alternatives."
+
+        The standard fix is to rewrite left recursion into right
+        recursion or iteration: `Expr -> Term ('+' Term)*`. Then
+        `parseExpr` consumes a `Term`, loops on `+`, and consumes
+        another `Term` each time. This preserves left associativity
+        in the AST as long as you build the tree left-leaning inside
+        the loop.
+      related_concepts: [left-recursion-elimination, associativity]
+    follow_ups:
+      - Do LR parsers also have this problem?
+
+  - slug: pratt-parsing
+    title: What is Pratt parsing and why is it good for operator precedence?
+    difficulty: medium
+    frequency: medium
+    tags: [pratt, operator-precedence]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Pratt_parser
+    source_section: "Pratt parser - lead"
+    body: |
+      Recursive descent for expressions with many precedence levels
+      gets ugly - one function per precedence level. Pratt parsing
+      collapses that. Explain its origin and roughly how it works.
+    answer:
+      hint: One loop, driven by per-token binding powers.
+      brief: |
+        Wikipedia attributes Pratt parsing to Vaughan Pratt's 1973
+        paper "Top Down Operator Precedence." Each token carries
+        binding-power numbers and small handler functions: one for
+        when the token appears as a prefix (like unary minus,
+        opening paren) and one for when it appears as an infix
+        operator (like `+`, `*`).
+
+        The core loop reads a prefix expression, then keeps
+        consuming infix operators whose binding power is higher
+        than the current minimum, recursing with raised minimums
+        for right operands. The whole expression grammar collapses
+        into one short loop driven by a table of (token, power,
+        handler) entries.
+
+        Wikipedia notes Douglas Crockford famously used it for
+        JSLint's JavaScript parser, and it shows up in many modern
+        hand-written compilers.
+      tradeoffs: |
+        Pratt is wonderful for expressions but does not replace
+        recursive descent for statements and declarations - you
+        usually combine the two.
+      related_concepts: [precedence-climbing, top-down-operator-precedence]
+    follow_ups:
+      - How does Pratt parsing relate to precedence climbing?
+
+  - slug: shift-reduce-conflicts
+    title: What are shift-reduce and reduce-reduce conflicts?
+    difficulty: hard
+    frequency: medium
+    tags: [lr, conflicts]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/LR_parser
+    source_section: "LR parser - Conflicts"
+    body: |
+      Running yacc/bison on an ambiguous grammar produces conflict
+      warnings. Explain what shift-reduce and reduce-reduce conflicts
+      are, give an example of each, and describe how generators
+      resolve them by default.
+    answer:
+      hint: Shift-reduce - could extend the rule or finish it now; reduce-reduce - two rules could finish.
+      brief: |
+        Per the LR Wikipedia article, a shift-reduce conflict occurs
+        when the parser state could legally either shift the next
+        token onto its stack or reduce a completed rule already on
+        the stack. The classic example is the dangling `else`: in
+        `if (a) if (b) x else y`, when the parser sees `else`, it
+        could shift to attach the `else` to the inner `if`, or
+        reduce the inner if-statement first and then attach the
+        `else` to the outer `if`.
+
+        A reduce-reduce conflict is worse: two different grammar
+        rules could both apply for reduction at the same state, and
+        the parser cannot tell which.
+
+        yacc/bison default to shift on a shift-reduce conflict,
+        which luckily gives the conventional "else binds to nearest
+        if" rule. Reduce-reduce conflicts default to the rule
+        appearing first in the grammar and almost always signal a
+        real bug.
+      related_concepts: [dangling-else, parser-generator, ambiguity]
+    follow_ups:
+      - How do explicit precedence declarations resolve shift-reduce conflicts?
+
+  - slug: peg-parsing
+    title: What are PEGs and how do they differ from CFGs?
+    difficulty: medium
+    frequency: medium
+    tags: [peg, packrat]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Parsing_expression_grammar
+    source_section: "Parsing expression grammar - lead"
+    body: |
+      Bryan Ford introduced parsing expression grammars in 2004.
+      Python 3.10 switched to a PEG parser. What is the fundamental
+      difference from a CFG, and what do PEGs give up?
+    answer:
+      hint: Ordered choice; no ambiguity; linear-time packrat parsing.
+      brief: |
+        Wikipedia explains the key difference: in a PEG the choice
+        operator picks the first alternative that matches, deciding
+        order matters. In a CFG, choice is symmetric and a string
+        can have multiple parses. "Unlike CFGs, PEGs cannot be
+        ambiguous; a string has exactly one valid parse tree or
+        none."
+
+        That ordered choice is "closer to how string recognition
+        tends to be done in practice, e.g. by a recursive descent
+        parser." Packrat parsing memoizes intermediate results to
+        guarantee linear time, at the cost of memory proportional
+        to input size.
+
+        PEGs give up: left recursion (requires rewriting), and a
+        clean "this language is the same regardless of rule order"
+        property. They can also accept non-context-free languages
+        like `{aⁿbⁿcⁿ}`.
+      tradeoffs: |
+        PEG: no ambiguity, easy hand-translation to code, but
+        ordered choice can silently mask bugs (a later alternative
+        is unreachable if a prefix of an earlier one matches).
+      related_concepts: [packrat, ordered-choice, peg-vs-cfg]
+    follow_ups:
+      - Why did CPython switch from its old LL(1) parser to PEG?
+
+  - slug: why-cpp-parsing-is-hard
+    title: Why is parsing C++ famously hard?
+    difficulty: hard
+    frequency: medium
+    tags: [cpp, hard-grammar]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Recursive_descent_parser
+    source_section: "Recursive descent parser - Examples"
+    body: |
+      The Clang compiler hand-writes a recursive descent parser for
+      C++. Why is C++ hard enough that no parser generator handles
+      it well, and why does even hand-written code need help from the
+      semantic analyzer?
+    answer:
+      hint: Identifiers' meaning depends on declarations; templates make it worse.
+      brief: |
+        C inherits the "typedef-name vs identifier" ambiguity - the
+        same source text means different things depending on whether
+        an identifier is a type. C++ inherits that and adds template
+        arguments (`A<B,C>` vs comparison), the "most vexing parse"
+        (`T x();` is a function declaration, not a default-constructed
+        object), and dependent names inside templates that cannot be
+        resolved until instantiation.
+
+        The result is a grammar that no clean LL or LR formalism
+        captures. Wikipedia notes the Clang C++ front-end uses a
+        hand-written recursive-descent parser specifically so it can
+        consult the symbol table mid-parse and emit good
+        diagnostics. The parser and semantic analyzer are tightly
+        co-designed; the "lexer hack" extends into the parser.
+      related_concepts: [most-vexing-parse, dependent-names, lexer-hack]
+    follow_ups:
+      - How do C++ ranges-style `concept` declarations help (or hurt) the parser?
+
+  - slug: parser-error-recovery
+    title: How do production parsers recover from syntax errors?
+    difficulty: medium
+    frequency: medium
+    tags: [error-recovery, diagnostics]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Parsing
+    source_section: "Parsing - Computer languages"
+    body: |
+      A missing semicolon in the middle of a 2000-line file should
+      not stop the parser from reporting the other 20 real errors.
+      Describe the strategies parsers use to keep going.
+    answer:
+      hint: Skip ahead to a known synchronization token, or insert/delete one token.
+      brief: |
+        The two classic strategies are panic-mode and phrase-level
+        recovery. In panic mode the parser, upon error, throws away
+        tokens until it sees a "synchronizing" token - typically a
+        semicolon, closing brace, or start-of-statement keyword -
+        then resumes parsing from there. The benefit is simplicity
+        and that you usually do not get cascading errors; the cost
+        is potentially skipping over real issues in the skipped
+        region.
+
+        Phrase-level recovery makes small local edits - inserting a
+        likely missing token, deleting a stray one, or substituting
+        - to keep parsing without skipping ahead. Modern compilers
+        (Clang, rustc) layer this with heuristic "did you mean"
+        suggestions and prefer error productions in the grammar
+        that explicitly model common mistakes.
+      related_concepts: [panic-mode, error-production, diagnostics]
+    follow_ups:
+      - How do IDEs do real-time parsing of incomplete code?

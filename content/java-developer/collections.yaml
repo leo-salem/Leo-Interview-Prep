@@ -1,0 +1,147 @@
+section: java-developer
+topic:
+  slug: collections
+  name: Collections Framework
+  description: List, Set, Map - implementations, performance, concurrency.
+  sort_order: 30
+
+questions:
+  - slug: arraylist-vs-linkedlist
+    title: ArrayList vs LinkedList - when to use which?
+    difficulty: easy
+    tags: [list, performance]
+    answer:
+      brief: |
+        Almost always **ArrayList**. O(1) random access, cache-friendly
+        contiguous memory, low per-element overhead.
+
+        **LinkedList** wins only when you do many insertions/removals at
+        positions you already have an iterator at — and even then,
+        ArrayDeque is usually a better choice. Java itself rarely uses
+        LinkedList internally for a reason.
+
+  - slug: hashmap-internals
+    title: How does HashMap work internally (Java 8+)?
+    difficulty: medium
+    tags: [hashmap, fundamentals]
+    companies: [amazon, google, microsoft]
+    answer:
+      hint: Array of buckets, hash function, collision handling.
+      brief: |
+        Array of buckets indexed by `hash(key) & (capacity - 1)`. On
+        collision, entries form a linked list. If a bucket grows beyond
+        a threshold (8 entries) AND the key's class implements
+        Comparable, it's converted to a red-black tree to keep worst-
+        case lookup at O(log n) instead of O(n). When `size > capacity
+        * loadFactor` (0.75 default), the table is resized to 2x and
+        all entries rehashed.
+      deep: |
+        Concurrency: HashMap is NOT thread-safe. Concurrent puts during
+        resize can cause infinite loops in Java 7 (the famous bug). Use
+        ConcurrentHashMap for shared maps. `Collections.synchronizedMap`
+        wraps with a single lock — coarse and slow.
+
+  - slug: hashmap-vs-hashtable
+    title: HashMap vs Hashtable vs ConcurrentHashMap?
+    difficulty: easy
+    tags: [hashmap, concurrency]
+    answer:
+      brief: |
+        - **Hashtable** — legacy, fully synchronized on every method.
+          Don't use.
+        - **HashMap** — not thread-safe, allows null keys/values.
+        - **ConcurrentHashMap** — thread-safe, no nulls, lock-stripped
+          buckets (Java 8+: CAS + synchronized per bucket). Use this for
+          shared mutable maps.
+
+  - slug: hashset-vs-treeset
+    title: HashSet vs LinkedHashSet vs TreeSet?
+    difficulty: easy
+    tags: [set, ordering]
+    answer:
+      brief: |
+        - **HashSet** — O(1) average; no ordering.
+        - **LinkedHashSet** — O(1); preserves insertion order via a
+          doubly-linked list of entries. Use for "unique items, original
+          order".
+        - **TreeSet** — O(log n); sorted by natural order or a Comparator.
+          Use when you need `first()`, `last()`, `headSet`, `tailSet`.
+
+  - slug: fail-fast-iterators
+    title: What is a fail-fast iterator?
+    difficulty: medium
+    tags: [iterators, concurrency]
+    answer:
+      brief: |
+        Most collection iterators detect structural modification (add /
+        remove that wasn't via the iterator itself) and throw
+        `ConcurrentModificationException` immediately. It's a best-effort
+        bug detector, not a thread-safety guarantee — same-thread
+        modification triggers it too.
+
+        Fail-safe iterators (e.g. ConcurrentHashMap) iterate over a
+        snapshot or weakly consistent view and never throw CME.
+
+  - slug: comparable-tie-break
+    title: What happens if equals() and compareTo() disagree?
+    difficulty: hard
+    tags: [comparable, sorted-collections]
+    answer:
+      brief: |
+        Sorted collections (`TreeSet`, `TreeMap`) use `compareTo` to
+        determine equality, NOT `equals`. If your `compareTo` returns 0
+        for two objects that are `!equals`, only one ends up in the
+        TreeSet — silently dropped.
+
+        Always keep `compareTo` consistent with `equals` for objects
+        that go into sorted collections, or use a `Comparator` that you
+        explicitly accept the inconsistency for.
+
+  - slug: copyonwrite-collections
+    title: When to use CopyOnWriteArrayList?
+    difficulty: medium
+    tags: [concurrency, lists]
+    answer:
+      brief: |
+        When reads vastly outnumber writes — listener lists, observer
+        registrations, configuration snapshots. Every mutation copies the
+        entire backing array (O(n)), but iteration is lock-free and never
+        throws CME.
+
+        Bad fit for write-heavy workloads.
+
+  - slug: iterator-vs-listiterator
+    title: Iterator vs ListIterator?
+    difficulty: easy
+    tags: [iterators]
+    answer:
+      brief: |
+        - **Iterator** — forward only, `hasNext / next / remove`. Available
+          on all Collections.
+        - **ListIterator** — bidirectional (`hasPrevious / previous`),
+          knows the current index, supports `set` and `add`. List-only.
+
+  - slug: deque
+    title: Why use ArrayDeque over Stack?
+    difficulty: easy
+    tags: [stack, deque]
+    answer:
+      brief: |
+        `Stack` extends `Vector` (synchronized, legacy). `ArrayDeque` is
+        an unsynchronized, array-backed double-ended queue that's
+        substantially faster as both a stack (`push / pop`) and a queue
+        (`offer / poll`). Modern code should never use `Stack`.
+
+  - slug: stream-vs-loop
+    title: Streams vs traditional loops - tradeoffs?
+    difficulty: medium
+    tags: [streams, java-8]
+    answer:
+      brief: |
+        Streams: more declarative, lazy evaluation, free parallelization
+        (`.parallelStream()`), composable. Cost: slower for small
+        collections, harder to debug, exception handling is awkward.
+
+        Use streams for pipelined transformations on collections; use
+        loops for simple iteration, early exit, or when you need to
+        mutate an external accumulator.

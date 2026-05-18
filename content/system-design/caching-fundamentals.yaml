@@ -1,0 +1,177 @@
+section: system-design
+topic:
+  slug: caching-fundamentals
+  name: Caching Fundamentals
+  description: Cache layers, write strategies, invalidation, TTLs, and the hot path.
+  sort_order: 150
+
+resources:
+  - title: "System Design Primer - Cache"
+    url: https://github.com/donnemartin/system-design-primer
+    description: Donne Martin's notes on caching layers and update strategies.
+  - title: "Cache (computing) - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Cache_(computing)
+    description: General computing reference on cache hits, write policies, coherence, and locality.
+  - title: "AWS - Caching Overview"
+    url: https://aws.amazon.com/caching/
+    description: Cloud vendor guide on caching layers, benefits, and best practices.
+
+questions:
+  - slug: cache-hit-vs-miss
+    title: What is a cache hit, a cache miss, and why does the hit rate matter?
+    difficulty: easy
+    frequency: high
+    tags: [cache, hit-rate, latency]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Cache_(computing)
+    source_section: "Cache hits and misses"
+    body: |
+      Define the core caching vocabulary for an interviewer. Why is hit rate the
+      headline metric for any cache?
+    answer:
+      hint: Hit = served from cache; miss = had to go to the slow path.
+      brief: |
+        A cache hit happens when a request finds the data it wants already in the cache
+        and can be served from the faster intermediate storage. A cache miss happens
+        when the data is not there and the request has to fall through to the backing
+        store (database, origin server, disk) before responding.
+
+        Hit rate matters because the whole point of a cache is to convert slow lookups
+        into fast ones. If 95% of requests hit, the average latency is close to cache
+        latency. If 50% hit, the average is closer to backing-store latency - so a cache
+        with a mediocre hit rate may not pay back its operational cost.
+      related_concepts: [latency, working-set, cache-sizing]
+    follow_ups:
+      - How does adding a cache change the average latency formula?
+      - Why is a cold cache especially dangerous for a hot service?
+
+  - slug: cache-layers
+    title: What are the typical layers of caching in a web stack?
+    difficulty: easy
+    frequency: high
+    tags: [cache, layers, cdn]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "Cache - Levels"
+    body: |
+      Trace a single HTTP request from the browser to the database and name every
+      layer where caching can happen.
+    answer:
+      hint: Browser, CDN, web/reverse proxy, application, database.
+      brief: |
+        Caching happens at every layer. The browser caches assets locally based on
+        Cache-Control headers. A CDN sits in front of the origin and caches static (and
+        increasingly dynamic) content close to users. A reverse proxy like Varnish or
+        Nginx can cache entire rendered responses on the web tier. The application
+        process can cache computed values in-memory or in a side store like Redis or
+        Memcached. And the database itself caches query results, indexes, and pages in
+        its buffer pool.
+
+        Each layer is cheaper for the requests that don't reach the next one. AWS
+        summarizes the same hierarchy as client, DNS, web, application, and database
+        caching, and notes that a single in-memory cache instance can serve hundreds of
+        thousands of IOPS - potentially replacing several database instances.
+      tradeoffs: |
+        Each cache layer adds an invalidation story. Stacking too many layers makes it
+        hard to know how long a stale read can persist.
+      related_concepts: [cdn, reverse-proxy, application-cache]
+    follow_ups:
+      - When does CDN caching help dynamic content, not just static?
+      - Why is the database buffer pool considered a cache?
+
+  - slug: cache-aside-pattern
+    title: How does the cache-aside (lazy loading) pattern work?
+    difficulty: easy
+    tags: [cross-reference]
+    related_to: ["backend-engineer/caching-strategies/cache-aside-pattern"]
+    answer:
+      brief: |
+        Covered in depth under backend-engineer/caching-strategies. This stub keeps the URL stable; follow the related link.
+
+  - slug: write-through-vs-write-back
+    title: Compare write-through, write-back, and write-around caching.
+    difficulty: easy
+    tags: [cross-reference]
+    related_to: ["backend-engineer/caching-strategies/write-through-vs-write-back"]
+    answer:
+      brief: |
+        Covered in depth under backend-engineer/caching-strategies. This stub keeps the URL stable; follow the related link.
+
+  - slug: cache-invalidation
+    title: Why is cache invalidation considered one of the hardest problems in CS?
+    difficulty: easy
+    tags: [cross-reference]
+    related_to: ["backend-engineer/caching-strategies/cache-invalidation-strategies"]
+    answer:
+      brief: |
+        Covered in depth under backend-engineer/caching-strategies. This stub keeps the URL stable; follow the related link.
+
+  - slug: ttl-strategies
+    title: How do you choose a TTL for a cached entry?
+    difficulty: medium
+    frequency: high
+    tags: [ttl, staleness, cache-strategy]
+    source_repo: aws
+    source_url: https://aws.amazon.com/caching/
+    source_section: "Best Practices"
+    body: |
+      Setting a TTL is one of the easiest controls and one of the most overlooked.
+      How do you pick a number, and what patterns help?
+    answer:
+      hint: Pick the largest TTL the business can tolerate as staleness.
+      brief: |
+        TTL is a business decision dressed up as a technical one. Ask: how stale can
+        this data be before users notice or care? The cached price of a product might be
+        fine for 60 seconds; a user's account balance probably needs to be fresh or
+        explicitly invalidated. AWS lists TTLs as a best practice precisely because
+        they put an upper bound on inconsistency without needing perfect invalidation.
+
+        Beyond a single number, useful patterns include staggered TTLs (random jitter to
+        prevent simultaneous expiry), sliding TTLs that refresh on access, and short
+        TTLs combined with explicit invalidation events (the TTL is the safety net, the
+        invalidation is the fast path).
+      tradeoffs: |
+        Long TTL = high hit rate but stale data. Short TTL = fresh data but more
+        backing-store load.
+      related_concepts: [cache-invalidation, jitter, refresh-ahead]
+    follow_ups:
+      - Why add random jitter to TTL values?
+      - When does refresh-ahead make more sense than expiration?
+
+  - slug: hot-path-caching
+    title: What does it mean to "cache the hot path" and why is it the highest-leverage caching choice?
+    difficulty: medium
+    frequency: medium
+    tags: [hot-path, working-set, optimization]
+    source_repo: aws
+    source_url: https://aws.amazon.com/caching/
+    source_section: "Eliminate Hotspots"
+    body: |
+      You have limited cache memory and a service with thousands of different queries.
+      Why is caching the hottest 1% of keys often enough?
+    answer:
+      hint: Access distributions are usually Zipf-shaped - a few keys dominate.
+      brief: |
+        Real-world request distributions are heavily skewed: a small fraction of keys
+        gets the overwhelming majority of traffic. AWS calls these hotspots and notes
+        that caching them eliminates the need to overprovision databases for celebrity
+        profiles or trending products. Cache the top 1% and you can serve 90%+ of
+        requests from memory.
+
+        The flip side is that the long tail of cold keys gets little benefit from the
+        cache and may even pollute it on a cache-aside design - hence write-around or
+        admission policies like TinyLFU that resist polluting the cache with one-time
+        accesses.
+      related_concepts: [zipf-distribution, working-set, tinylfu]
+    follow_ups:
+      - What is a Zipf distribution and why do request patterns follow it?
+      - How would you identify the hot keys in production traffic?
+
+  - slug: cache-stampede-intro
+    title: What is a cache stampede and how do you prevent one?
+    difficulty: easy
+    tags: [cross-reference]
+    related_to: ["backend-engineer/caching-strategies/cache-stampede-protection"]
+    answer:
+      brief: |
+        Covered in depth under backend-engineer/caching-strategies. This stub keeps the URL stable; follow the related link.

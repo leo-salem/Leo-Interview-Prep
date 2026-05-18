@@ -1,0 +1,417 @@
+section: compilers
+topic:
+  slug: code-generation
+  name: Code Generation and ABI
+  description: Back-end concerns - instruction selection, scheduling, calling conventions, ABI, PIC, prologue/epilogue.
+  sort_order: 70
+
+resources:
+  - title: "Wikipedia: Code generation (compiler)"
+    url: https://en.wikipedia.org/wiki/Code_generation_(compiler)
+    description: The back-end phase that lowers IR to target machine code; tasks include selection, scheduling, allocation, and debug info.
+  - title: "Wikipedia: Instruction selection"
+    url: https://en.wikipedia.org/wiki/Instruction_selection
+    description: Macro expansion vs graph covering, tree pattern matching, NP-completeness for DAGs.
+  - title: "Wikipedia: Instruction scheduling"
+    url: https://en.wikipedia.org/wiki/Instruction_scheduling
+    description: List scheduling, RAW/WAR/WAW hazards, basic block vs global vs modulo scheduling.
+  - title: "Wikipedia: Calling convention"
+    url: https://en.wikipedia.org/wiki/Calling_convention
+    description: How arguments are passed and registers preserved across cdecl, System V AMD64, Microsoft x64, ARM.
+  - title: "Wikipedia: Application binary interface"
+    url: https://en.wikipedia.org/wiki/Application_binary_interface
+    description: What an ABI specifies and how it differs from an API.
+
+questions:
+  - slug: what-is-code-generation
+    title: "What tasks make up the code-generation phase of a compiler?"
+    difficulty: easy
+    frequency: high
+    tags: [code-generation, back-end, overview]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Code_generation_(compiler)
+    source_section: "Major Tasks"
+    body: |
+      A new contributor to your compiler asks what happens after the
+      optimizer finishes and the IR is "ready." Walk through the major
+      tasks of the back-end code generator.
+    answer:
+      hint: Pick instructions, order them, place values in registers, emit debug info.
+      brief: |
+        Code generation "converts an intermediate representation of source
+        code into a form (e.g., machine code) that the target system can
+        readily execute." Wikipedia lists four major tasks: instruction
+        selection (which target instructions implement each IR
+        operation), instruction scheduling (ordering instructions to
+        avoid pipeline stalls), register allocation (mapping virtual
+        registers to physical ones, spilling when needed), and debug
+        data generation (line tables, DWARF or PDB info).
+
+        These tasks interact - scheduling can change register pressure,
+        which changes spill decisions, which changes scheduling - so
+        production back ends interleave them rather than running each as
+        a clean phase.
+      related_concepts: [register-allocation, ssa, debug-info, ir]
+    follow_ups:
+      - Why must debug data be regenerated whenever code moves?
+      - How does runtime code generation (JIT) constrain these tasks?
+
+  - slug: instruction-selection-approaches
+    title: How do compilers turn IR operations into concrete machine instructions?
+    difficulty: hard
+    frequency: medium
+    tags: [instruction-selection, tree-pattern-matching, macro-expansion]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Instruction_selection
+    source_section: "Primary Approaches"
+    body: |
+      You are designing a back end for a new CPU. Explain the two main
+      strategies for instruction selection and the tradeoff between
+      simplicity and code quality.
+    answer:
+      hint: Macro expansion is template-based and simple; graph covering can be optimal on trees but is NP-complete on DAGs.
+      brief: |
+        Macro expansion matches templates over the middle-level IR and
+        emits target instructions through the matching macro. It is
+        straightforward to implement; the Davidson-Fraser variant
+        combines it with peephole optimization to clean up the output
+        and is the approach used in GCC today.
+
+        Graph covering transforms the IR into a graph (often a tree) and
+        selects covering patterns where each pattern represents one
+        machine instruction. For tree-shaped IRs, dynamic programming
+        gives optimal selection in linear time. For DAGs and general
+        graphs the problem is NP-complete, so production compilers use
+        greedy or combinatorial heuristics. Graph covering produces
+        better code than naive macro expansion but costs more compile
+        time.
+      tradeoffs: |
+        Simplicity and compile speed (macro expansion) vs code quality
+        and ability to exploit complex addressing modes (graph covering).
+      related_concepts: [peephole, ir, dag, dynamic-programming]
+    follow_ups:
+      - Why is optimal instruction selection NP-complete on DAGs?
+      - How does LLVM's SelectionDAG fit into this taxonomy?
+
+  - slug: instruction-scheduling-hazards
+    title: What hazards constrain how a compiler can reorder instructions?
+    difficulty: medium
+    frequency: medium
+    tags: [instruction-scheduling, pipeline, hazards]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Instruction_scheduling
+    source_section: "Pipeline Hazards"
+    body: |
+      The compiler reorders straight-line code to keep a pipelined CPU
+      busy. Explain the categories of dependence that prevent two
+      instructions from being swapped.
+    answer:
+      hint: Three flavors of data hazard - RAW, WAR, WAW - all enforce a producer-consumer order.
+      brief: |
+        Instruction scheduling rearranges instructions to "avoid pipeline
+        stalls" while preserving semantics. Three data hazards constrain
+        the reordering. RAW (Read after Write) is a true dependence -
+        the second instruction needs the first's result. WAR (Write
+        after Read) is an anti-dependence - the second instruction
+        overwrites a location the first must still read. WAW (Write
+        after Write) is an output dependence - two writes to the same
+        location whose final value must remain the second one.
+
+        The scheduler builds a DAG of these dependences and uses list
+        scheduling to pick an order that respects all of them while
+        minimizing stalls. Priority heuristics consider latency, the
+        critical path, and resource availability.
+      deep: |
+        WAR and WAW are "false" dependences that register renaming
+        (either by the compiler at the IR level via SSA, or by the CPU
+        out-of-order engine) can eliminate. RAW is the only fundamental
+        dependence and is what limits instruction-level parallelism.
+      common_mistakes: |
+        - Treating store-to-load aliasing optimistically. If the
+          scheduler cannot prove two memory references are independent,
+          it must keep them in order.
+      related_concepts: [list-scheduling, ssa, register-renaming, ilp]
+    follow_ups:
+      - What is software pipelining (modulo scheduling)?
+      - How does SSA form help expose WAR and WAW as renameable?
+
+  - slug: calling-convention-fundamentals
+    title: What does a calling convention specify, and why are there several on x86?
+    difficulty: medium
+    frequency: high
+    tags: [calling-convention, cdecl, system-v, abi]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Calling_convention
+    source_section: "Definition / Key Architectural Conventions"
+    body: |
+      You are linking object files from two compilers and getting
+      crashes on function entry. Explain what a calling convention
+      defines and why x86 in particular spawned multiple variants.
+    answer:
+      hint: How arguments are passed, where the return value lives, who cleans up the stack, which registers must be preserved.
+      brief: |
+        A calling convention is "an implementation-level (low-level)
+        scheme for how subroutines or functions receive parameters from
+        their caller and how they return a result." It specifies
+        argument passing locations (registers vs stack, which stack
+        order), return value location, who pops the arguments off the
+        stack on return, and which registers each side must preserve.
+
+        x86 32-bit has few registers, so multiple conventions exist for
+        different tradeoffs. cdecl pushes arguments right-to-left and
+        leaves the caller to clean up the stack; stdcall has the callee
+        clean up; fastcall puts the first two arguments in registers.
+        x86-64 collapsed this to two main conventions - System V AMD64
+        (Linux, macOS, BSD) and Microsoft x64 (Windows) - both of which
+        pass several arguments in registers but disagree on which ones
+        and how many.
+      tradeoffs: |
+        Caller-saved (volatile) registers are cheap for the callee to
+        clobber but force the caller to spill across calls. Callee-saved
+        (preserved) registers are the opposite. ABIs split the register
+        file between the two to balance these costs.
+      common_mistakes: |
+        - Mixing System V and Microsoft x64 in the same binary, for
+          example calling a Windows DLL from a System V build.
+        - Forgetting that variadic functions sometimes have a different
+          convention than fixed-arity ones.
+      related_concepts: [abi, prologue-epilogue, register-saving, name-mangling]
+    follow_ups:
+      - Which registers are caller-saved vs callee-saved in System V AMD64?
+      - How do variadic functions complicate the calling convention?
+
+  - slug: abi-vs-api
+    title: What is the difference between an ABI and an API?
+    difficulty: easy
+    frequency: high
+    tags: [abi, api, linkage]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Application_binary_interface
+    source_section: "Key Differences: ABI vs. API"
+    body: |
+      Your team wants to ship a precompiled C++ library. A teammate
+      says "we already publish the API, isn't that enough?" Explain why
+      ABI is a separate concern.
+    answer:
+      hint: API is source-level; ABI is binary-level.
+      brief: |
+        Wikipedia draws the line clearly: "An ABI defines an interface
+        to compiled code" while an API operates on human-readable source
+        code. An API is what a programmer codes against - function
+        signatures, types, semantics. An ABI is what a linker and loader
+        see - the actual byte layout of structs, the calling convention,
+        the symbol names, the exception model, the system call
+        interface, the object-file format.
+
+        Source-compatible (same API) does not imply binary-compatible
+        (same ABI). Changing a struct's layout, switching the calling
+        convention, or changing the C++ compiler's name mangling all
+        break the ABI while leaving the API unchanged. A shipped binary
+        library only works with callers that share its ABI, which is
+        why ABI stability is a major commitment.
+      common_mistakes: |
+        - Assuming two C++ libraries built with different compilers are
+          interchangeable. Name mangling and the standard library ABI
+          often differ.
+        - Changing the size of a public struct in a "minor" release.
+      related_concepts: [calling-convention, name-mangling, linker, exception-handling]
+    follow_ups:
+      - Why is C generally considered ABI-stable while C++ is not?
+      - What does it mean for the Linux kernel to maintain a "stable user-space ABI"?
+
+  - slug: name-mangling-as-abi-contract
+    title: Why is name mangling considered part of the ABI and not just the compiler?
+    difficulty: medium
+    frequency: medium
+    tags: [name-mangling, abi, itanium, cross-compiler]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Application_binary_interface
+    source_section: "What ABIs Cover"
+    body: |
+      Two C++ object files compiled with different toolchains (GCC and
+      MSVC) link with errors about unresolved symbols even though the
+      headers are identical. Explain why name mangling is governed by
+      the ABI, not just by the compiler's whim, and what makes
+      cross-toolchain linking break.
+    answer:
+      hint: The linker only knows symbol strings; overloading and namespaces need to fit into that namespace.
+      brief: |
+        The ABI article lists name mangling as one of the interface
+        aspects an ABI specifies: "symbol transformation for language
+        compatibility." Two compilers that mangle differently will emit
+        different symbol strings for the same source-level function,
+        so the linker sees no match. This makes the mangling scheme a
+        binary contract, not an implementation choice - if your
+        compiler does not follow the same scheme as the library you
+        are linking, the build breaks at link time.
+
+        The Itanium C++ ABI is the de facto cross-platform standard
+        used by GCC, Clang, and most Unix toolchains; MSVC uses its
+        own incompatible scheme. That is why mixing GCC- and MSVC-
+        compiled C++ object files in the same binary does not work
+        even when the source-level APIs are identical. extern "C"
+        opts out of mangling entirely and is the usual portable
+        boundary between C++ libraries and other languages.
+      common_mistakes: |
+        - Forgetting extern "C" when exporting a C++ function for use
+          from C.
+        - Assuming demangled output is canonical - different ABIs mangle
+          identically-spelled source differently.
+      related_concepts: [abi, linker, c++-overloading, extern-c]
+    follow_ups:
+      - Why is the Itanium C++ ABI used outside Itanium?
+      - How does template instantiation affect the symbol table?
+
+  - slug: position-independent-code
+    title: What is position-independent code (PIC) and when do you need it?
+    difficulty: medium
+    frequency: medium
+    tags: [pic, shared-library, got, plt]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Code_generation_(compiler)
+    source_section: "Major Tasks / Runtime considerations"
+    body: |
+      You build a shared library on Linux and the linker complains
+      relocation R_X86_64_PC32 against symbol can not be used when
+      making a shared object; recompile with -fPIC. Explain what PIC
+      is and why shared libraries need it.
+    answer:
+      hint: The library does not know at compile time where in the address space it will be loaded.
+      brief: |
+        Position-independent code is machine code that executes correctly
+        regardless of the absolute address at which it is loaded. A
+        traditional executable can hardcode addresses of globals and
+        functions because the loader places it at a fixed address. A
+        shared library can be mapped at any address, so it must reach
+        globals through PC-relative addressing and indirect through a
+        Global Offset Table (GOT) and a Procedure Linkage Table (PLT)
+        for cross-module calls.
+
+        The compiler must be told to generate PIC (typically -fPIC) so
+        that it emits the indirect accesses instead of absolute
+        relocations. PIC is required for shared libraries and is the
+        basis for address-space layout randomization (ASLR) of
+        executables (PIE), which depends on the entire program being
+        position-independent.
+      tradeoffs: |
+        PIC has a small performance cost (extra indirection through GOT
+        / PLT, more register pressure on x86-32 where ebx holds the GOT
+        pointer). On x86-64 the cost is tiny because PC-relative
+        addressing is built into the ISA.
+      related_concepts: [shared-library, got, plt, aslr, relocations]
+    follow_ups:
+      - What is the difference between PIC and PIE?
+      - Why is ASLR much more useful when combined with PIE?
+
+  - slug: red-zone
+    title: What is the red zone in the System V AMD64 ABI?
+    difficulty: hard
+    frequency: low
+    tags: [red-zone, system-v, leaf-function, stack]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Calling_convention
+    source_section: "x86-64"
+    body: |
+      You are writing a kernel and the docs warn you to compile with
+      -mno-red-zone. Explain what the red zone is, how user-space code
+      uses it, and why kernels disable it.
+    answer:
+      hint: 128 bytes below RSP that the ABI promises will not be clobbered by signal handlers.
+      brief: |
+        The System V AMD64 ABI reserves the 128 bytes below the current
+        stack pointer (RSP) as the "red zone." User-space leaf
+        functions - those that make no further calls - can use this
+        area as scratch without adjusting RSP, saving a stack-adjust
+        prologue and epilogue. The ABI guarantees that asynchronous
+        events (signal handlers) will not write into this area.
+
+        Kernel code cannot rely on that guarantee, because hardware
+        interrupts push state onto the kernel stack at the current RSP
+        and will clobber the red zone. Kernels therefore disable it
+        (-mno-red-zone) to force prologues to allocate proper stack
+        space for locals. Microsoft x64 has no red zone at all.
+      common_mistakes: |
+        - Using the red zone in a non-leaf function. As soon as you call
+          another function, the called function may overwrite it.
+        - Assuming Windows code has a red zone (it does not).
+      related_concepts: [calling-convention, prologue-epilogue, kernel-programming]
+    follow_ups:
+      - Why does Microsoft x64 not have a red zone?
+      - How would you debug a red-zone violation?
+
+  - slug: prologue-epilogue
+    title: What goes in a function prologue and epilogue?
+    difficulty: easy
+    frequency: medium
+    tags: [prologue, epilogue, stack-frame, calling-convention]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Calling_convention
+    source_section: "Register Preservation"
+    body: |
+      Disassemble any non-trivial function and you see a few fixed
+      instructions at the top and bottom. Walk through what those
+      prologue and epilogue blocks do.
+    answer:
+      hint: Set up the stack frame, save callee-saved registers; on exit, undo it all.
+      brief: |
+        The prologue establishes the function's stack frame. It
+        typically pushes the previous frame pointer (rbp on x86-64),
+        copies rsp into rbp to anchor the new frame, subtracts space
+        for local variables from rsp, and saves any callee-saved
+        registers the function intends to modify. The calling
+        convention dictates which registers are callee-saved - the
+        Wikipedia article notes ARM preserves r4-r11, System V AMD64
+        preserves rbx, rbp, r12-r15.
+
+        The epilogue runs the same steps in reverse: restore saved
+        callee-saved registers, deallocate the local area, restore the
+        old frame pointer, and return. Optimizing compilers may omit the
+        frame pointer (-fomit-frame-pointer) to save one register, and
+        leaf functions can skip the prologue entirely on architectures
+        with a red zone.
+      common_mistakes: |
+        - Forgetting that exception unwinding needs accurate frame
+          information; omitting the frame pointer requires DWARF unwind
+          tables to be correct.
+      related_concepts: [calling-convention, frame-pointer, unwinding, red-zone]
+    follow_ups:
+      - Why does omitting the frame pointer hurt debuggers and profilers?
+      - What is tail-call elimination's interaction with the prologue?
+
+  - slug: caller-saved-vs-callee-saved
+    title: What is the difference between caller-saved and callee-saved registers?
+    difficulty: medium
+    frequency: high
+    tags: [calling-convention, register-saving, abi]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Calling_convention
+    source_section: "Register Preservation"
+    body: |
+      You are reading the System V AMD64 ABI and see registers split
+      into "volatile" and "preserved." Explain the distinction and how
+      it affects the compiler's code-generation choices.
+    answer:
+      hint: Caller-saved = the caller spills if it needs the value across a call. Callee-saved = the callee spills before clobbering.
+      brief: |
+        The calling convention article describes two categories.
+        Caller-saved (volatile) registers may be clobbered freely by the
+        called function; if the caller needs their values to survive
+        across the call, the caller must spill them to the stack first.
+        Callee-saved (preserved) registers must hold the same value when
+        the callee returns as they did on entry; the callee must save
+        any it intends to modify and restore them in the epilogue.
+
+        The compiler uses this when allocating registers: short-lived
+        values that do not span calls go in caller-saved registers to
+        avoid prologue overhead; long-lived values that need to survive
+        many calls go in callee-saved registers, paying the
+        save/restore once. The ABI carefully splits the register file
+        so both patterns are cheap.
+      tradeoffs: |
+        More caller-saved registers = cheaper leaf calls, more expensive
+        long-lived values. More callee-saved = the opposite. ABIs pick
+        a balance.
+      related_concepts: [register-allocation, prologue-epilogue, abi]
+    follow_ups:
+      - In System V AMD64, which registers are caller-saved and which are callee-saved?
+      - How does a register allocator decide which set to use for a given live range?

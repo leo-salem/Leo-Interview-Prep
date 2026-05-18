@@ -1,0 +1,550 @@
+section: company
+topic:
+  slug: company-google
+  name: Google - Algorithms, Ambiguity, Scalability Reasoning
+  description: Google's algorithm-heavy coding loop, the hiring-committee process, "Googliness", and the planetary-scale system-design heritage (MapReduce, Bigtable, Spanner, Borg).
+  sort_order: 50
+
+resources:
+  - title: Google Research publications
+    url: https://research.google/pubs/
+    description: Google Research papers - MapReduce, Bigtable, Spanner, Chubby, Borg, Dapper, F1, Photon, Monarch. The lineage system-design interviews are tested against.
+  - title: Google - How we hire
+    url: https://www.google.com/about/careers/applications/how-we-hire/
+    description: Google's own description of the hiring process, attributes evaluated and the hiring-committee structure.
+  - title: Google SRE
+    url: https://sre.google/
+    description: The SRE books (Site Reliability Engineering, The Site Reliability Workbook). SLOs, error budgets, blameless postmortems, toil.
+  - title: Abseil C++ Tips of the Week
+    url: https://abseil.io/tips/
+    description: Google's internal C++ style guidance, published externally. Reveals the coding standards Google interviewers expect.
+
+questions:
+  - slug: google-interview-style-overview
+    title: What's distinctive about Google interviews?
+    difficulty: medium
+    frequency: high
+    tags: [google, interview-style]
+    source_repo: google-research
+    source_url: https://www.google.com/about/careers/applications/how-we-hire/
+    source_section: How we hire - interview process
+    body: |
+      Google is the canonical "hard algorithms"
+      interview. Beyond the LeetCode reputation, what
+      actually makes their loop distinct?
+    answer:
+      hint: Algorithmic depth + thinking-out-loud + hiring committee judging the packet, not just the interviewers.
+      brief: |
+        Distinctive features:
+
+        - Algorithm depth - medium-to-hard LeetCode
+          (graphs, DP, intervals, tries). Multiple coding
+          rounds; pattern recognition matters but so does
+          first-principles reasoning when the problem is
+          unfamiliar.
+        - Think out loud - interviewers explicitly score
+          on communication and reasoning, not just the
+          final answer. Silent candidates fail even with
+          working code.
+        - Clarify before coding - Google problems are
+          often deliberately underspecified. Asking the
+          right clarifying question is a graded signal.
+        - System design (L5+) - planetary-scale reasoning
+          drawing on Google heritage (Spanner-style
+          consistency, MapReduce-style batch, Bigtable-
+          style storage).
+        - "Googliness & Leadership" - mostly behavioral,
+          checks collaboration and humility.
+        - Hiring committee - your interviewers don't make
+          the hire decision; they write feedback packets
+          that a separate committee reads. So the packet
+          matters more than rapport with one interviewer.
+
+        That last point is unusual: it means good
+        feedback writers help you and means a single
+        thumbs-down can be overruled.
+      common_mistakes: |
+        - Going silent.
+        - Jumping to code without clarifying.
+        - Optimizing prematurely instead of getting a
+          working brute force on the board first.
+        - Treating Googliness as a formality.
+      related_concepts: [hiring-committee, googliness, thinking-out-loud, brute-force-first]
+    follow_ups:
+      - How does the hiring committee actually work?
+      - What's Googliness in concrete terms?
+
+  - slug: google-engineering-culture
+    title: What is Google's engineering culture and how does it show up in interviews?
+    difficulty: easy
+    frequency: high
+    tags: [google, culture, googliness]
+    source_repo: google-research
+    source_url: https://www.google.com/about/careers/applications/how-we-hire/
+    source_section: How we hire - attributes
+    body: |
+      Google's hiring page lists four attributes: General
+      Cognitive Ability, Role-Related Knowledge,
+      Leadership, and Googliness. What do these mean in
+      practice and how do interviewers test them?
+    answer:
+      hint: GCA = reasoning under ambiguity, not IQ trivia. Googliness = comfort with ambiguity, intellectual humility, bias toward team success.
+      brief: |
+        Google's four attributes, decoded:
+
+        - General Cognitive Ability (GCA) - how you reason
+          through new problems. Tested in coding (do you
+          break problems into pieces?) and design (do
+          you reason from constraints, or recite
+          patterns?). NOT IQ trivia.
+        - Role-Related Knowledge (RRK) - specific
+          technical depth in your area. Languages,
+          systems, paradigms. Tested in coding and design.
+        - Leadership - emergent leadership: do you step
+          up when nobody asked you to, share credit,
+          coach others? Tested in behavioral.
+        - Googliness - comfort with ambiguity,
+          intellectual humility, customer focus, bias
+          to act, "no jerks" rule. Tested in behavioral
+          and observed across all rounds.
+
+        Engineering-culture themes from internal sources
+        (Software Engineering at Google book,
+        Abseil tips, SRE book):
+
+        - Code-review-as-mentorship - readability culture,
+          per-language readability reviewers.
+        - Monorepo (google3) with Bazel; consistent
+          build/test/deploy across the company.
+        - SRE model - SLOs, error budgets, blameless
+          postmortems; operations are first-class.
+        - "Software engineering is programming integrated
+          over time" - design for maintenance, not just
+          launch.
+      common_mistakes: |
+        - Treating Googliness as "be smiley" - it's
+          really humility and adaptability.
+        - Showing off RRK at the expense of GCA - reciting
+          memorized patterns hurts you.
+      related_concepts: [gca, rrk, googliness, slos, error-budgets, monorepo]
+    follow_ups:
+      - What's the "no jerks" rule?
+      - How important is readability culture?
+
+  - slug: google-tech-algorithms-mastery
+    title: What algorithmic patterns dominate Google coding rounds?
+    difficulty: medium
+    frequency: high
+    tags: [google, tech, algorithms]
+    source_repo: interviewing-io
+    source_url: https://www.interviewing.io/blog
+    source_section: Google coding interview patterns
+    body: |
+      Google leans heavily on a stable set of algorithmic
+      patterns. Which ones recur, and what should you
+      drill?
+    answer:
+      hint: Graphs (BFS/DFS/Dijkstra/Union-Find), DP (1D/2D/state-machine), intervals, tries, sliding window, heap-based top-K, binary search on the answer.
+      brief: |
+        High-frequency Google patterns:
+
+        - Graphs - BFS/DFS, Union-Find, topological sort,
+          Dijkstra, bipartite check. Maze/grid problems
+          modeled as graphs.
+        - Dynamic programming - 1D (climbing stairs, coin
+          change), 2D (edit distance, LCS, knapsack),
+          state-machine (stock buy/sell), interval DP.
+        - Intervals - merge, insert, meeting rooms, line
+          sweep.
+        - Tries - autocomplete, prefix queries, word
+          search.
+        - Sliding window - longest substring with
+          constraints, minimum window.
+        - Top-K - heap-based, quickselect, bucket sort.
+        - Binary search on the answer - "smallest X such
+          that condition is true".
+        - Backtracking - permutations, combinations,
+          N-queens, sudoku.
+
+        What Google rewards beyond solving:
+        - Clean brute force first, then optimize.
+        - Correct complexity analysis.
+        - Edge cases proactively (empty, single element,
+          duplicates, overflow, negative).
+        - Clean code (meaningful names, small functions).
+      common_mistakes: |
+        - Memorizing solutions without understanding the
+          pattern - falls apart on twists.
+        - Skipping brute force and trying to optimize
+          immediately.
+        - Wrong complexity claim (saying O(n) when it's
+          O(n log n)).
+      related_concepts: [graph-algorithms, dynamic-programming, sliding-window, binary-search-on-answer]
+    follow_ups:
+      - Which pattern is most under-practiced relative to its frequency?
+      - How deep do they go on DP?
+
+  - slug: google-tech-planetary-scale-design
+    title: "Google system design - design a globally-consistent counter (planetary-scale)."
+    difficulty: hard
+    frequency: medium
+    tags: [google, tech, system-design, distributed-systems]
+    source_repo: google-research
+    source_url: https://research.google/pubs/
+    source_section: Spanner, Photon, Monarch papers
+    related_to: ["system-design/cap-theorem/cp-vs-ap-examples", "system-design/database-sharding/sharding-strategies"]
+    body: |
+      A Google-flavored system-design prompt: design a
+      counter you can increment from any region and read
+      a globally-consistent total from. Walk through the
+      tradeoffs.
+    answer:
+      hint: Sharded counter for write throughput, periodic aggregation, decide consistency vs latency (Spanner-style strict consistency vs eventual aggregation).
+      brief: |
+        Sketch:
+
+        - Per-region sharded counters - reads/writes hit
+          a local shard for low latency. Each shard is
+          a row in a strongly-consistent store (Spanner)
+          or a key in a per-region KV.
+        - Read = sum across shards. Eventual consistency
+          option: sum local cached values; periodic
+          background sync.
+        - Strong consistency option: Spanner read at
+          a globally-consistent snapshot. Costs latency
+          (~tens of ms cross-region) but gives you a
+          single value everyone agrees on.
+        - Hot-key handling: if one logical counter is
+          hammered, shard further by request_id %
+          subshard_count and sum at read time.
+
+        Google interviewers want to hear:
+        - The CAP/PACELC tradeoff explicit (you cannot
+          have low-latency cross-region writes AND strong
+          global consistency simultaneously during
+          partitions).
+        - Spanner's TrueTime referenced - how Google
+          gets external consistency by waiting out
+          uncertainty intervals.
+        - Failure modes: region outage, hot key,
+          aggregation lag.
+        - The actual question: "how stale can the read
+          be?" defines the architecture.
+
+        They will probably push: "what if 1M increments
+        per second to a single key?" - that's the hot-key
+        problem; subshard with counter[key][rand %
+        N_subshards] and sum on read.
+      common_mistakes: |
+        - Pretending you can have low cross-region write
+          latency AND strong consistency without paying
+          a cost.
+        - Reaching for Redis when the prompt is
+          planetary-scale.
+        - Skipping the staleness question.
+      tradeoffs: |
+        Spanner-style strong consistency vs eventual
+        aggregation: choose based on whether the reader
+        will MAKE A DECISION on the read (then strong)
+        or just display a number (then eventual).
+      related_concepts: [spanner, truetime, sharded-counter, hot-key, pacelc]
+    follow_ups:
+      - How does Spanner achieve external consistency?
+      - What's the read latency budget?
+
+  - slug: google-tech-mapreduce-heritage
+    title: Why does Google still teach MapReduce, Bigtable and Spanner in system-design interviews?
+    difficulty: medium
+    frequency: medium
+    tags: [google, tech, system-design, heritage]
+    source_repo: google-research
+    source_url: https://research.google/pubs/
+    source_section: MapReduce, Bigtable, Spanner
+    related_to: ["system-design/batch-vs-stream/lambda-vs-kappa-architecture", "system-design/database-sharding/sharding-strategies"]
+    body: |
+      Google's foundational papers (GFS 2003, MapReduce
+      2004, Bigtable 2006, Spanner 2012) shaped the
+      industry. Why do they still dominate interviews
+      decades later?
+    answer:
+      hint: They are the vocabulary. Hadoop, HDFS, HBase, Cassandra, DynamoDB, CockroachDB are all "build a clone of X from this paper". Knowing the originals lets you reason from first principles.
+      brief: |
+        Why each paper still matters:
+
+        - GFS / Colossus - chunked, replicated, append-
+          mostly file system on commodity hardware. The
+          shape underneath every modern blob store.
+        - MapReduce - batch compute on top of GFS;
+          functional map + shuffle + reduce. Even though
+          Spark/Flink supersede it, the mental model
+          is identical.
+        - Bigtable - sparse, sorted, column-family KV
+          store on GFS. Inspired HBase, Cassandra,
+          DynamoDB (loosely). Teaches LSM trees,
+          tablet servers, range-based sharding.
+        - Spanner - globally-distributed, strongly-
+          consistent SQL using TrueTime for external
+          consistency. Inspired CockroachDB, YugabyteDB.
+          Teaches that strong consistency is buyable
+          with the right hardware (atomic clocks +
+          GPS) and protocol.
+        - Borg - cluster manager; Kubernetes is its
+          public descendant.
+        - Dapper - distributed tracing; the parent of
+          OpenTelemetry / Jaeger / Zipkin.
+
+        Interview signal: when an interviewer asks
+        "how would you build [X]", citing the right
+        paper shortcuts a lot of design and shows
+        you've done the reading.
+      related_concepts: [gfs, mapreduce, bigtable, spanner, borg, dapper, truetime]
+    follow_ups:
+      - Read order if you've never read any of them?
+      - Is MapReduce still used internally?
+
+  - slug: google-tech-sre-slos
+    title: How does Google SRE think about SLOs and error budgets?
+    difficulty: medium
+    frequency: medium
+    tags: [google, tech, sre]
+    source_repo: google-research
+    source_url: https://sre.google/
+    source_section: SRE book - SLOs and Error Budgets
+    related_to: ["system-design/availability/slo-sla-sli", "system-design/availability/error-budgets"]
+    body: |
+      Google invented the modern SLO / error-budget
+      vocabulary. Why is the error budget such a
+      load-bearing concept for them?
+    answer:
+      hint: SLO turns reliability into a quantitative resource that product and SRE share; the error budget is what you can "spend" on risky launches.
+      brief: |
+        Canonical SRE definitions:
+
+        - SLI (indicator) - what you measure (e.g. fraction
+          of HTTP requests returning 2xx/3xx).
+        - SLO (objective) - target for the SLI (e.g.
+          99.9% of requests succeed in a rolling 28-day
+          window).
+        - Error budget - 100% minus SLO (= 0.1% in the
+          example). The amount of failure you are
+          ALLOWED to spend.
+        - SLA (agreement) - contractual; usually weaker
+          than the internal SLO.
+
+        Why error budgets matter culturally:
+
+        - They turn reliability into a shared currency
+          between SRE and product engineering. SRE does
+          not "block" launches arbitrarily; it points to
+          the budget.
+        - If the budget is healthy, product can take more
+          launch risk. If the budget is burned, launches
+          freeze until the system stabilizes - automatic
+          back-pressure.
+        - It depersonalizes the reliability/velocity
+          fight.
+
+        Other Google SRE ideas that recur in interviews:
+
+        - Toil - manual, repetitive, automatable work;
+          capped (~50%) so SRE time is reserved for
+          engineering.
+        - Blameless postmortems - focus on systems and
+          processes, not individuals.
+        - Eliminating launch toil via canaries +
+          automation.
+      common_mistakes: |
+        - Confusing SLO and SLA.
+        - 100% as the target - always wrong; 100% means
+          no room for releases.
+      related_concepts: [sli, slo, error-budget, toil, blameless-postmortem]
+    follow_ups:
+      - What do you do when the error budget is exhausted?
+      - How do you pick the right SLO?
+
+  - slug: google-behavioral-ambiguity
+    title: "Google behavioral - tell me about a time you worked through a highly ambiguous problem."
+    difficulty: medium
+    frequency: high
+    tags: [google, behavioral, googliness]
+    source_repo: google-research
+    source_url: https://www.google.com/about/careers/applications/how-we-hire/
+    source_section: Googliness and Leadership
+    body: |
+      Googliness explicitly includes "comfort with
+      ambiguity." How do you tell a behavioral story
+      that lands this signal?
+    answer:
+      hint: Concrete project where the goal/spec/owner was unclear, the structure you imposed, the result, what you learned about yourself.
+      brief: |
+        Pattern:
+
+        - S: a project that started without clear goal,
+          owner, or spec.
+        - T: why you - you stepped up without being asked.
+        - A:
+          1. Imposed structure - wrote down the question
+             you were trying to answer.
+          2. Identified the smallest experiment that
+             would tell you whether to keep going.
+          3. Built shared understanding with stakeholders
+             before plowing ahead.
+        - R: what you shipped, what you learned, and
+          ideally what you killed.
+
+        Google's culture rewards engineers who treat
+        ambiguity as a feature of interesting work, not
+        a blocker. Bonus signal: a moment where you
+        decided NOT to do something because the data
+        didn't justify it.
+      common_mistakes: |
+        - Stories where the spec was clear.
+        - "I waited for guidance from my manager" -
+          fails Googliness.
+        - No moment of self-imposed structure.
+      related_concepts: [googliness, ambiguity, emergent-leadership]
+    follow_ups:
+      - What would you do differently next time?
+      - When did you decide to stop?
+
+  - slug: google-behavioral-collaboration
+    title: "Google behavioral - tell me about a disagreement you had with someone more senior."
+    difficulty: medium
+    frequency: medium
+    tags: [google, behavioral, googliness]
+    source_repo: google-research
+    source_url: https://www.google.com/about/careers/applications/how-we-hire/
+    source_section: Leadership and Googliness
+    body: |
+      Tests both Leadership (do you speak up?) and
+      Googliness (can you disagree without damaging
+      trust?). What does a strong answer look like?
+    answer:
+      hint: Specific disagreement, what you did to surface it productively, what the outcome was, what you'd do again.
+      brief: |
+        Strong pattern:
+
+        - The disagreement - technical, specific, not a
+          personality conflict.
+        - How you raised it - in a 1:1, with data, framed
+          as a question not an accusation.
+        - The senior person's view - presented charitably.
+        - Resolution - sometimes you won, sometimes they
+          did, sometimes a third option emerged. ALL OK.
+        - What's lasting - either the decision, or your
+          relationship, or a process change.
+
+        Google interviewers especially reward:
+        - You went direct first (didn't escalate around).
+        - You changed your mind when the data warranted.
+        - You preserved the relationship.
+      common_mistakes: |
+        - Story where you were right and the senior person
+          was wrong and learned a lesson - reads as
+          arrogant.
+        - Story where you backed down to keep peace -
+          fails Leadership.
+      related_concepts: [disagreement, charitable-framing, leadership-without-authority]
+    follow_ups:
+      - What if they still disagreed at the end?
+      - How is the relationship now?
+
+  - slug: google-followup-hiring-committee
+    title: "Google follow-up - what does the hiring committee actually do?"
+    difficulty: easy
+    frequency: medium
+    tags: [google, interview-process, hiring-committee]
+    source_repo: google-research
+    source_url: https://www.google.com/about/careers/applications/how-we-hire/
+    source_section: Hiring committees
+    body: |
+      Candidates often think their interviewers decide.
+      They don't. How does the committee work and what
+      should that change about your prep?
+    answer:
+      hint: Interviewers write detailed feedback packets; a separate committee reads packets and decides; no single interviewer can hire or no-hire you.
+      brief: |
+        Process:
+
+        - Each interviewer scores you (1-4 scale roughly)
+          across the relevant attributes (GCA, RRK,
+          Leadership, Googliness) and writes detailed
+          feedback - what you said, how you reasoned,
+          what they observed.
+        - The packet (your resume + interviewer feedback
+          + recruiter notes) goes to a hiring committee
+          of unrelated Googlers.
+        - The committee reads the packet and votes
+          hire / no hire / leaning.
+        - A separate executive review approves committee
+          hires.
+        - Team matching is usually AFTER the hire decision;
+          you join Google, then find a team.
+
+        Implications for prep:
+        - Verbalize your reasoning - the interviewer can
+          only put in the packet what they heard.
+        - Don't despair after one bad round - the
+          committee reads the whole packet.
+        - Don't try to charm one interviewer; charm
+          doesn't reach the committee.
+        - Strong feedback narrators are your ally.
+      related_concepts: [hiring-committee, packet, team-matching, exec-review]
+    follow_ups:
+      - How long does the committee take?
+      - Can the committee overrule interviewers?
+
+  - slug: google-curveball-open-ended-design
+    title: "Google curveball - design a system but I'm not going to tell you the requirements."
+    difficulty: hard
+    frequency: medium
+    tags: [google, system-design, surprise]
+    source_repo: interviewing-io
+    source_url: https://www.interviewing.io/blog
+    source_section: Google system-design interview reports
+    body: |
+      A Google interviewer says "design YouTube" or
+      "design Google Maps" and gives you almost no
+      constraints. They are watching to see whether you
+      clarify, scope, and make explicit choices, or
+      whether you panic-architect everything. What's the
+      right opening move?
+    answer:
+      hint: Slow down. Ask 4-6 clarifying questions to scope the problem to a 45-minute design. Write down the assumptions. THEN draw.
+      brief: |
+        First 5 minutes are make-or-break:
+
+        1. Clarify the user / scenario - "What problem
+           are we solving and for whom?" (Upload? Watch?
+           Live streaming? Recommendations?)
+        2. Clarify scale - "How many users? How many
+           uploads / queries per second? Read vs write
+           ratio?"
+        3. Clarify constraints - "What are the latency
+           expectations? Storage budget? Are we global?"
+        4. Pick the slice - "I'll focus on the upload+
+           transcode+playback flow; we can come back to
+           recommendations if time."
+        5. Sketch high-level boxes; THEN go deep on the
+           bottleneck.
+
+        Why this matters: Google interviewers want to see
+        that you can SCOPE a vague problem into something
+        you can solve in 45 minutes. Diving into "first
+        I'll use Kafka and Cassandra" without clarifying
+        is the most common failure.
+
+        Bonus signal: explicitly state your assumptions
+        as you go ("I'm assuming 1B daily active users
+        and ~10 reads per write"). The interviewer can
+        correct them, which both helps you AND scores
+        on communication.
+      common_mistakes: |
+        - Drawing boxes before clarifying.
+        - Tackling EVERY aspect (uploads + playback +
+          ads + recommendations + comments) shallowly.
+        - Reciting a memorized design.
+      related_concepts: [scoping, clarifying-questions, explicit-assumptions, depth-vs-breadth]
+    follow_ups:
+      - How do you decide which slice to go deep on?
+      - What if the interviewer keeps adding scope?

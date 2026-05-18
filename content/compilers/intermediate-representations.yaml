@@ -1,0 +1,391 @@
+section: compilers
+topic:
+  slug: intermediate-representations
+  name: Intermediate Representations
+  description: Why IR, AST vs TAC vs SSA, control-flow graphs, basic blocks, SSA and phi functions, LLVM IR, multiple IRs in one compiler.
+  sort_order: 50
+
+resources:
+  - title: "Wikipedia - Intermediate representation"
+    url: https://en.wikipedia.org/wiki/Intermediate_representation
+    description: Why IR exists, common forms, multiple-IR compilers (GCC, LLVM).
+  - title: "Wikipedia - Three-address code"
+    url: https://en.wikipedia.org/wiki/Three-address_code
+    description: TAC format with at most three operands per instruction.
+  - title: "Wikipedia - Static single-assignment form"
+    url: https://en.wikipedia.org/wiki/Static_single_assignment_form
+    description: SSA invariant, phi functions, dominance frontiers, use in LLVM and GCC.
+  - title: "Wikipedia - Control-flow graph"
+    url: https://en.wikipedia.org/wiki/Control-flow_graph
+    description: Basic blocks, edges, dominators, use in optimization.
+  - title: "Wikipedia - LLVM"
+    url: https://en.wikipedia.org/wiki/LLVM
+    description: LLVM project overview, SSA-based IR with three forms.
+
+questions:
+  - slug: what-is-ir
+    title: What is an intermediate representation and why have one?
+    difficulty: easy
+    frequency: high
+    tags: [ir, modularity, fundamentals]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Intermediate_representation
+    source_section: "Intermediate representation - lead"
+    body: |
+      A compiler could in theory translate AST directly to machine
+      code. Real compilers like GCC and LLVM insert one or more
+      intermediate representations between the front and back ends.
+      Define IR and explain Wikipedia's reasons for the indirection.
+    answer:
+      hint: A neutral middle language - same IR, many front ends, many back ends.
+      brief: |
+        Per Wikipedia an IR is the data structure or code used
+        internally by a compiler or virtual machine to represent
+        source code. A good IR is accurate enough to faithfully
+        represent the source without loss and independent of any
+        particular source or target language.
+
+        The big payoff is reuse. Wikipedia points out that systems
+        like GCC and LLVM "accept many different source languages
+        to generate code for many different target architectures."
+        Without a shared IR you would have M*N compilers for M
+        languages and N targets; with one you have M front ends +
+        N back ends, sharing all the middle-end optimization work.
+      related_concepts: [llvm-ir, gimple, modular-compiler]
+    follow_ups:
+      - Name two non-LLVM IRs in production use.
+
+  - slug: ast-vs-tac-vs-ssa
+    title: Compare AST, three-address code, and SSA as IR choices.
+    difficulty: medium
+    frequency: high
+    tags: [ast, tac, ssa]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Three-address_code
+    source_section: "Three-address code - lead"
+    body: |
+      ASTs, three-address code, and SSA all show up in real
+      compilers. They sit at different levels. Walk through what
+      each is good for and what each gives up.
+    answer:
+      hint: AST is structural; TAC is linear and operation-oriented; SSA adds the single-definition invariant.
+      brief: |
+        AST keeps the program's source structure - expressions
+        nested inside statements, scopes nested inside blocks. It
+        is great for name resolution, type checking, and
+        source-level transforms; bad for low-level optimization
+        because it does not expose control flow as a graph.
+
+        Three-address code is the classic linear IR. Per Wikipedia
+        TAC is "an intermediate code used by optimizing compilers
+        to aid in the implementation of code-improving
+        transformations." Each instruction has at most three
+        operands - typically `t1 := t2 + t3` - using symbolic
+        register names that "will be translated into actual
+        addresses during register allocation."
+
+        SSA tightens TAC with one extra rule: each variable is
+        assigned exactly once. That makes use-def chains trivial,
+        which makes most analyses dramatically simpler.
+      tradeoffs: |
+        AST for high-level transforms, TAC for general
+        optimization, SSA when you want serious optimization with
+        clean analysis.
+      related_concepts: [register-allocation, use-def-chain]
+    follow_ups:
+      - Why do compilers lower from AST to a lower IR rather than optimize the AST directly?
+
+  - slug: ssa-single-definition
+    title: What is the defining property of SSA and why does it matter?
+    difficulty: medium
+    frequency: high
+    tags: [ssa, single-assignment]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Static_single_assignment_form
+    source_section: "Static single-assignment form - lead"
+    body: |
+      "Static single assignment" sounds like an inconvenient
+      restriction. Yet every serious modern compiler uses it. Why is
+      the single-assignment rule worth the trouble?
+    answer:
+      hint: One definition per variable makes "where did this value come from?" trivial.
+      brief: |
+        Per Wikipedia SSA is an IR where each variable is assigned
+        exactly once. Mutation in the source - `x = x + 1` -
+        becomes a sequence of fresh names: `x_1 = x_0 + 1`.
+
+        The win, in Wikipedia's words: "when looking at a use of a
+        variable there is only one place where that variable may
+        have received a value." That makes constant propagation,
+        dead-code elimination, value numbering, and many other
+        analyses immediate rather than requiring a separate
+        reaching-definitions analysis. Use-def chains are encoded
+        directly in the IR rather than computed by a side pass.
+      common_mistakes: |
+        - Confusing SSA's "static" with "the program does not
+          mutate at runtime" - the program still runs the same;
+          SSA is a compile-time naming discipline.
+      related_concepts: [use-def-chain, constant-propagation, dead-code]
+    follow_ups:
+      - Name three optimizations SSA makes dramatically easier.
+
+  - slug: phi-functions
+    title: What are phi functions in SSA?
+    difficulty: hard
+    frequency: medium
+    tags: [ssa, phi, control-flow]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Static_single_assignment_form
+    source_section: "Static single-assignment form - Phi functions"
+    body: |
+      If each variable is assigned exactly once, what happens at the
+      end of an `if`/`else` where two branches both assigned to
+      what was logically the same variable? Explain how SSA handles
+      it.
+    answer:
+      hint: A phi function picks the right version based on which predecessor block ran.
+      brief: |
+        When two branches define `x_1` and `x_2`, the join point
+        after the `if` needs to refer to "whichever of those was
+        most recently written." SSA inserts a phi function:
+        `x_3 = phi(x_1, x_2)`, which conceptually picks `x_1` if
+        control reached the join via the first predecessor and
+        `x_2` if via the second.
+
+        Phi is not a real instruction - the back end lowers it
+        away during SSA destruction, typically by inserting copies
+        on incoming edges. But during optimization the phi is
+        invaluable: it lets every reference still point to a
+        single, named definition, preserving the SSA invariant
+        across control flow merges.
+      deep: |
+        Where you put phi nodes is determined by the dominance
+        frontier of each definition - phi functions go in blocks
+        on the frontier of any block that defines the variable.
+      related_concepts: [dominance-frontier, ssa-destruction]
+    follow_ups:
+      - What is a dominance frontier and how is it computed?
+
+  - slug: basic-blocks-and-cfg
+    title: What are basic blocks and the control-flow graph?
+    difficulty: medium
+    frequency: high
+    tags: [cfg, basic-block]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Control-flow_graph
+    source_section: "Control-flow graph - Definition"
+    body: |
+      Modern compiler IRs are organized around the control-flow
+      graph. Define a basic block and a CFG, and explain why this
+      organization is useful.
+    answer:
+      hint: A basic block runs straight-line; the CFG glues blocks together with jump edges.
+      brief: |
+        Per Wikipedia, a basic block is a straight-line sequence
+        of instructions where "only the last instruction or
+        statement in each block can perform control flow." You
+        enter at the top, you leave at the bottom - no jumps in,
+        no jumps out (except at the end). A CFG is the directed
+        graph whose nodes are basic blocks and whose edges are the
+        possible jumps between them.
+
+        Two blocks have an edge from A to B if control can flow
+        from the end of A to the start of B. Wikipedia notes the
+        CFG "is essential to many compiler optimizations and
+        static-analysis tools." Most data-flow analyses, dead-code
+        elimination, and loop optimization are phrased as graph
+        problems on the CFG.
+      related_concepts: [data-flow-analysis, dominator-tree, reachability]
+    follow_ups:
+      - What does it mean for one block to dominate another?
+
+  - slug: why-llvm-uses-ssa
+    title: Why did LLVM choose SSA for its IR?
+    difficulty: medium
+    frequency: medium
+    tags: [llvm, ssa, design]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/LLVM
+    source_section: "LLVM - Description"
+    body: |
+      LLVM IR is one of the most widely used compiler IRs in the
+      world. Its core design choice is SSA. What did LLVM gain from
+      that choice, and what other key design properties does the IR
+      have?
+    answer:
+      hint: SSA + typed + three forms (text, in-memory, bitcode).
+      brief: |
+        Per Wikipedia, LLVM's IR uses SSA - each variable (called
+        a typed register) is "assigned once and then frozen,"
+        which the article notes "simplifies dependency analysis
+        among variables." That simplification is the underlying
+        reason LLVM's optimizer can be reused across so many
+        languages: most optimizations only need to look at the IR,
+        not the source.
+
+        LLVM IR is typed - every value has a static type, so
+        passes can do type-driven transforms (size of loads,
+        signed vs unsigned arithmetic) without re-deriving the
+        type. It exists in three equivalent forms: human-readable
+        assembly (.ll), an in-memory representation for front
+        ends, and a dense bitcode format (.bc) for serialization
+        between tools. LLVM also supports "compile-time, link-time,
+        and runtime optimization," enabling both AOT and JIT.
+      related_concepts: [llvm-ir, ssa, language-agnostic]
+    follow_ups:
+      - What is link-time optimization and how does LLVM do it?
+
+  - slug: lowering-ast-to-ir
+    title: How does a compiler lower an AST into an IR?
+    difficulty: medium
+    frequency: medium
+    tags: [lowering, codegen, ir]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Three-address_code
+    source_section: "Three-address code - lead"
+    body: |
+      The front end produces an AST, the middle wants an IR. Walk
+      through how a compiler lowers a small expression like
+      `a = b + c * d;` into three-address code.
+    answer:
+      hint: Post-order walk; generate temps for sub-expressions; flatten into a sequence.
+      brief: |
+        The compiler walks the AST post-order. For each leaf it
+        emits no code (the value is already an operand). For each
+        internal node it emits one TAC instruction whose result is
+        a fresh temporary.
+
+        For `a = b + c * d;` the lowering is:
+        `t1 := c * d`
+        `t2 := b + t1`
+        `a := t2`
+
+        The nested expression became a flat sequence with at most
+        three operands per instruction, in the format Wikipedia
+        describes. Temporaries are symbolic - register allocation
+        in the back end maps them to physical registers (or
+        spills). Control flow like `if`/`while` is similarly
+        lowered into conditional and unconditional jumps between
+        labeled blocks, producing the CFG the rest of the middle
+        end will work on.
+      related_concepts: [register-allocation, basic-blocks, post-order]
+    follow_ups:
+      - How is short-circuit `&&` lowered into TAC?
+
+  - slug: multiple-irs-in-one-compiler
+    title: Why do real compilers use multiple IRs in one pipeline?
+    difficulty: hard
+    frequency: medium
+    tags: [multi-ir, gcc, lowering]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Intermediate_representation
+    source_section: "Intermediate representation - Examples"
+    body: |
+      GCC does not use one IR. It uses GENERIC, then GIMPLE, then
+      RTL. Why pay the engineering cost of multiple IRs instead of
+      picking one and sticking with it?
+    answer:
+      hint: Each IR sits at a different abstraction level, suited to different optimizations.
+      brief: |
+        Wikipedia points out that GCC moves through several IRs in
+        sequence - GENERIC, GIMPLE (an SSA-based form noted as
+        "lower-level than GENERIC; input for most optimizers"),
+        and RTL closer to the target. The reason is that different
+        optimizations want different abstraction levels.
+
+        High-level transforms like inlining and devirtualization
+        are easier on a high-level, AST-like IR that still
+        understands types and language constructs. Mid-level
+        analyses like SSA-based constant propagation and loop
+        unrolling want a flatter, typed, SSA IR. Low-level
+        register allocation, instruction selection, and scheduling
+        want something close to machine code.
+
+        Forcing one IR to span all these levels makes it bad at
+        all of them. The cost is the lowering passes between IRs,
+        but those are usually mechanical compared with the
+        optimization gains.
+      tradeoffs: |
+        Multiple IRs: more flexibility, cleaner passes, more
+        engineering. Single IR (like JavaScript engines often
+        do): simpler, but each optimization has to work harder.
+      related_concepts: [gimple, rtl, mlir, lowering]
+    follow_ups:
+      - What is MLIR and how does it generalize the multi-IR idea?
+
+  - slug: ssa-conversion
+    title: How does a compiler convert ordinary code into SSA?
+    difficulty: hard
+    frequency: low
+    tags: [ssa, conversion, dominance]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Static_single_assignment_form
+    source_section: "Static single-assignment form - Converting to SSA"
+    body: |
+      You have built a CFG out of three-address code with normal
+      mutating variables. Sketch the standard algorithm to convert
+      to SSA form.
+    answer:
+      hint: Place phi nodes on dominance frontiers, then rename variables in a dominator-tree walk.
+      brief: |
+        The classic Cytron-style algorithm has two phases.
+
+        First, place phi nodes. For each variable, find every
+        basic block that assigns to it. For each such block, place
+        a phi for that variable in every block on its dominance
+        frontier - intuitively, the blocks where control paths
+        from different definitions first merge. Wikipedia
+        describes the dominance frontier of A as "the set of nodes
+        B where A does not strictly dominate B, but does dominate
+        some immediate predecessor of B." Iterate, because each
+        new phi is itself a definition that may trigger more phis.
+
+        Second, rename. Walk the dominator tree top-down. For each
+        definition of `x`, generate a fresh version like `x_3` and
+        push it on a per-variable stack. Every use of `x` in
+        scope becomes the top of the stack. Phi inputs get the
+        current version from the predecessor block. Pop on the
+        way back up.
+      deep: |
+        Going out of SSA before code generation involves
+        "color-out" algorithms and copy coalescing to undo the
+        renaming with as few copies as possible.
+      related_concepts: [dominator-tree, cytron-algorithm, ssa-destruction]
+    follow_ups:
+      - Why is the dominance frontier the right place for phi nodes?
+
+  - slug: bytecode-as-ir
+    title: How does bytecode like JVM bytecode fit into the IR picture?
+    difficulty: medium
+    frequency: medium
+    tags: [bytecode, jvm, portable-ir]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Intermediate_representation
+    source_section: "Intermediate representation - lead"
+    body: |
+      JVM bytecode and .NET CIL are clearly intermediate forms - but
+      they ship as the deployment artifact, not just as a compiler
+      internal. Where do they sit in the IR spectrum, and how do
+      they differ from LLVM IR?
+    answer:
+      hint: Bytecode is a portable, stable, stack-machine-oriented IR meant for runtimes, not just compilers.
+      brief: |
+        JVM bytecode and CIL are IRs in the strict sense -
+        Wikipedia includes "Common Intermediate Language" as an
+        example. They differ from LLVM IR in two ways. First,
+        they are stack-machine-oriented rather than SSA, which
+        keeps the encoding small but makes optimization harder
+        directly on the bytecode (JITs typically lower it into
+        their own SSA-style IR internally). Second, they are
+        stable and standardized so that a `.class` or `.dll` file
+        compiled once runs on any compliant VM.
+
+        LLVM IR is also language-agnostic, but it is not a
+        deployment format - versions change, and it is not
+        designed to be a long-term portable artifact. WebAssembly
+        is closer to the "ship an IR" model and is in fact
+        intentionally designed to be a portable compilation target
+        like JVM bytecode.
+      related_concepts: [stack-machine, jit, webassembly]
+    follow_ups:
+      - Why is bytecode usually stack-based rather than register-based?

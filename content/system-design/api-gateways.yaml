@@ -1,0 +1,343 @@
+section: system-design
+topic:
+  slug: api-gateways
+  name: API Gateways
+  description: What an API gateway is, vs reverse proxy, vs service mesh, edge auth, rate limiting, aggregation, transformation, and when not to use one.
+  sort_order: 115
+
+resources:
+  - title: "Wikipedia - API management"
+    url: https://en.wikipedia.org/wiki/API_management
+    description: API gateway definition, transformation engine, security and analytics
+  - title: "AWS API Gateway"
+    url: https://aws.amazon.com/api-gateway/
+    description: Managed gateway service - auth, throttling, monitoring
+  - title: "donnemartin/system-design-primer - Reverse proxy and microservices"
+    url: https://github.com/donnemartin/system-design-primer
+    description: Reverse proxy patterns, microservices boundaries
+
+questions:
+  - slug: api-gateway-what-is
+    title: What is an API gateway?
+    difficulty: easy
+    frequency: high
+    tags: [api-gateway, fundamentals]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/API_management
+    source_section: "API management - Gateway"
+    body: |
+      Define an API gateway in a way that distinguishes it from a
+      plain HTTP server or a load balancer.
+    answer:
+      hint: It's the front door to your APIs - one place to enforce policy across many backends.
+      brief: |
+        Per Wikipedia's API management article, an API gateway is "a
+        server that acts as an API front-end, receives API requests,
+        enforces throttling and security policies, passes requests
+        to the back-end service and then passes the response back to
+        the requester."
+
+        The distinguishing trait vs a generic reverse proxy: an API
+        gateway is *API-aware*. It knows about routes, methods, API
+        keys, OAuth scopes, request and response schemas. It usually
+        ships with a "transformation engine to orchestrate and modify
+        the requests and responses on the fly" and "functionality to
+        support authentication, authorization, security, audit and
+        regulatory compliance."
+
+        AWS frames the same idea as a "fully managed service that
+        makes it easy for developers to create, publish, maintain,
+        monitor, and secure APIs at any scale" - the gateway is the
+        "front door" to backend services.
+      related_concepts: [reverse-proxy, bff, edge-services]
+    follow_ups:
+      - Name three commercial or open-source API gateways.
+
+  - slug: gateway-vs-reverse-proxy
+    title: How is an API gateway different from a reverse proxy?
+    difficulty: medium
+    frequency: high
+    tags: [api-gateway, reverse-proxy]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/API_management
+    source_section: "API management - Gateway"
+    body: |
+      NGINX is a reverse proxy and you can technically do
+      auth/rate-limiting in it. So why do people deploy a separate
+      API gateway? Where's the line?
+    answer:
+      hint: Every API gateway is a reverse proxy. Not every reverse proxy is an API gateway.
+      brief: |
+        A reverse proxy forwards requests and optionally does
+        caching, TLS termination, and basic ACLs. Its mental model
+        is *connections*.
+
+        An API gateway adds an *API-aware policy layer* on top. Per
+        Wikipedia it includes a "transformation engine," supports
+        "authentication, authorization, security, audit," and
+        integrates with developer portals, analytics, and
+        monetization. It models routes, methods, schemas, API keys,
+        OAuth scopes, and quotas as first-class objects.
+
+        Practically: if you only need "send /api/* to this upstream
+        and add gzip," a reverse proxy is enough. If you need
+        per-consumer rate limits, OAuth flow, request validation
+        against an OpenAPI schema, and a developer portal that
+        publishes the API, you've outgrown raw NGINX and want a
+        gateway like Kong, Tyk, Apigee, or AWS API Gateway.
+      tradeoffs: |
+        Gateways add a managed product (and often a license cost) in
+        front of every API call. For internal-only RPC traffic you
+        often want a service mesh instead.
+      related_concepts: [reverse-proxy, openapi, developer-portal]
+    follow_ups:
+      - Could NGINX with Lua plugins replace a Kong-style gateway?
+
+  - slug: gateway-vs-service-mesh
+    title: API gateway vs service mesh - what's the difference?
+    difficulty: hard
+    frequency: medium
+    tags: [api-gateway, service-mesh, microservices]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/API_management
+    source_section: "API management - Gateway"
+    body: |
+      A service mesh (Istio, Linkerd) also does auth, retries,
+      observability, and traffic routing. So why deploy both?
+    answer:
+      hint: Gateway = north-south (client to cluster). Mesh = east-west (service to service).
+      brief: |
+        The two solve overlapping problems at different boundaries:
+
+        - **API gateway** sits at the edge of your system. It handles
+          *north-south* traffic - external clients to internal APIs.
+          It's where you do customer-facing auth (OAuth, API keys),
+          per-consumer quotas, response aggregation, and the public
+          API contract.
+        - **Service mesh** runs as sidecars next to each service. It
+          handles *east-west* traffic - service-to-service inside the
+          cluster. It does mTLS between services, retries, circuit
+          breaking, traffic splitting for canaries, and golden
+          metrics.
+
+        You typically run both: the gateway is the public front door
+        with rich API-management features (per Wikipedia: auth,
+        analytics, monetization), while the mesh handles
+        intra-cluster reliability that the gateway never sees.
+
+        Some platforms blur the line (Istio's ingress gateway, Kong
+        Mesh) but the architectural distinction holds: edge policy
+        vs in-cluster RPC policy.
+      related_concepts: [istio, linkerd, sidecar, mtls]
+    follow_ups:
+      - Where do you enforce per-user rate limits - gateway or mesh?
+
+  - slug: gateway-edge-auth
+    title: How does an API gateway centralize authentication?
+    difficulty: medium
+    frequency: high
+    tags: [api-gateway, auth, oauth, jwt]
+    source_repo: aws
+    source_url: https://aws.amazon.com/api-gateway/
+    source_section: "Authorization and access control"
+    body: |
+      Walk through how authentication is done at the gateway and
+      why that's better than each microservice rolling its own.
+    answer:
+      hint: Validate the token once at the edge, then pass identity downstream in trusted headers.
+      brief: |
+        AWS API Gateway supports auth via "AWS Identity and Access
+        Management (IAM) and Amazon Cognito" plus native OIDC,
+        OAuth2, and "Lambda authorizers" for custom logic. Wikipedia
+        notes API management provides "functionality to support
+        authentication, authorization, security, audit and
+        regulatory compliance."
+
+        The pattern in practice:
+
+        1. Client sends `Authorization: Bearer <JWT>` to the gateway.
+        2. Gateway validates the JWT signature, expiry, issuer, and
+           required scopes - exactly once.
+        3. Gateway forwards the request to the backend with a
+           trusted header like `X-User-Id` and `X-Scopes` (over
+           mTLS or on a private network).
+        4. Backends trust those headers - they don't re-validate
+           tokens or know about your identity provider.
+
+        Benefits: one team owns auth, no chance of a service "forgetting"
+        to validate, easy to rotate signing keys, and you can plug in
+        a new IdP without touching backends.
+      common_mistakes: |
+        Letting clients reach backends directly while ALSO going
+        through the gateway. The "trusted header" trick only works
+        if backends are unreachable except via the gateway -
+        otherwise an attacker forges `X-User-Id: 1`.
+      related_concepts: [oauth, jwt, mtls, zero-trust]
+    follow_ups:
+      - How do you handle auth for service-to-service calls in this setup?
+
+  - slug: gateway-rate-limiting
+    title: Why do rate limiting at the API gateway?
+    difficulty: medium
+    frequency: high
+    tags: [api-gateway, rate-limiting]
+    source_repo: aws
+    source_url: https://aws.amazon.com/api-gateway/
+    source_section: "Throttling and traffic management"
+    body: |
+      Most backends could enforce their own rate limits. Why is the
+      gateway usually the right place to do it?
+    answer:
+      hint: Stop the flood at the edge before it touches your expensive backend code.
+      brief: |
+        AWS describes its gateway as handling "all the tasks involved
+        in accepting and processing up to hundreds of thousands of
+        concurrent API calls, including traffic management" and lets
+        you "throttle traffic" to prevent backend overload.
+
+        Doing it at the edge has three concrete advantages:
+
+        1. **Cheap rejection** - a 429 from the gateway costs a few
+           microseconds. A 429 from your service costs a thread, DB
+           pool slot, and Datadog spend.
+        2. **Single decision point** - per-API-key quotas, per-IP
+           burst limits, and global circuit breakers live in one
+           policy store rather than spread across 20 services.
+        3. **Protects downstream** - rate limiting at the gateway
+           also shields slow downstream dependencies from a noisy
+           neighbor that would otherwise saturate connection pools.
+
+        Common policies: token-bucket per API key, sliding-window
+        per IP, plus a hard global ceiling for safety.
+      tradeoffs: |
+        Gateway limits are coarse-grained. Per-tenant fairness or
+        SQL-cost-aware limits still need to live in the application.
+        Use both: gateway as the outer ring, service as inner.
+      related_concepts: [token-bucket, leaky-bucket, backpressure]
+    follow_ups:
+      - How do you do rate limiting accurately across multiple gateway nodes?
+
+  - slug: gateway-aggregation
+    title: How does response aggregation at the gateway work?
+    difficulty: medium
+    frequency: medium
+    tags: [api-gateway, aggregation, bff]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/API_management
+    source_section: "API management - Gateway"
+    body: |
+      Mobile clients are latency- and battery-sensitive. The gateway
+      can compose responses from multiple microservices into one
+      payload. Explain the pattern and when to use it.
+    answer:
+      hint: Fan out to several services in parallel, merge into one client response.
+      brief: |
+        A gateway (or a Backend-for-Frontend sitting beside it) can
+        accept one client request, fan out to several backend
+        services in parallel, and merge the results into a single
+        payload. This avoids N round-trips from the client over a
+        slow mobile network.
+
+        Wikipedia describes the gateway's "transformation engine to
+        orchestrate and modify the requests and responses on the
+        fly" - response aggregation is the most common application
+        of that engine.
+
+        Example: a `/home` endpoint that internally calls
+        `user-service`, `orders-service`, and `recommendations-service`
+        in parallel, builds a JSON document, and returns it. The
+        mobile app makes one call instead of three.
+
+        Where to draw the line: light merging (concatenate, pick
+        fields) belongs in the gateway. Anything that involves real
+        business logic - validation, cross-service transactions -
+        belongs in a dedicated service. Otherwise the gateway becomes
+        a god object.
+      tradeoffs: |
+        One slow downstream slows the whole aggregated response.
+        Use per-call timeouts and degrade gracefully (return partial
+        payload with a `_partial: true` flag).
+      related_concepts: [bff, graphql, scatter-gather]
+    follow_ups:
+      - When would you use GraphQL or a BFF instead of gateway aggregation?
+
+  - slug: gateway-transformation
+    title: What is request / response transformation and when do you need it?
+    difficulty: medium
+    frequency: medium
+    tags: [api-gateway, transformation]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/API_management
+    source_section: "API management - Gateway"
+    body: |
+      Give realistic examples of why a gateway might rewrite
+      requests or responses between the client and the backend.
+    answer:
+      hint: Decouple the public API from the internal one - rename, reshape, version.
+      brief: |
+        Per Wikipedia, the gateway includes "a transformation engine
+        to orchestrate and modify the requests and responses on the
+        fly." Practical uses:
+
+        - **Protocol bridging** - public REST/JSON in, internal gRPC
+          out. Or REST in, SOAP out for a legacy backend.
+        - **API versioning** - clients call `/v2/users`, gateway
+          rewrites to `/users` on a backend that has dropped
+          versioning internally.
+        - **Field renaming** - public `customer_id` maps to internal
+          `customerID` without forcing the backend to change.
+        - **Adding/stripping headers** - inject `X-Tenant-Id` from
+          the JWT, strip internal headers from outbound responses.
+        - **Error normalization** - map varied backend error shapes
+          into one consistent client schema.
+
+        The throughline: the gateway lets the public contract evolve
+        independently from the internal service contract.
+      common_mistakes: |
+        Putting business logic in transformations. Gateway scripts
+        are hard to test, hard to debug, and usually not version-
+        controlled like service code. Keep transformations stateless
+        and trivial.
+      related_concepts: [api-versioning, adapter-pattern]
+    follow_ups:
+      - How do you test a complex gateway transformation?
+
+  - slug: gateway-when-not-to-use
+    title: When should you NOT use an API gateway?
+    difficulty: medium
+    frequency: medium
+    tags: [api-gateway, anti-patterns]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/API_management
+    source_section: "API management - Gateway"
+    body: |
+      An API gateway adds a hop, adds operational surface, and
+      sometimes adds licensing cost. Name cases where you should
+      skip it.
+    answer:
+      hint: Skip it when you have one service, internal-only traffic, or it would just hide bad service boundaries.
+      brief: |
+        Cases where a dedicated gateway is overkill or harmful:
+
+        - **Single service** - one monolith behind one ALB. Adding a
+          gateway buys you nothing except another box to operate.
+          A plain reverse proxy with TLS and rate limit is enough.
+        - **Service-to-service only** - internal RPC inside a
+          cluster. Use a service mesh; gateways are designed for
+          external API consumers and their feature set is wasted.
+        - **Latency-critical paths** - every gateway hop adds a few
+          ms. For HFT or real-time gaming, that may matter.
+        - **Hiding bad architecture** - if your gateway is
+          orchestrating five backends to do one logical operation,
+          you have a missing service. Build it instead of papering
+          over the gap with gateway scripts.
+        - **Tiny team, tiny scale** - the operational and licensing
+          cost of running Kong or Apigee is real. A small startup
+          with two endpoints does not need API management.
+
+        Wikipedia lists what an API gateway provides (auth, rate
+        limiting, transformation, analytics, monetization). If you
+        don't need most of those, you don't need a gateway.
+      related_concepts: [reverse-proxy, service-mesh, monolith]
+    follow_ups:
+      - At what scale do you typically introduce a gateway?

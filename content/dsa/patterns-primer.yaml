@@ -1,0 +1,192 @@
+section: dsa
+topic:
+  slug: patterns-primer
+  name: Pattern Primer
+  description: Pattern recognition cheat-sheet for LeetCode-style problems.
+  sort_order: 10
+
+questions:
+  - slug: two-pointer
+    title: When to use the Two Pointer pattern?
+    difficulty: easy
+    tags: [two-pointer, arrays]
+    companies: [amazon, google]
+    answer:
+      hint: Sorted array; pair-finding; in-place modification.
+      brief: |
+        Two pointers walking the input from different ends (or both from
+        the start at different speeds). Trade an O(n^2) double loop for
+        O(n).
+
+        Signals: sorted array, "find pair with sum X", "remove
+        duplicates in place", palindrome check, container-with-most-water.
+      code_snippets:
+        - language: java
+          caption: Pair sum in sorted array
+          code: |
+            int l = 0, r = a.length - 1;
+            while (l < r) {
+              int s = a[l] + a[r];
+              if (s == target) return new int[]{l, r};
+              if (s < target) l++; else r--;
+            }
+
+  - slug: sliding-window
+    title: When to use the Sliding Window pattern?
+    difficulty: medium
+    tags: [sliding-window, arrays, strings]
+    companies: [amazon, meta]
+    answer:
+      hint: Subarray / substring with a property; fixed or variable length.
+      brief: |
+        Maintain a window `[l, r]` over the input and slide it instead
+        of recomputing from scratch. Two flavors:
+
+        - **Fixed window** — "max sum of K consecutive elements".
+        - **Variable window** — expand `r`, shrink `l` until the window
+          is valid (longest substring without repeating, smallest
+          subarray with sum >= K).
+
+        Replaces O(n*k) with O(n).
+
+  - slug: hashing-lookup
+    title: When does a HashMap collapse complexity?
+    difficulty: easy
+    tags: [hashing, fundamentals]
+    answer:
+      brief: |
+        Whenever a problem asks "have I seen X before?" or "what is the
+        count/index of X?" — a HashMap turns the nested-loop scan into
+        O(n).
+
+        Classic: Two Sum. Naive O(n^2) double loop becomes O(n) by
+        storing each `complement -> index` as you go.
+
+  - slug: stack-monotonic
+    title: When to use a monotonic stack?
+    difficulty: hard
+    tags: [stack, monotonic]
+    companies: [amazon, google]
+    answer:
+      brief: |
+        For "next greater / smaller element" style problems. Maintain a
+        stack that is monotonically increasing or decreasing; when the
+        new element breaks the order, pop and compute.
+
+        Examples: Daily Temperatures, Largest Rectangle in Histogram,
+        Next Greater Element. O(n) — every element pushed and popped at
+        most once.
+
+  - slug: binary-search-template
+    title: Binary search beyond sorted arrays?
+    difficulty: medium
+    tags: [binary-search]
+    answer:
+      brief: |
+        Binary search isn't just "find X in sorted array". Pattern:
+        **search the answer space**. If you can answer "is K feasible?"
+        in O(check), binary-search K in [lo, hi] for O(check * log range).
+
+        Examples: minimize max load (capacity to ship in D days),
+        find smallest K such that something is true (1st bad version),
+        Koko Eating Bananas.
+
+  - slug: bfs-vs-dfs
+    title: BFS vs DFS - when to pick which?
+    difficulty: medium
+    tags: [graphs, bfs, dfs]
+    companies: [amazon, google, meta]
+    answer:
+      brief: |
+        Both visit every reachable node in O(V + E). Differ in **order**:
+
+        - **BFS** — level-order, visits all neighbors before going
+          deeper. Use for shortest path in unweighted graphs, level
+          counting, finding minimum-steps problems.
+        - **DFS** — go deep first. Use for cycle detection, topological
+          sort, connected components, path-existence, backtracking,
+          recursion-friendly tree problems.
+
+        Memory: BFS uses a queue with up to O(width); DFS uses a stack
+        (or recursion) with O(depth). Pick BFS if the graph is wide and
+        shallow; DFS if deep and narrow.
+
+  - slug: topological-sort-when
+    title: When and how to topologically sort?
+    difficulty: medium
+    tags: [graphs, topo-sort]
+    answer:
+      brief: |
+        For DAGs (no cycles) where you need a valid ordering of
+        dependencies: build order, course prerequisites, task scheduling.
+
+        Two algorithms:
+
+        - **Kahn's (BFS)** — start with nodes of indegree 0, repeatedly
+          remove and decrement neighbors' indegrees. If you process all
+          nodes, valid topo order; otherwise, there's a cycle.
+        - **DFS-based** — DFS each unvisited node, push to stack on
+          completion. Reverse stack = topo order.
+
+  - slug: dp-recognize
+    title: How do you recognize a DP problem?
+    difficulty: hard
+    tags: [dp]
+    companies: [google, meta, amazon]
+    answer:
+      hint: Optimal substructure + overlapping subproblems.
+      brief: |
+        Two signals:
+
+        1. **Optimal substructure** — the optimal answer is built from
+           optimal answers to subproblems.
+        2. **Overlapping subproblems** — the naive recursion would solve
+           the same subproblem many times.
+
+        Recipe:
+
+        - Define state — what subproblem are you solving?
+        - Define transition — how does state f(i) relate to f(i-1),
+          f(i-k)?
+        - Base case + iteration order.
+        - Memoize (top-down) or tabulate (bottom-up).
+
+        Classic patterns: knapsack, longest common subsequence, coin
+        change, edit distance, house robber, longest increasing
+        subsequence.
+
+  - slug: backtracking
+    title: When to use backtracking?
+    difficulty: hard
+    tags: [backtracking, recursion]
+    answer:
+      brief: |
+        Enumerate all valid combinations / permutations / arrangements,
+        usually pruning paths that can't lead to a solution. Pattern:
+
+        ```
+        def backtrack(state):
+            if is_goal(state): record(state); return
+            for choice in choices(state):
+                if valid(state, choice):
+                    apply(state, choice)
+                    backtrack(state)
+                    undo(state, choice)
+        ```
+
+        Classics: N-Queens, Sudoku solver, all permutations, all
+        subsets, combination sum, word search.
+
+  - slug: linked-list-tricks
+    title: Two key linked-list tricks?
+    difficulty: medium
+    tags: [linked-list]
+    answer:
+      brief: |
+        - **Slow / fast pointers** (Floyd's cycle detection): fast moves
+          2 steps, slow moves 1. They meet inside a cycle if one exists;
+          slow lands on the middle when fast hits the end (use for
+          "find middle of linked list").
+        - **Dummy head node** — when the head might be removed or
+          replaced, prepend a dummy so you never have a special case
+          for "modifying the first node". `dummy.next = head; ... return dummy.next;`

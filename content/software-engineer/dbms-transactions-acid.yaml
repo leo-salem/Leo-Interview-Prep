@@ -1,0 +1,367 @@
+section: software-engineer
+topic:
+  slug: dbms-transactions-acid
+  name: DBMS - Transactions, ACID, Isolation
+  description: ACID, isolation levels, anomalies, MVCC, locking, snapshot isolation, savepoints.
+  sort_order: 55
+
+resources:
+  - title: "PostgreSQL - Transaction Isolation"
+    url: https://www.postgresql.org/docs/current/transaction-iso.html
+    description: Official Postgres docs on Read Committed, Repeatable Read, Serializable.
+  - title: "Isolation (database systems) - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Isolation_(database_systems)
+    description: ANSI SQL isolation levels and the anomalies each prevents.
+  - title: "ACID - Wikipedia"
+    url: https://en.wikipedia.org/wiki/ACID
+    description: Atomicity, Consistency, Isolation, Durability with WAL/locking.
+  - title: "Multiversion Concurrency Control - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Multiversion_concurrency_control
+    description: MVCC, snapshot isolation, garbage collection.
+
+questions:
+  - slug: define-acid
+    title: Define each letter of ACID and how databases implement them.
+    difficulty: easy
+    frequency: high
+    tags: [acid, transactions, fundamentals]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/ACID
+    source_section: "Properties"
+    body: |
+      You are asked in a screen to define ACID and then say how a typical
+      RDBMS actually enforces each property under the hood.
+    answer:
+      hint: Atomicity = all-or-nothing; Consistency = invariants preserved; Isolation = concurrent execution looks serial; Durability = committed data survives crashes.
+      brief: |
+        **Atomicity** treats a transaction as one unit — either every
+        operation commits or none do. Implemented via undo logs or
+        write-ahead logging that can roll incomplete work back on abort.
+
+        **Consistency** means a committed transaction moves the database
+        from one valid state to another, preserving constraints, foreign
+        keys, and triggers. The DB enforces declared invariants; the
+        application defines what "valid" means.
+
+        **Isolation** ensures concurrent transactions produce the same
+        result as some serial ordering. Enforced through locking,
+        multiversion concurrency control, or both.
+
+        **Durability** means once commit returns success, the change
+        survives crashes. Implemented with write-ahead logging fsynced to
+        disk before commit acknowledges, plus checkpointing.
+      common_mistakes: |
+        Treating "C" as if it were the application's job alone — the DB
+        enforces structural invariants, but business rules still need
+        explicit constraints or transaction logic.
+      related_concepts: [wal, fsync, two-phase-locking]
+    follow_ups:
+      - What happens if fsync is disabled?
+
+  - slug: read-uncommitted-and-dirty-reads
+    title: What is a dirty read and which isolation level allows it?
+    difficulty: easy
+    frequency: medium
+    tags: [isolation, anomalies, dirty-read]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Isolation_(database_systems)
+    source_section: "Read phenomena / Dirty reads"
+    body: |
+      Define a dirty read with a concrete example, then say which ANSI SQL
+      isolation level allows it and which databases actually expose that
+      level.
+    answer:
+      hint: Reading another transaction's uncommitted writes.
+      brief: |
+        A dirty read happens when transaction A reads a row that
+        transaction B has written but not yet committed. If B rolls back,
+        A has seen a value that never officially existed and may make
+        decisions on phantom data.
+
+        Only the lowest ANSI level, READ UNCOMMITTED, permits dirty reads.
+        Many engines do not even bother to implement it — Postgres maps
+        READ UNCOMMITTED to READ COMMITTED, because under MVCC there is no
+        cheap way to surface uncommitted versions. SQL Server and MySQL
+        InnoDB do honor it for compatibility but it is rarely useful.
+      related_concepts: [read-uncommitted, mvcc, rollback]
+    follow_ups:
+      - Why does Postgres collapse READ UNCOMMITTED to READ COMMITTED?
+
+  - slug: non-repeatable-vs-phantom
+    title: Distinguish non-repeatable reads from phantom reads.
+    difficulty: medium
+    frequency: high
+    tags: [isolation, anomalies, phantom-read]
+    source_repo: postgres-docs
+    source_url: https://www.postgresql.org/docs/current/transaction-iso.html
+    source_section: "Read Committed / Repeatable Read"
+    body: |
+      Both happen when you read the same data twice in one transaction and
+      get different results. Explain the precise difference between a
+      non-repeatable read and a phantom read.
+    answer:
+      hint: Non-repeatable = a row you already saw changed. Phantom = the set of rows matching a predicate changed.
+      brief: |
+        A **non-repeatable read** is when you re-read the same row inside
+        one transaction and the values changed because another transaction
+        committed an UPDATE in between. The row itself is mutated.
+
+        A **phantom read** is when you re-run a query with a WHERE
+        predicate and a new row (or removed row) appears in the result set
+        because another transaction committed an INSERT or DELETE matching
+        that predicate.
+
+        READ COMMITTED prevents dirty reads but allows both. REPEATABLE
+        READ in the ANSI spec prevents non-repeatable reads but still
+        permits phantoms. Postgres's snapshot-based REPEATABLE READ goes
+        further and prevents phantoms too. SERIALIZABLE forbids both.
+      related_concepts: [repeatable-read, snapshot-isolation, predicate-lock]
+    follow_ups:
+      - How does Postgres prevent phantoms under REPEATABLE READ?
+
+  - slug: postgres-isolation-levels
+    title: Walk through Postgres's three isolation levels and what each prevents.
+    difficulty: medium
+    frequency: high
+    tags: [postgres, isolation, mvcc]
+    source_repo: postgres-docs
+    source_url: https://www.postgresql.org/docs/current/transaction-iso.html
+    source_section: "Transaction Isolation"
+    body: |
+      In a Postgres-heavy team you are asked to summarize the available
+      isolation levels, which anomalies each blocks, and the default.
+    answer:
+      hint: Read Committed (default), Repeatable Read (snapshot), Serializable (predicate-locked).
+      brief: |
+        Postgres exposes three real levels and maps READ UNCOMMITTED to
+        READ COMMITTED.
+
+        **READ COMMITTED (default)** — each statement sees a fresh snapshot
+        of data committed before the statement began. Blocks dirty reads
+        only; non-repeatable reads, phantoms, and write skew are possible.
+
+        **REPEATABLE READ** — the whole transaction uses one snapshot taken
+        at its first statement. Blocks dirty, non-repeatable, and phantom
+        reads. Can fail at commit with "could not serialize access due to
+        concurrent update" when two transactions touch the same row.
+
+        **SERIALIZABLE** — uses Serializable Snapshot Isolation with
+        predicate locks to detect read/write dependency cycles. Behaves as
+        if transactions ran one at a time. Failed transactions get a
+        serialization error and must be retried.
+      tradeoffs: |
+        Higher levels need retry logic on serialization failures.
+        Serializable is the easiest to reason about but the most likely to
+        force application-level retries under contention.
+      related_concepts: [snapshot-isolation, ssi, serialization-failure]
+    follow_ups:
+      - What does "deferrable read-only serializable" buy you?
+
+  - slug: mvcc-fundamentals
+    title: How does MVCC let readers and writers avoid blocking each other?
+    difficulty: medium
+    frequency: high
+    tags: [mvcc, concurrency, snapshot-isolation]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Multiversion_concurrency_control
+    source_section: "Implementation / Snapshot isolation"
+    body: |
+      Your team migrated from a lock-based DB to Postgres and reads no longer
+      seem to block writes. Explain MVCC and why this works.
+    answer:
+      hint: Writers create new row versions; readers see the version that was committed when their snapshot started.
+      brief: |
+        MVCC stores multiple versions of a row over time rather than
+        overwriting in place. Each write produces a new version tagged
+        with the writing transaction's id; old versions remain until no
+        running transaction can still see them.
+
+        Each transaction takes a snapshot — effectively "which transaction
+        ids have committed as of this point" — and sees only versions
+        valid in that snapshot. A reader and a writer no longer collide:
+        the reader follows the chain to find the version that was visible
+        when its snapshot started, while the writer appends a new version.
+
+        The cost is bloat: obsolete versions accumulate until garbage
+        collected (Postgres VACUUM, or undo-log truncation in MySQL),
+        and long-running transactions can hold back GC.
+      common_mistakes: |
+        Leaving a transaction "idle in transaction" forever prevents VACUUM
+        from cleaning up dead tuples, leading to bloat.
+      related_concepts: [snapshot-isolation, vacuum, write-skew]
+    follow_ups:
+      - Why is "idle in transaction" so harmful in Postgres?
+
+  - slug: snapshot-isolation-and-write-skew
+    title: What is write skew and why does snapshot isolation allow it?
+    difficulty: hard
+    frequency: medium
+    tags: [snapshot-isolation, write-skew, serializable]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Isolation_(database_systems)
+    source_section: "Write skew"
+    body: |
+      Two on-call doctors both check "is at least one doctor on shift?", see
+      the answer "yes" (each other), and both decide to take the night off.
+      Both updates commit. Explain why snapshot isolation lets this happen
+      and how SERIALIZABLE prevents it.
+    answer:
+      hint: Both transactions read a constraint snapshot, then each writes a row that invalidates the constraint — but neither write conflicts with the other.
+      brief: |
+        Under snapshot isolation each transaction reads from its own
+        consistent snapshot. The two doctors each read "two on duty",
+        then each updates only their own row to mark themselves off-duty.
+        The writes target different rows, so MVCC sees no conflict and
+        both commit. The invariant "at least one doctor on duty" is
+        broken even though no individual transaction broke it.
+
+        This is called write skew. It is allowed by snapshot isolation
+        because conflict detection looks at write-write overlaps, not at
+        the read sets that established the invariant.
+
+        SERIALIZABLE (using Serializable Snapshot Isolation in Postgres)
+        tracks read dependencies and detects the dangerous cycle: it will
+        abort one of the two transactions with a serialization failure,
+        forcing a retry that sees the updated state.
+      tradeoffs: |
+        Alternative fixes without SERIALIZABLE: explicit `SELECT ... FOR
+        UPDATE` to take a row lock, or materialize the constraint as a
+        unique index that conflicts on write.
+      related_concepts: [snapshot-isolation, ssi, select-for-update]
+    follow_ups:
+      - How would you fix write skew without raising the isolation level?
+
+  - slug: optimistic-vs-pessimistic-locking
+    title: When do you use optimistic vs pessimistic locking?
+    difficulty: medium
+    frequency: high
+    tags: [locking, optimistic, pessimistic, concurrency]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Isolation_(database_systems)
+    source_section: "Concurrency control mechanisms"
+    body: |
+      A team debates whether to use `SELECT ... FOR UPDATE` or a `version`
+      column with retries to coordinate concurrent edits. Explain the
+      tradeoffs and when each fits.
+    answer:
+      hint: Pessimistic for hot contended rows; optimistic for rare conflicts.
+      brief: |
+        **Pessimistic locking** takes an exclusive lock on the row
+        (`SELECT ... FOR UPDATE`) for the duration of the transaction.
+        Other writers block until you commit. It guarantees no lost
+        update, but holds resources and risks deadlocks; throughput
+        collapses if many transactions queue on a hot row.
+
+        **Optimistic locking** does not lock. You read the row plus a
+        `version` (or `updated_at`) column, compute, then update with
+        `WHERE id = ? AND version = ?`. If zero rows are affected, you
+        lost the race and must retry. Cheap when conflicts are rare;
+        wasteful when they are frequent because most transactions retry.
+
+        Rule of thumb: pessimistic for a single inventory counter or
+        a row everyone updates; optimistic for user-profile-style writes
+        where two users rarely touch the same row at once.
+      common_mistakes: |
+        Forgetting to increment the version column on update — every
+        subsequent retry succeeds by accident, defeating the protection.
+      related_concepts: [select-for-update, compare-and-swap, deadlock]
+    follow_ups:
+      - How do you handle "always retry" loops bounded to avoid livelock?
+
+  - slug: two-phase-locking
+    title: Explain two-phase locking and how it guarantees serializability.
+    difficulty: hard
+    frequency: low
+    tags: [locking, 2pl, concurrency]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Isolation_(database_systems)
+    source_section: "Two-phase locking"
+    body: |
+      The textbook serialization-guarantee scheme is two-phase locking.
+      Describe the two phases and how they yield a serializable schedule.
+    answer:
+      hint: A "growing" phase acquires locks; a "shrinking" phase releases them; no lock is acquired after the first release.
+      brief: |
+        Strict two-phase locking (S2PL) divides a transaction's life into
+        two phases. During the growing phase the transaction takes shared
+        or exclusive locks on every item it reads or writes. Once it
+        releases any lock, it enters the shrinking phase and may only
+        release more — never acquire.
+
+        Holding all write locks until commit guarantees that any
+        serializable conflict cycle would require a deadlock, which the
+        DB detects and breaks by aborting one transaction. The resulting
+        schedule is equivalent to some serial order.
+
+        2PL is the classical mechanism behind SERIALIZABLE in non-MVCC
+        engines and underpins the lock manager in many disk-based DBs.
+        Cost: contention and deadlock potential proportional to the
+        working set of each transaction.
+      tradeoffs: |
+        MVCC-based snapshot isolation avoids most read locks but needs
+        extra machinery (SSI, predicate locks) to reach the same
+        correctness guarantees as strict 2PL.
+      related_concepts: [serializability, deadlock-detection, lock-manager]
+    follow_ups:
+      - What is a deadlock and how does the DB resolve it?
+
+  - slug: savepoints
+    title: What is a savepoint and when would you use one?
+    difficulty: medium
+    frequency: low
+    tags: [transactions, savepoints, error-handling]
+    source_repo: postgres-docs
+    source_url: https://www.postgresql.org/docs/current/transaction-iso.html
+    source_section: "Transactions / Savepoints"
+    body: |
+      Inside a long transaction you want to attempt a step that may fail
+      without aborting the whole transaction. Explain how savepoints help.
+    answer:
+      hint: Named partial-rollback points inside a transaction.
+      brief: |
+        A savepoint is a named marker inside an open transaction. After
+        creating one you can later issue `ROLLBACK TO SAVEPOINT name` to
+        undo only the work since the savepoint while keeping the outer
+        transaction alive. `RELEASE SAVEPOINT` discards the marker.
+
+        Typical uses: trying an INSERT that may conflict with a unique
+        constraint, and on failure doing a corrective UPDATE instead;
+        emulating nested transactions in code that wraps blocks in
+        savepoints; partial recovery in batch jobs.
+
+        Note that savepoints do not give you separate isolation — they
+        share the parent transaction's snapshot and locks. They only
+        give you a partial undo point.
+      related_concepts: [nested-transaction, rollback, error-recovery]
+    follow_ups:
+      - Why do savepoints not give you nested transactions in the strict sense?
+
+  - slug: isolation-default-by-engine
+    title: What is the default isolation level in Postgres, MySQL, Oracle, and SQL Server?
+    difficulty: easy
+    frequency: medium
+    tags: [isolation, defaults, vendors]
+    source_repo: postgres-docs
+    source_url: https://www.postgresql.org/docs/current/transaction-iso.html
+    source_section: "Transaction Isolation"
+    body: |
+      In a multi-engine shop a colleague asks which DB defaults to which
+      isolation level so they know what to expect.
+    answer:
+      hint: Postgres and Oracle = Read Committed. MySQL InnoDB = Repeatable Read. SQL Server = Read Committed.
+      brief: |
+        - **PostgreSQL** — READ COMMITTED.
+        - **Oracle** — READ COMMITTED (and offers SERIALIZABLE based on
+          snapshot isolation).
+        - **MySQL InnoDB** — REPEATABLE READ. InnoDB's implementation uses
+          gap locks under REPEATABLE READ that go beyond ANSI requirements
+          and largely prevent phantoms.
+        - **SQL Server** — READ COMMITTED (lock-based by default; can opt
+          into READ COMMITTED SNAPSHOT for MVCC-style snapshots).
+
+        The takeaway: do not assume a level — check the engine, and for
+        anything touching money or inventory pick the level explicitly
+        rather than inheriting the default.
+      related_concepts: [innodb, snapshot-isolation, gap-lock]
+    follow_ups:
+      - How does InnoDB's gap locking change the REPEATABLE READ behavior?

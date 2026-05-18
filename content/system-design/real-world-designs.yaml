@@ -1,0 +1,172 @@
+section: system-design
+topic:
+  slug: real-world-designs
+  name: Real-World System Designs
+  description: URL shortener, chat, payment, notification, recommendation, search.
+  sort_order: 20
+
+questions:
+  - slug: design-url-shortener
+    title: Design a URL shortener (bit.ly, tinyurl).
+    difficulty: medium
+    frequency: high
+    tags: [system-design, url-shortener]
+    companies: [amazon, google, meta]
+    answer:
+      hint: ID -> base62 -> 7-char code; KV store; 302 redirect; analytics.
+      brief: |
+        Functional: POST a long URL, get back a short code (7 chars).
+        GET /<code> 302-redirects to the long URL. Analytics: click counts.
+
+        Core design:
+
+        1. **ID generation** - monotonic counter (Snowflake / DB
+           sequence). Base62-encode to 7-char alphanumeric code.
+        2. **Storage** - KV store keyed by short code, value = long URL
+           (Cassandra / DynamoDB / Redis-as-DB).
+        3. **Read path** - GET /<code> -> KV lookup -> 302. Tiny hot
+           set; cache aggressively (LRU at edge / Redis).
+        4. **Write path** - validate URL, get next ID, encode, write to
+           KV, return.
+      deep: |
+        Scale numbers (typical interview): 100M URLs/day created, 10:1
+        read:write. That's ~1.2k writes/sec, 12k reads/sec at average.
+
+        Architecture:
+
+        - **API gateway** -> stateless app servers.
+        - **Write path** - app server gets ID range from a counter
+          service (batched 1000 IDs at a time to reduce calls), encodes,
+          writes to KV.
+        - **Read path** - CDN cache (1 day TTL) -> Redis -> KV.
+        - **Analytics** - emit click event to Kafka; downstream
+          aggregator updates per-URL counts.
+
+        Storage: 100M/day * 365 * 5y * ~500B per row = ~90 TB over 5y.
+        Sharded KV handles this easily.
+      common_mistakes: |
+        - Suggesting random codes with collision checks - works but
+          requires a read-before-write. Counter+base62 is collision-free.
+        - Forgetting custom short codes (user-chosen) - need a separate
+          uniqueness check.
+        - Using a relational DB for the redirect path - 12k reads/sec on
+          a hot row works, but KV stores are cheaper at scale.
+        - Returning 301 (permanent redirect) - browsers cache it
+          aggressively, you lose analytics.
+      real_world_examples: |
+        bit.ly, tinyurl, t.co (Twitter), goo.gl (Google, retired).
+      tradeoffs: |
+        Counter+base62 is simpler but requires central coordination.
+        Random hash is decentralized but adds collision-check cost.
+      related_concepts: [snowflake-ids, base62, cdn, sharding, kv-store]
+    follow_ups:
+      - How would you handle abuse (malware short links)?
+      - How would you implement custom short codes (vanity URLs)?
+      - How would you support expiring URLs?
+
+  - slug: design-chat-system
+    title: Design a real-time chat system (WhatsApp / Messenger).
+    difficulty: hard
+    frequency: high
+    tags: [system-design, chat, websockets]
+    companies: [meta, google, amazon]
+    answer:
+      hint: WebSocket gateway + fan-out + persistent message store.
+      brief: |
+        Three subsystems:
+
+        1. **Connection layer** - millions of long-lived WebSocket
+           connections. Use a "presence + routing" service: each user
+           is connected to one of N gateways; a coordination service
+           (Redis / ZooKeeper) maps user_id -> current gateway.
+        2. **Message store** - append-only per-conversation log
+           (Cassandra by conversation_id, sorted by timestamp).
+           Optionally archived to cheaper storage after N days.
+        3. **Fan-out** - when user A sends to conversation C, the
+           gateway writes to the store and looks up online recipients;
+           for each, it routes the message to that user's gateway via
+           an internal pub/sub (Kafka / Redis).
+
+        For offline users, message is durable in the store; gateway
+        pulls unread on reconnect.
+      deep: |
+        Scale: 1B users, 100M concurrent connections, 50B messages/day.
+
+        Connection design:
+        - Each gateway handles ~100k concurrent connections (well-tuned
+          epoll). So ~1000 gateway nodes.
+        - Heartbeats every 30s to detect dead connections.
+        - Reconnect logic with exponential backoff client-side.
+
+        For groups: don't fan out to every member at write time for
+        huge groups (>1k). Instead write once; recipients poll on read.
+
+        Read receipts, typing indicators: ephemeral pub/sub, not stored.
+      common_mistakes: |
+        - Trying to use TCP-only (no WebSocket) - reconnect overhead
+          on every message; mobile networks make this brutal.
+        - One giant DB for messages - hotspot on conversation_id.
+        - Forgetting end-to-end encryption requirements (WhatsApp uses
+          Signal protocol; the server can't decrypt content).
+      real_world_examples: |
+        WhatsApp (one of the most-studied chat architectures), Signal,
+        Slack, Discord (a great public engineering blog).
+      tradeoffs: |
+        Storing every message forever = expensive; tiered storage
+        (recent in hot DB, old in cold object store) is the standard
+        pattern.
+      related_concepts: [websocket, pubsub, fan-out, eventual-consistency, cassandra]
+    follow_ups:
+      - How do you handle a user being on multiple devices?
+      - How would you do end-to-end encryption?
+      - How would you scale presence (online/offline) for 100M users?
+
+  - slug: design-rate-limiter-distributed
+    title: Design a distributed rate limiter.
+    difficulty: hard
+    frequency: high
+    tags: [system-design, rate-limiting, distributed]
+    companies: [stripe, cloudflare]
+    answer:
+      hint: Token bucket in Redis with atomic Lua script.
+      brief: |
+        Per-user / per-endpoint limit (e.g. 100 req/min), enforced
+        across many app instances.
+
+        1. Pick an algorithm: **token bucket** for bursty traffic,
+           **sliding window counter** for smoother accuracy.
+        2. Centralized store: Redis. Each request runs an atomic Lua
+           script that reads the counter, checks the limit, increments,
+           sets TTL = window, returns allowed/rejected.
+        3. Key design: `rate:{user_id}:{endpoint}` with appropriate TTL.
+        4. Graceful degradation: if Redis is unreachable, choose policy
+           (fail-open, allow + log; or fail-closed, reject).
+        5. Headers: `X-RateLimit-Limit`, `X-RateLimit-Remaining`,
+           `Retry-After`.
+      deep: |
+        For truly global limits across regions: very expensive
+        coordination. Most production systems (Stripe, etc.) use
+        per-region limits with regional Redis clusters.
+
+        For the very hottest keys (a single celebrity's user_id),
+        consider client-side approximate limiting + lazy server-side
+        sync to avoid Redis hotspotting.
+      common_mistakes: |
+        - Non-atomic check-and-increment - race condition under load
+          lets bursts through. Use Lua / Redis MULTI.
+        - Per-instance limits - 10 instances * 100/min limit = effective
+          1000/min.
+        - Forgetting to differentiate authenticated vs anonymous - bots
+          rotate IPs.
+      real_world_examples: |
+        Stripe's API uses token bucket with per-user + per-account
+        limits. Cloudflare's rate limiter is per-customer with global
+        coordination.
+      tradeoffs: |
+        Strict accuracy = expensive coordination. Loose accuracy + low
+        cost = some traffic gets through over limit. Pick your point.
+      related_concepts: [token-bucket, sliding-window, redis, lua-script]
+    follow_ups:
+      - How would you support burst quotas (100 normally, 1000 for a
+        minute)?
+      - How does this differ from a circuit breaker?

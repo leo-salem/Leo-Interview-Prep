@@ -1,0 +1,1648 @@
+section: system-design
+topic:
+  slug: engineering-tradeoffs
+  name: Engineering Tradeoffs (Curated Senior Tradeoff Discussions)
+  description: Senior engineer war stories on when microservices fail, when caches bite, the real cost of eventual consistency, and when boring tech wins.
+  sort_order: 240
+
+resources:
+  - title: "Martin Fowler - Microservices"
+    url: https://martinfowler.com/articles/microservices.html
+    description: The canonical definition by Fowler and James Lewis, with the prerequisites and caveats.
+  - title: "Martin Fowler - Microservice Trade-Offs"
+    url: https://martinfowler.com/articles/microservice-trade-offs.html
+    description: "Fowler's honest accounting of where microservices hurt - distributed complexity, eventual consistency, operational overhead."
+  - title: "Segment Engineering - Goodbye Microservices"
+    url: https://segment.com/blog/goodbye-microservices/
+    description: Segment's case study on consolidating dozens of microservices back into a monolith and why it was the right move.
+  - title: "Jepsen Analyses"
+    url: https://jepsen.io/analyses
+    description: Kyle Kingsbury's rigorous distributed-systems test reports - the canonical source for "your DB does not give you what you think it does."
+  - title: "Adrian Cockcroft's blog"
+    url: https://adriancockcroft.com/
+    description: Former Netflix Cloud Architect; pragmatic posts on microservices, observability, and cloud tradeoffs.
+
+questions:
+  - slug: when-microservices-fail-at-scale
+    title: When do microservices stop being worth it? What did Segment's "Goodbye" case study show?
+    difficulty: hard
+    frequency: high
+    tags: [microservices, monolith, tradeoff, operational-cost]
+    source_repo: segment-engineering
+    source_url: https://segment.com/blog/goodbye-microservices/
+    source_section: "Goodbye Microservices - The breaking point"
+    body: |
+      Segment famously consolidated 140+ microservices back into
+      a monolith and wrote about it publicly. What were the
+      specific pains they hit, and what does that say about
+      when microservices are the wrong default?
+    answer:
+      hint: Per-customer service explosion, deploy fan-out, version-skew across services, on-call burden that scaled worse than the team. The fix was a single Go service.
+      brief: |
+        Segment's situation: their architecture had one
+        service per destination (Mixpanel, Salesforce,
+        Google Analytics, etc.) - 140+ services. The post
+        documents the breaking point.
+
+        Pains they hit:
+
+        - Per-customer deploys. Each service had its own
+          deploy pipeline; rolling out a shared library
+          change meant 140 deploys.
+        - Version skew. Different services on different
+          library versions, leading to inconsistent
+          behavior and hard-to-debug bugs.
+        - On-call explosion. 140 services means 140
+          dashboards, 140 runbooks, 140 sources of pages.
+        - Resource fragmentation. Each service had idle
+          capacity; aggregate utilization was poor.
+        - Queue backpressure complexity. Each
+          destination had its own queue; one slow
+          destination starved its queue but did not
+          affect others, which seemed good, but
+          orchestrating retries across all of them was
+          painful.
+
+        The fix: a single Go service (called "Centrifuge")
+        that handled all destinations with internal
+        routing. One deploy, one dashboard, one on-call.
+        Throughput improved (less serialization
+        overhead), operational load dropped, library
+        upgrades became trivial.
+
+        The lesson: microservices have an operational
+        cost that scales linearly (or worse) with the
+        number of services. If the value of separation
+        does not also scale, you lose.
+      deep: |
+        What Segment was implicitly arguing:
+
+        - Microservices solve a SPECIFIC problem: teams
+          deploying independently. If you have one team
+          owning 140 services, you do not have the
+          problem microservices solve.
+        - The "one service per destination" pattern was
+          actually accidental complexity disguised as
+          separation. Destinations are not domains; they
+          are just plugin points.
+        - The "we can scale each destination
+          independently" argument was theoretical.
+          In practice they all needed similar resources.
+
+        Cross-link to Fowler's microservice trade-offs:
+
+        Fowler explicitly says microservices come with a
+        "premium" - distributed system complexity,
+        eventual consistency, operational overhead - and
+        you should not pay that premium without
+        productivity benefits that outweigh it. Segment
+        paid the premium and got nothing back.
+
+        Other signals you have too many microservices:
+
+        - A typical user request crosses 10+ service
+          hops. Latency death by network.
+        - You have a "service" that wraps a single
+          function call.
+        - Coordinated releases (multiple services must
+          deploy together) are common.
+        - Debugging a bug requires reading logs from
+          5+ services to follow one request.
+        - Library upgrades take months because of
+          deploy fan-out.
+
+        The healthy alternative: modular monolith.
+        Clear module boundaries within a single
+        deployable, with the OPTION to extract a module
+        to a service if independent scaling becomes
+        valuable.
+
+        Microservices were the right tool at Netflix /
+        Amazon / Google because those companies had
+        thousands of engineers and the deploy-
+        independence value was real. They are
+        frequently the wrong tool at 30-engineer
+        startups copying the architecture.
+      common_mistakes: |
+        - "Microservices because it's modern." Adopting
+          a pattern designed for 1000-engineer
+          organizations at 30 engineers.
+        - One service per database table. Wrong
+          granularity; tables are not bounded contexts.
+        - Splitting before knowing the seams. Premature
+          microservices freeze the wrong boundaries.
+        - Ignoring operational cost in the
+          microservices-vs-monolith decision. The cost
+          is large and ongoing.
+      tradeoffs: |
+        Microservices buy independent deploys at the cost
+        of distributed-system complexity. The trade is
+        worth it if and only if you have multiple teams
+        deploying independently AND can afford the
+        operational overhead. Otherwise a modular
+        monolith is simpler and faster to evolve.
+      related_concepts: [monolith, modular-monolith, segment-centrifuge, bounded-context, operational-cost]
+    follow_ups:
+      - What is a "modular monolith" and how is it different from a bad monolith?
+      - When should you split a monolith?
+      - Why did Segment specifically choose Go for the consolidation?
+
+  - slug: caches-dangerous-at-scale
+    title: Why are caches dangerous at scale, and what bugs do they hide?
+    difficulty: hard
+    frequency: high
+    tags: [cache, consistency, tradeoff, drift]
+    source_repo: martinfowler
+    source_url: https://martinfowler.com/articles/microservice-trade-offs.html
+    source_section: "Microservice Trade-Offs - Distributed system complexity"
+    body: |
+      Caches are introduced to improve performance. At
+      scale they become a major source of correctness bugs
+      and outages. Walk through the failure modes that
+      experienced engineers expect from a heavily-cached
+      system.
+    answer:
+      hint: Stale reads, thundering herd on cold start, cache stampede on key expiry, write-through inconsistency, the cache itself becoming a SPOF.
+      brief: |
+        The pains of operating a cache at scale:
+
+        1. Stale reads. Source of truth changes but cache
+           still serves the old value. The longer the
+           TTL, the worse. Bugs from "I updated my
+           profile and the page still shows the old
+           name" are universal.
+
+        2. Cache stampede / thundering herd. Cache entry
+           expires; first request triggers a recompute;
+           but ALL concurrent requests for the same key
+           ALSO miss and stampede the backend. A popular
+           key's expiry can DOS the database. Mitigations:
+           probabilistic early refresh, request
+           coalescing, lock on recompute.
+
+        3. Cold cache after deploy / restart. All cache
+           entries missing simultaneously; backend gets
+           hit with full load it has not seen in a long
+           time, and may not survive. The cache silently
+           added capacity that the backend cannot
+           provide.
+
+        4. Write inconsistency. Update DB, fail to
+           invalidate cache. Read returns stale. Or
+           invalidate cache, then DB write fails, now
+           cache has the new value and DB has the old.
+           Even write-through has corner cases (cache
+           write succeeds, DB write fails).
+
+        5. Cache becomes the system. Latency budget
+           assumes cache hits; the rare cache miss is
+           10x slower; the rare cache-down event is
+           catastrophic.
+
+        6. Cross-region cache divergence. Different
+           regions serve different stale values; users
+           routed across regions see jumps in state.
+
+        The senior take: every cache hides a consistency
+        bug. The bug exists from the moment you add the
+        cache; you only see it when conditions are right.
+      deep: |
+        Specific war-story patterns:
+
+        - "Cache the database for performance" without
+          measuring whether the DB was actually slow.
+          Now you have two stores to keep in sync and
+          the DB was fine in the first place.
+
+        - Negative caching done wrong. Caching "not
+          found" for too long means new entries are
+          invisible until TTL expires.
+
+        - User-specific cache key with a buggy key
+          generation that occasionally returns the
+          same key for different users. User A sees
+          user B's data. A real-world bug at multiple
+          companies.
+
+        - Cache eviction unmasking dead code paths.
+          A code path served by the cache is never
+          tested under cache miss. Memory pressure
+          evicts entries, code path runs for the first
+          time in production, it has bugs.
+
+        - Cache used to fix a bad query plan. The
+          underlying query is O(N) and slow; cache hides
+          it. When a new query pattern hits the same
+          slow plan without a cache, you have an outage.
+
+        - Eventual consistency drift. Cache TTL of
+          5 minutes means readers can see writes 5
+          minutes late. Business logic that assumes
+          immediate consistency breaks subtly.
+
+        Fowler's microservice-trade-offs essay treats
+        distributed caches as part of the broader
+        "distributed system complexity" cost. Every
+        cache crossed by a request adds a failure mode
+        and a consistency model.
+
+        The senior posture:
+
+        - Add caches REACTIVELY, only when measured
+          latency justifies them. Not "we might need
+          this someday."
+        - Document the consistency model of every
+          cache. "5-minute TTL with no invalidation"
+          is a contract.
+        - Test cache-miss paths explicitly. Periodically
+          flush the cache in a non-prod environment.
+        - Capacity-plan for cache-cold (zero cache hits)
+          scenarios. If the backend cannot handle that,
+          either fix the backend or design a slower
+          recovery path.
+        - Monitor cache hit rate per key class. A
+          dropping hit rate is an early warning.
+
+        Cross-link to consistent hashing: caches at scale
+        usually need consistent hashing to keep
+        invalidation working when nodes are added/removed.
+        Without it, half your cache is invalidated by a
+        single node addition.
+      common_mistakes: |
+        - Adding a cache to fix a slow query without
+          fixing the query.
+        - TTL chosen by gut feel instead of measured
+          tolerance for staleness.
+        - No plan for cache-cold start.
+        - Cache key including PII or auth tokens (leaks
+          across users on bug).
+        - Negative caching with the same TTL as positive
+          caching.
+      tradeoffs: |
+        Caches trade consistency and operational
+        complexity for performance. The trade is
+        usually worth it but is rarely free. Senior
+        engineers treat caches as a managed liability,
+        not a free win.
+      related_concepts: [stampede, cold-start, ttl, invalidation, consistent-hashing]
+    follow_ups:
+      - How does request coalescing prevent stampede?
+      - When is a write-through cache better than write-around?
+      - How do you test the cache-miss path before production?
+
+  - slug: eventual-consistency-operational-cost
+    title: What is the operational cost of eventual consistency that you do not see at design time?
+    difficulty: hard
+    frequency: high
+    tags: [eventual-consistency, tradeoff, debugging, ops]
+    source_repo: martinfowler
+    source_url: https://martinfowler.com/articles/microservice-trade-offs.html
+    source_section: "Microservice Trade-Offs - Eventual Consistency"
+    body: |
+      Architectural diagrams casually annotate "eventually
+      consistent" on data flows. In production, eventual
+      consistency creates ongoing operational cost. What does
+      that cost look like once you live with it?
+    answer:
+      hint: User-visible weirdness, customer-support tickets, hard-to-reproduce bugs, reconciliation jobs you must build, business logic complications.
+      brief: |
+        Per Fowler: "Distributed systems make consistency
+        much harder." Eventual consistency means the
+        system will converge to a consistent state given
+        enough time and no further updates. The "given
+        enough time" is where the costs live.
+
+        Specific costs:
+
+        1. User-visible weirdness. User updates their
+           profile, refreshes, sees old name. Posts a
+           comment, sees comment count not update.
+           Submits an order, sees "order not found" for
+           30 seconds. Each one a support ticket.
+
+        2. Read-your-writes failures. The most basic
+           consistency guarantee users expect ("I just
+           did X, why don't I see X?") is the one
+           eventual consistency does not give. Common
+           mitigations: read-from-primary after writes,
+           session-pinning to a single replica,
+           causal-consistency tokens. All add
+           complexity.
+
+        3. Business logic that assumes consistency
+           breaks. "Charge the user, then send the
+           order." If the charge takes a moment to
+           propagate, the order service may not see it
+           and report failure. Saga patterns are the
+           cure but they are not free.
+
+        4. Hard-to-reproduce bugs. Race conditions
+           between writes and reads only happen when
+           the system is under load. Local testing
+           does not catch them. Bugs are filed as
+           "intermittent," fixed by adding sleeps,
+           and never fully understood.
+
+        5. Reconciliation jobs. Anywhere two systems
+           hold the same data, drift accumulates.
+           A nightly job to find and fix divergence
+           becomes mandatory. The job itself becomes
+           a system to maintain.
+
+        6. Cross-service queries are wrong by
+           construction. "How many orders does this
+           customer have right now?" requires joining
+           data that is at different consistency
+           snapshots. Best you can do is "an answer
+           that was true a few seconds ago for some
+           subset."
+
+        7. Support team load. Every eventual-consistency
+           bug becomes a customer support escalation:
+           "the system told me X but reality is Y."
+      deep: |
+        Why eventual consistency feels free at design
+        time but is expensive in production:
+
+        - At design time, "eventually consistent" is one
+          word on a diagram. In production, "eventual"
+          is "1 second to 30 minutes depending on
+          system state" and every minute of skew
+          produces a class of weird user experiences.
+
+        - At design time, you imagine ONE eventual-
+          consistent edge in the system. In production
+          they compound: read service A's view of
+          service B's view of service C's data, each
+          with its own lag, totaling a multi-minute
+          window where nothing matches.
+
+        - At design time you imagine you will document
+          which APIs are eventually consistent and
+          users will adapt. In production users never
+          read the docs and treat every API as
+          strongly consistent.
+
+        Jepsen's contribution here is invaluable: Kyle
+        Kingsbury's analyses repeatedly show that
+        databases advertised as "eventually consistent"
+        also fail to provide weaker guarantees under
+        partition (causal, monotonic-read, even
+        eventual). The "given enough time" assumption
+        relies on the system not partitioning forever.
+
+        Honest accounting of where eventual consistency
+        is acceptable:
+
+        - Analytics, reporting, dashboards. Users
+          expect some lag.
+        - Search indexes. New documents take seconds
+          to be searchable.
+        - Notification feeds. A post showing up 5
+          seconds late is fine.
+        - Caches of low-mutation data.
+
+        Where eventual consistency hurts:
+
+        - Anything money or inventory. "I see I have
+          $100, I spend $100, I see I have $50."
+        - Anything user expects to be immediate.
+          "I clicked save, did it save?"
+        - Anything legal/compliance. "What was the
+          state at the time of the audit query?"
+
+        The senior posture: name your consistency model
+        explicitly. "Eventually consistent" is not a
+        model; "monotonic-read with bounded staleness
+        of 5 seconds" is.
+      common_mistakes: |
+        - "We'll fix eventual consistency in the UI."
+          The UI cannot fix what the data layer does
+          not provide.
+        - Assuming eventual consistency means "almost
+          immediate." Under load it can be seconds to
+          minutes.
+        - No reconciliation jobs. Divergence accumulates
+          silently.
+        - Treating eventual consistency as a one-time
+          design decision rather than an ongoing cost
+          center.
+      tradeoffs: |
+        Eventual consistency buys availability and
+        partition tolerance. The cost is borne in
+        support load, ops complexity, and constant
+        debugging of timing-dependent bugs. Use it
+        intentionally where the cost is acceptable;
+        avoid for anything users feel directly.
+      related_concepts: [read-your-writes, monotonic-read, causal-consistency, reconciliation, saga]
+    follow_ups:
+      - How do you implement read-your-writes guarantee on top of eventually consistent storage?
+      - What does Jepsen test that databases often fail at?
+      - When is the cost of eventual consistency worth it?
+
+  - slug: nosql-vs-sql-real-teams
+    title: When does NoSQL hurt more than SQL on a real team, and vice versa?
+    difficulty: hard
+    frequency: high
+    tags: [nosql, sql, tradeoff, database]
+    source_repo: martinfowler
+    source_url: https://martinfowler.com/articles/microservice-trade-offs.html
+    source_section: "Microservice Trade-Offs - Polyglot persistence"
+    body: |
+      The NoSQL vs SQL debate has cooled but the choice still
+      matters. Beyond the textbook tradeoffs, what does
+      experience teach about when each one bites you?
+    answer:
+      hint: SQL bites when you outgrow a single node and your data is hot. NoSQL bites when your access patterns evolve in ways you didn't predict at schema-design time.
+      brief: |
+        The honest senior take:
+
+        SQL pains you only feel at scale:
+
+        - Single-writer bottleneck for the primary.
+          Vertical scaling has limits. Sharding is hard;
+          it changes your data model.
+        - Schema migrations on huge tables are dangerous.
+          Adding a column on a billion-row table is a
+          multi-hour operation.
+        - Heavy joins across large tables hit a CPU and
+          memory wall.
+        - Connection-pool exhaustion under burst load.
+
+        NoSQL pains you only feel after a year in
+        production:
+
+        - "Schema-less" was a lie. You DO have a schema,
+          it is just enforced in app code and
+          undocumented. Every developer reverse-
+          engineers it from sample documents.
+        - New access patterns require either a full
+          re-index (expensive) or a new secondary
+          structure (additional consistency cost).
+        - Joins are reinvented in app code, badly.
+        - Aggregations require either MapReduce-style
+          jobs or a separate analytical store. Either
+          way, more systems.
+        - Transactions are weaker than SQL's
+          (or missing). Multi-document atomicity
+          requires document modeling around the
+          transaction boundary.
+
+        The real lesson: SQL is the right default. Pick
+        NoSQL when the access pattern is well-understood
+        AND fits one of NoSQL's strengths (key-value
+        lookups, time-series, document with naturally
+        clustered access). Picking it as a default
+        because "relational is old" guarantees a year
+        of reinventing relational features badly.
+
+        Polyglot persistence (Fowler's term): use both,
+        each for what it is good at. Most production
+        systems land here. The cost is operational
+        complexity (more databases to backup, monitor,
+        upgrade).
+      deep: |
+        When SQL really does become the wrong choice:
+
+        - High-cardinality write-heavy time-series.
+          Postgres can do it but specialized stores
+          (InfluxDB, ClickHouse, TimescaleDB) win.
+        - Geographically distributed writes. Multi-
+          master SQL is hard; NoSQL was built for it.
+        - Highly variable schema (different documents
+          have different fields). SQL JSON columns
+          work but document stores are more ergonomic.
+        - Massive scale single-key reads. Cassandra,
+          DynamoDB, Bigtable were built for this.
+
+        When NoSQL really does become the wrong choice:
+
+        - Reporting and analytics. Joining a NoSQL
+          store back together for analytics is painful;
+          ETL to a SQL warehouse is the standard fix.
+        - Anything with strong financial / transactional
+          guarantees. Hard to get right in NoSQL; SQL
+          gives it to you out of the box.
+        - Anything where access patterns are unknown
+          or evolving. NoSQL forces you to commit to
+          a denormalization strategy early.
+        - Small data sets (under 100GB). Operational
+          overhead of NoSQL is overkill; Postgres on
+          a single node serves billions of requests.
+
+        Cross-link to Postgres-everything: a number of
+        well-known engineers argue that modern Postgres
+        (with JSONB, range types, GIST/GIN indexes,
+        partitioning, foreign data wrappers) covers
+        95% of what NoSQL provides, with fewer
+        operational systems and stronger guarantees.
+        Worth considering before adopting a NoSQL
+        store.
+
+        Senior heuristics:
+
+        - If your data fits on one large Postgres
+          instance and your access pattern is varied,
+          use Postgres.
+        - If you need cross-region writes or specific
+          NoSQL strengths, pick one NoSQL store, do
+          not pick three.
+        - Reporting goes to a separate analytical store
+          regardless (SQL warehouse: Snowflake,
+          BigQuery, Redshift).
+        - "We might need NoSQL someday" is not a
+          reason to pick it now.
+      common_mistakes: |
+        - Picking NoSQL because the team wanted to
+          learn it.
+        - Picking SQL and then trying to use it as a
+          document store with JSONB everywhere
+          (works but loses NoSQL's ergonomic edge).
+        - Three different NoSQL stores in one
+          architecture, none of them well-operated.
+        - Schema migrations skipped because "we use
+          NoSQL." The schema exists, you just hid it.
+      tradeoffs: |
+        SQL is operational safety and flexibility at the
+        cost of single-node scaling limits and rigid
+        schemas. NoSQL is scale and schema flexibility
+        at the cost of weaker guarantees and access-
+        pattern lock-in. Most production systems use
+        both, deliberately.
+      related_concepts: [polyglot-persistence, postgres-jsonb, cassandra, dynamodb, sharding]
+    follow_ups:
+      - When does Postgres with JSONB beat a document store?
+      - What kinds of access patterns are NoSQL clearly better at?
+      - Why is reporting almost always done in a separate SQL warehouse?
+
+  - slug: async-vs-sync-debugging-cost
+    title: What is the hidden debugging cost of async messaging that you only feel later?
+    difficulty: hard
+    frequency: medium
+    tags: [async, messaging, kafka, tradeoff, debugging]
+    source_repo: martinfowler
+    source_url: https://martinfowler.com/articles/microservices.html
+    source_section: "Microservices - Smart endpoints and dumb pipes"
+    body: |
+      Async messaging (Kafka, SQS, RabbitMQ) is sold as
+      decoupling and resilience. Once your system is heavily
+      async, what costs do you pay that the original sync
+      design did not have?
+    answer:
+      hint: Causality is invisible, debugging requires correlating across topics, retries multiply complexity, ordering issues, exactly-once is myth, dead-letter queues become product features.
+      brief: |
+        Async messaging buys:
+        - Decoupling: producer does not wait for
+          consumer.
+        - Buffering: temporary consumer slowness does
+          not propagate to producer.
+        - Fanout: one event, many consumers.
+
+        What it costs over time:
+
+        1. Invisible causality. In a sync system, the
+           call stack is the causality graph. In an
+           async system, "service A published event,
+           service B consumed it, called service C
+           which published another event" is invisible
+           unless you propagate trace IDs end-to-end.
+           Most teams discover this when they need to
+           debug a bug spanning 5 services.
+
+        2. Out-of-order delivery. Most queues do not
+           guarantee global order (Kafka guarantees
+           per-partition only). Code that assumes
+           "event A came before event B" breaks
+           silently when delivery order changes under
+           load.
+
+        3. Duplicate delivery. At-least-once is the
+           common guarantee. Consumers must be
+           idempotent. Most are not on day one. Bugs
+           surface months later.
+
+        4. Retries and dead-letter queues become a
+           product surface. "Why is this order stuck?"
+           "It's in the DLQ; we have to manually
+           replay." The DLQ becomes a console product,
+           an on-call burden, a customer-support
+           interface.
+
+        5. Exactly-once is mostly a marketing claim.
+           True exactly-once requires transactional
+           coordination across producer + broker +
+           consumer + sink. Most teams do not have it.
+           Idempotent consumers + at-least-once is
+           the pragmatic stack.
+
+        6. Lag monitoring becomes critical. Consumer
+           lag is a primary SLO. If lag grows, the
+           system is silently degrading in ways that
+           sync would have made loud.
+
+        7. Schema evolution across consumers. The
+           producer changed the event format; old
+           consumers crash; cross-team coordination
+           required. Schema registry (Avro, Protobuf)
+           helps but is not free.
+      deep: |
+        Specific bug patterns:
+
+        - "We published the event but the consumer
+          never got it." Reasons: consumer was down,
+          consumer crashed on this message, message
+          went to wrong topic, retention expired,
+          consumer offset committed before processing
+          succeeded. Each requires different debugging.
+
+        - "We processed the message twice." Reasons:
+          consumer offset commit failed after
+          processing, consumer rebalance during
+          processing, retry after timeout. Idempotency
+          is non-negotiable.
+
+        - "Events arrived out of order." Reasons:
+          different partitions, retry put a message
+          behind newer ones, parallel consumers
+          processed differently. Ordering guarantees
+          are subtle.
+
+        - "The DLQ has 50000 messages we haven't
+          looked at." Reasons: no alarm, no owner, no
+          replay tooling. DLQs without operational
+          discipline become entropy sinks.
+
+        Cross-link to Fowler's microservices essay:
+        "Smart endpoints and dumb pipes" - the
+        messaging layer should be simple (just delivery),
+        with logic in the endpoints. But this means
+        every endpoint pair has to negotiate semantics
+        (ordering, idempotency, schema). Cost is real.
+
+        Mitigations that work:
+
+        - End-to-end distributed tracing (OpenTelemetry).
+          Every event carries trace context; debugging
+          across async boundaries becomes possible.
+        - Schema registry with backward/forward
+          compatibility rules enforced in CI.
+        - Idempotency at every consumer, designed
+          deliberately, tested explicitly.
+        - DLQ with alarms, owners, and replay tooling.
+          Empty DLQ as a daily check.
+        - Lag monitoring as a top-level SLO per
+          consumer.
+
+        When NOT to go async:
+
+        - Request-response where the caller needs the
+          answer NOW (synchronous API to user-facing
+          UI).
+        - Strict ordering across many entities
+          (single-thread might be simpler).
+        - Small system where the operational overhead
+          of Kafka exceeds the benefits.
+
+        When YES go async:
+
+        - Fanout (one event, many consumers).
+        - Decoupling deploy/release of producer and
+          consumer.
+        - Buffering bursty load.
+        - Audit log / event sourcing patterns.
+      common_mistakes: |
+        - Going async to "decouple" without measuring
+          actual coupling.
+        - No tracing across async boundaries. Debugging
+          becomes impossible at scale.
+        - Consumers that are not idempotent. Duplicates
+          cause double-processing.
+        - DLQs with no operational story.
+        - Trusting exactly-once marketing claims.
+      tradeoffs: |
+        Async buys decoupling and elasticity at the cost
+        of debuggability, ordering complexity, and an
+        entire class of new failure modes. The trade is
+        usually worth it for the right use cases but
+        rarely free. Go async deliberately, not by
+        default.
+      related_concepts: [kafka, dlq, idempotency, trace, schema-registry, exactly-once]
+    follow_ups:
+      - How does end-to-end tracing work across Kafka topics?
+      - When is exactly-once actually achievable?
+      - What is a healthy DLQ operational discipline?
+
+  - slug: rewrite-vs-refactor
+    title: When is a rewrite the right call vs an incremental refactor?
+    difficulty: hard
+    frequency: medium
+    tags: [rewrite, refactor, tradeoff, legacy]
+    source_repo: martinfowler
+    source_url: https://martinfowler.com/articles/microservice-trade-offs.html
+    source_section: "Microservice Trade-Offs - Strangler fig and incremental migration"
+    body: |
+      A legacy system is painful. Should you rewrite it from
+      scratch or refactor incrementally? Joel Spolsky famously
+      said "never rewrite from scratch." When is he wrong?
+    answer:
+      hint: Rewrite is almost always longer and riskier than estimated. Refactor incrementally (strangler fig) is the default. Rewrite only when the constraint is fundamental (platform, scale, language).
+      brief: |
+        The default answer is incremental refactor. The
+        rewrite trap is real: you estimate 6 months,
+        deliver in 24, and during those 24 months the
+        old system keeps evolving and the new one
+        chases.
+
+        The strangler-fig pattern (named by Fowler):
+        introduce the new system AROUND the old one,
+        gradually moving functionality, until the old
+        system can be removed. The user-facing
+        functionality is preserved continuously; risk
+        is spread out.
+
+        When rewrite IS the right call:
+
+        - Fundamental platform constraint. The old
+          system is on a platform you cannot evolve
+          off (deprecated language version with no
+          upgrade path, vendor lock-in being EOLed,
+          tech that no team can hire for).
+        - Performance ceiling reached. You cannot
+          incrementally optimize past the architectural
+          limit (e.g., single-threaded code that
+          needs multi-core, monolithic file format
+          that needs to be partitioned).
+        - Security or compliance constraint. The old
+          system fails a non-negotiable requirement
+          and cannot be patched (e.g., does not
+          support encryption at rest in a way
+          regulators accept).
+        - Domain has fundamentally changed. The
+          original model was correct for old domain;
+          new domain needs a different model and
+          incrementally adapting is harder than
+          starting over.
+        - You have ALREADY done a rewrite and the
+          team has accurate cost estimates from it.
+
+        When rewrite is the WRONG call (the common
+        case):
+
+        - "The old code is ugly." Ugly code that works
+          is more valuable than beautiful code that
+          might.
+        - "We will get it right this time." You won't.
+          You will discover the same edge cases the
+          original team did and add the same
+          ugly code.
+        - "It will be faster to start fresh." Almost
+          never measured against the actual cost of
+          parity.
+        - "We need to use the new framework." Frameworks
+          are not a reason to rewrite a business
+          system.
+      deep: |
+        Joel Spolsky's "Things You Should Never Do, Part
+        I" remains the canonical warning: Netscape
+        rewrote and lost the browser market because the
+        rewrite took years during which Internet Explorer
+        ate them.
+
+        Why rewrites underestimate:
+
+        - The original code has years of bug fixes for
+          edge cases that you do not remember and are
+          not documented. You will rediscover each one
+          in production.
+        - Feature parity is harder than feature design.
+          "What does the old system do exactly?" is
+          often answerable only by reading the code.
+        - The team estimating the rewrite is the team
+          most familiar with the old system's pain,
+          which biases them toward thinking the new
+          system will be simpler.
+        - During the rewrite, the old system continues
+          to evolve. Moving target.
+
+        Strangler-fig done well:
+
+        - Identify a seam (an API boundary, a feature
+          area) that can be moved without dependencies.
+        - Build the new version behind the same API.
+        - Switch traffic gradually (1%, 10%, 50%, 100%).
+        - Decommission the old once the new is stable.
+        - Move to the next seam. Repeat over months /
+          years.
+
+        The seams need to be real. If the old system is
+        a tangled monolith with no boundaries, the first
+        job is extracting one boundary, which is itself
+        a refactor.
+
+        Counter-rewrite arguments senior engineers use:
+
+        - "The cost of getting it wrong is much higher
+          than the cost of being slow."
+        - "We do not understand the old system well
+          enough to rewrite it correctly."
+        - "We have no committed runway for this and
+          the business will not tolerate a multi-year
+          pause in features."
+
+        Pro-rewrite arguments senior engineers use:
+
+        - "The old system blocks us from doing X, which
+          is the only path to the next phase of growth."
+        - "We have already extracted Y and Z; the
+          remaining core has a clear rewrite cost we
+          can manage."
+        - "We have rewritten before; we know what it
+          takes."
+      common_mistakes: |
+        - Rewrite because "we hate the old code."
+          Personal frustration is not a business
+          case.
+        - Rewrite with no migration plan. New system
+          built; users still on old; the cutover
+          never happens.
+        - Strangler-fig with no decommission deadline.
+          Two systems forever, twice the maintenance.
+        - Estimating the rewrite based on the team's
+          appetite, not on a function-by-function
+          mapping.
+      tradeoffs: |
+        Rewrites trade short-term cost (and risk) for
+        long-term flexibility. They are right
+        occasionally but almost always done for the
+        wrong reasons. Default to incremental
+        refactor; reach for rewrite only when the
+        constraint is structural and the migration
+        plan is concrete.
+      related_concepts: [strangler-fig, refactor, technical-debt, joel-spolsky, netscape]
+    follow_ups:
+      - How does the strangler-fig pattern work in practice?
+      - What are the signs that the rewrite plan is underestimated?
+      - When is it OK to have two systems in parallel for years?
+
+  - slug: when-to-denormalize
+    title: When does denormalization pay off, and what bugs does it create?
+    difficulty: medium
+    tags: [cross-reference, tradeoff]
+    related_to: ["software-engineer/dbms-fundamentals/when-to-denormalize"]
+    answer:
+      brief: |
+        Canonical treatment lives at software-engineer/dbms-fundamentals/when-to-denormalize.
+
+  - slug: when-sharding-hurts
+    title: When does sharding hurt more than it helps?
+    difficulty: hard
+    frequency: medium
+    tags: [sharding, scale, tradeoff, database]
+    source_repo: martinfowler
+    source_url: https://martinfowler.com/articles/microservice-trade-offs.html
+    source_section: "Microservice Trade-Offs - Distributed data complexity"
+    body: |
+      Sharding is the standard answer to "we've outgrown one
+      database." But it is also one of the highest-cost
+      decisions in a codebase. When does it hurt more than
+      it helps?
+    answer:
+      hint: Cross-shard queries explode in cost, transactions across shards are hard, rebalancing is painful, and operational complexity multiplies. Vertical scale first; shard reluctantly.
+      brief: |
+        Sharding costs that surprise teams:
+
+        1. Cross-shard queries are O(shard_count).
+           A query like "all users in last month" hits
+           every shard. As you add shards, every cross-
+           shard query gets slower, not faster. The
+           opposite of the intuition.
+
+        2. Cross-shard transactions are usually
+           unavailable or require 2PC. Most teams
+           degrade to "eventually consistent" for
+           cross-shard cases, which limits what the
+           application can express.
+
+        3. Joins across shards are impractical. You
+           either denormalize (cost: see denormalization
+           question) or do app-layer joins (slow,
+           network-heavy).
+
+        4. Sharding key choice is permanent. Pick wrong
+           and you face a years-long resharding
+           project. Common bad choice: shard by user_id
+           when access pattern is by tenant_id.
+
+        5. Rebalancing is painful. Adding a shard
+           requires moving data; doing it online without
+           downtime requires consistent hashing and
+           careful coordination.
+
+        6. Hot shards. Data is rarely uniformly
+           distributed; one tenant or one celebrity
+           generates 50x the traffic of average. That
+           shard is the bottleneck regardless of how
+           many other shards you have.
+
+        7. Operational complexity multiplies. Backups,
+           restores, schema migrations, monitoring,
+           failover all happen per-shard. 100 shards
+           = 100x the ops surface.
+
+        Postpone sharding as long as possible:
+
+        - Vertical scale Postgres / MySQL first. Modern
+          hardware (TB of RAM, NVMe) handles surprising
+          loads.
+        - Read replicas before write sharding. Often
+          buys 10x+ throughput.
+        - Caching layer for hot reads.
+        - Functional partitioning (tables on different
+          DBs) before key sharding.
+        - Archive old data to cold storage to reduce
+          working set.
+      deep: |
+        Decision framework:
+
+        Stage 1: single instance. 95% of systems should
+        stay here. Single Postgres on a large machine
+        handles thousands of writes/sec and tens of
+        thousands of reads/sec for many years.
+
+        Stage 2: read replicas. Reads scale horizontally;
+        writes still on primary. Solves read-heavy
+        workloads cleanly.
+
+        Stage 3: functional partitioning. The "users"
+        DB, the "orders" DB, the "events" DB. Each one
+        smaller, each one a single instance. Lose
+        cross-DB joins but gain operational simplicity
+        per DB.
+
+        Stage 4: sharded for the truly large tables.
+        Usually a small number of high-volume tables
+        (events, messages) rather than every table.
+        Key sharded; cross-shard queries minimized by
+        co-locating related data.
+
+        Stage 5: dedicated stores for specialty
+        workloads. Time-series DB for metrics, search
+        engine for search, KV store for sessions.
+        Each stage adds operational complexity for
+        capability.
+
+        When sharding genuinely pays off:
+
+        - Data set too large for one machine even
+          vertically scaled (multi-TB working set).
+        - Write throughput exceeds single-instance
+          capacity (10000s of writes/sec sustained).
+        - Geographic distribution required for latency
+          (per-region shards).
+        - Tenant isolation required for compliance.
+
+        When teams shard prematurely:
+
+        - "We might need to in the future." Don't.
+          Add the complexity when you need it.
+        - "All the famous companies shard." They had
+          to. You probably don't yet.
+        - "It would be nice to scale per-tenant." Maybe,
+          but functional partitioning per-tenant gets
+          you 80% with much less complexity.
+
+        Cross-link to consistent hashing: real sharding
+        always pairs with consistent hashing to make
+        rebalancing manageable. Modulo-N sharding is a
+        trap because adding a shard moves nearly all
+        data.
+
+        The senior take from operators who have shipped
+        sharded systems: it works, but the ongoing
+        operational cost is large. Always look for
+        non-sharding alternatives first.
+      common_mistakes: |
+        - Sharding by user_id when the access pattern
+          is by tenant_id. All a tenant's data is
+          scattered.
+        - Sharding before measuring whether vertical
+          scale would suffice.
+        - Choosing modulo-N sharding. Adding a shard
+          breaks everything.
+        - No plan for resharding. The first time you
+          need to add a shard takes a quarter.
+        - Joins across shards in the hot path. Latency
+          and complexity both blow up.
+      tradeoffs: |
+        Sharding solves the scaling problem at the cost
+        of essentially every other database property
+        (joins, transactions, simple ops, easy
+        analytics). It is a real win when you need it
+        and a permanent overhead when you don't. Be
+        certain before committing.
+      related_concepts: [consistent-hashing, vertical-scale, read-replica, functional-partition, resharding]
+    follow_ups:
+      - How do you choose the right shard key?
+      - What is functional partitioning and when is it enough?
+      - Why is modulo-N sharding considered a trap?
+
+  - slug: build-vs-buy-infra
+    title: When is build-vs-buy obvious for infrastructure, and when is it a trap either way?
+    difficulty: medium
+    frequency: medium
+    tags: [build-vs-buy, infrastructure, tradeoff]
+    source_repo: adrian-cockcroft
+    source_url: https://adriancockcroft.com/
+    source_section: "Adrian Cockcroft blog - cloud and platform tradeoffs"
+    body: |
+      Every team faces "use the managed service or build it
+      ourselves" decisions: queues, databases, search, ML
+      serving. What is the experienced framing for these?
+    answer:
+      hint: Buy by default; build only when the thing IS your differentiator. The trap is overestimating your team's ability to operate complex infra.
+      brief: |
+        Senior heuristic: BUY the thing if it is not your
+        product's differentiator. Build only if it is, or
+        if there is no viable buy option.
+
+        Why buy is the default for infrastructure:
+
+        - Operating distributed databases, message
+          queues, search engines is a full-time
+          discipline. AWS / GCP / Azure have teams of
+          PhDs running theirs.
+        - Your team's time on "operate Kafka" is time
+          not on building product. Opportunity cost.
+        - Failure recovery for buy is "open a ticket."
+          Failure recovery for build is "page the one
+          person who knows."
+        - SLAs and on-call you can negotiate vs SLAs
+          and on-call you ARE.
+
+        When build wins:
+
+        - The thing is your differentiator. Stripe
+          builds payment infra because payments are
+          their product. Netflix built Cassandra ops
+          tooling because their scale was beyond what
+          existed.
+        - The buy option does not meet your
+          requirements (latency, cost at scale,
+          regulatory, geographic).
+        - Vendor lock-in is unacceptably expensive.
+        - At extreme scale, custom built can be 10x
+          cheaper than buy. But the crossover is
+          usually higher than teams estimate.
+
+        When buy is a trap:
+
+        - Vendor lock-in becomes a strategic risk.
+          Migrating off later is hard.
+        - The managed service does 90% of what you
+          need; the missing 10% requires building
+          around it (often more painful than building
+          from scratch).
+        - Cost grows non-linearly with usage. By the
+          time you can afford to move, you cannot
+          afford to move.
+
+        When build is a trap:
+
+        - "It's just a queue, how hard could it be?"
+          Very. The hard parts are the failure modes,
+          which only appear at year 2+.
+        - The team builds it, the team that built it
+          leaves, no one understands it.
+        - Maintenance cost dominates the rest of the
+          team's roadmap.
+      deep: |
+        Specific cases:
+
+        Queues:
+        - Buy default: SQS, GCP Pub/Sub, Azure Service
+          Bus. Cheap, infinite scale, you never operate
+          it.
+        - Build justifiable: extreme throughput
+          requirements, regulatory needs.
+
+        Databases:
+        - Buy default: RDS, Cloud SQL, Aurora.
+          Postgres-as-a-service for most workloads.
+        - Build justifiable: extreme scale (only true
+          for a tiny number of companies), specialized
+          requirements not in any managed offering.
+
+        Search:
+        - Buy default: Elastic Cloud, Algolia,
+          OpenSearch Service.
+        - Build justifiable: extreme scale or domain-
+          specific ranking needs.
+
+        Observability:
+        - Buy default: Datadog, New Relic, Honeycomb.
+          Operating Prometheus + Grafana + Loki at
+          scale is a real team's full-time job.
+        - Build justifiable: cost crossover at very
+          high cardinality, where SaaS bills get
+          absurd.
+
+        ML serving:
+        - Buy default: SageMaker, Vertex AI,
+          Replicate.
+        - Build justifiable: differentiated model
+          serving needs, custom hardware (TPUs),
+          latency requirements.
+
+        The Cockcroft view on cloud (from his blog and
+        speaking): use the managed service. Compute is
+        a commodity; differentiation is in product.
+        Operating infrastructure that is not your
+        product is undifferentiated heavy lifting that
+        the cloud provider does at scale you cannot
+        match.
+
+        Counter-view: at sufficient scale and with
+        sufficient engineering depth, building wins
+        on cost and capability. Dropbox famously
+        migrated off S3 to their own storage and
+        saved hundreds of millions. But Dropbox was
+        Dropbox; few are.
+
+        The trap question: "are we Dropbox-scale?"
+        Almost always no.
+
+        Lock-in mitigation when buying:
+
+        - Use open standards where available
+          (Postgres-compatible, S3 API, OpenSearch
+          API). Migration is possible.
+        - Avoid proprietary serverless features in
+          critical paths (specific Lambda triggers,
+          DynamoDB streams, Step Functions). They are
+          convenient but increase lock-in.
+        - Periodically estimate the cost of
+          migration. If it has grown to the point of
+          unacceptable, time to act.
+      common_mistakes: |
+        - "We can build it cheaper." Usually wrong on
+          TCO including ops time.
+        - "We need to build for control." Define what
+          control specifically you need; often the
+          managed service has it.
+        - Building because the team wants to learn.
+          Career growth vs business need.
+        - Buying with no migration plan and being
+          surprised at lock-in years later.
+      tradeoffs: |
+        Buy gives speed-to-market and lower ops burden
+        at the cost of lock-in and recurring spend.
+        Build gives control and cost-at-scale at the
+        cost of ongoing engineering burden and
+        opportunity cost. The right choice depends on
+        whether the thing is differentiated for your
+        business.
+      related_concepts: [managed-service, lock-in, undifferentiated-heavy-lifting, tco]
+    follow_ups:
+      - When is operating your own Kafka cluster justified?
+      - What is "undifferentiated heavy lifting"?
+      - How do you estimate true TCO including ops?
+
+  - slug: boring-tech-thesis
+    title: What is the "boring technology" thesis, and when does picking boring lose?
+    difficulty: medium
+    frequency: medium
+    tags: [boring-tech, tradeoff, technology-choice]
+    source_repo: dan-mckinley
+    source_url: https://boringtechnology.club/
+    source_section: "Choose Boring Technology - The innovation budget"
+    body: |
+      Dan McKinley's "Choose Boring Technology" essay argues
+      that teams should default to mature, well-understood
+      tools and only spend their "innovation budget" on
+      genuine differentiators. Explain the thesis and when it
+      can be wrong.
+    answer:
+      hint: Boring tech has known failure modes, big ecosystems, easier hiring. Innovation budget is small; spend it on what differentiates you. Boring loses only when boring genuinely cannot do the job.
+      brief: |
+        The thesis:
+
+        - Every team has a small "innovation budget" -
+          the number of unfamiliar / unproven
+          technologies it can afford to adopt.
+        - Each new technology has hidden costs: learning
+          curve, undiscovered failure modes, smaller
+          community, harder hiring, less
+          documentation.
+        - Boring technology has the opposite: every
+          failure mode is documented, every edge case
+          has a Stack Overflow answer, every hire has
+          seen it before.
+        - Spend your innovation budget on the things
+          that DIFFERENTIATE your product. Everything
+          else, choose boring.
+
+        Concrete defaults (McKinley's argument):
+        - Database: Postgres.
+        - Queue: SQS / RabbitMQ.
+        - Cache: Redis.
+        - Language: whatever your team already knows
+          well.
+
+        Why boring works:
+        - Failure modes are known. When Postgres has
+          a problem, the answer is on Stack Overflow.
+          When your novel DB has a problem, you are
+          on your own.
+        - Operational tooling exists. Monitoring,
+          backup, recovery for Postgres is mature.
+        - Hiring. You can find Postgres experts; you
+          cannot find experts in the database you
+          chose because it was on Hacker News last
+          week.
+        - Long-term viability. Postgres will exist in
+          20 years; many shiny tools will not.
+
+        When boring loses:
+
+        - The boring tool genuinely cannot do the job.
+          Postgres cannot handle 1M writes/sec on one
+          node, no matter how boring it is.
+        - The new tool reduces complexity by a factor
+          of 10 (rare but it happens; Docker did this
+          for deployment).
+        - The new tool is solving a fundamentally new
+          problem the old ones could not (ML serving,
+          vector databases, etc.).
+      deep: |
+        Innovation budget mechanics:
+
+        - A small team can afford 2-3 unfamiliar
+          technologies. Not 10.
+        - Adopting a new tech has a cost that lasts
+          years (learning, debugging, operating).
+        - You will need that budget for the genuinely
+          novel parts of your product. Save it.
+
+        How to evaluate "should we adopt X":
+
+        - What does X do that our current stack
+          cannot?
+        - What is the operational cost of X (people-
+          hours per month, dollars per month)?
+        - What is the migration cost back if X turns
+          out wrong?
+        - Who on the team has operated X at scale?
+        - What does the community look like in 5
+          years?
+
+        Often the honest answer is "the current stack
+        does what we need, X is just nicer in some
+        ways, the cost is not justified."
+
+        Where boring can fail catastrophically:
+
+        - When the "boring" choice is actually
+          deprecated. Choosing CVS in 2010 was not
+          boring, it was zombie. Boring means
+          mature AND living.
+        - When the team is allergic to boring and
+          quits. Engineering culture matters.
+          Forcing Java on a team that hates Java
+          has a cost.
+        - When the boring tool has a specific weakness
+          that bites you. Postgres is great, but if
+          you need true cross-region multi-master
+          writes, it's not the answer.
+
+        Cross-link to build-vs-buy: buying tends to be
+        more boring than building. Managed services
+        are usually well-trodden paths.
+
+        Cross-link to microservices: choosing
+        microservices when you don't need them is the
+        OPPOSITE of choosing boring tech. Microservices
+        are an innovation budget item disguised as a
+        default.
+
+        The senior posture: be deliberately boring on
+        99% of choices so you have budget for the 1%
+        that matters.
+      common_mistakes: |
+        - Adopting new tools because they are on
+          Hacker News.
+        - Calling a deprecated technology "boring."
+          It is dead, not boring.
+        - Spending innovation budget on the
+          undifferentiated parts of the system.
+        - Being so boring that the team becomes
+          unhappy and leaves.
+      tradeoffs: |
+        Boring tech wins on operational predictability,
+        hiring, and long-term viability. It loses on
+        novelty appeal and occasionally on capability.
+        For most teams, most of the time, default
+        boring; spend innovation on what is genuinely
+        differentiated.
+      related_concepts: [innovation-budget, postgres-everything, technology-choice, hiring]
+    follow_ups:
+      - How do you decide what to spend your innovation budget on?
+      - When is a "boring" tool actually deprecated rather than boring?
+      - What does Postgres do that surprises teams who default to it?
+
+  - slug: jepsen-database-claims-vs-reality
+    title: What do Jepsen's analyses reveal about distributed database claims vs reality?
+    difficulty: hard
+    frequency: medium
+    tags: [jepsen, distributed-database, consistency, tradeoff]
+    source_repo: jepsen
+    source_url: https://jepsen.io/analyses
+    source_section: "Jepsen Analyses - methodology and findings"
+    body: |
+      Kyle Kingsbury's Jepsen has tested most distributed
+      databases for years. The repeated finding: databases
+      under-deliver on advertised consistency guarantees,
+      especially under partition. What patterns has Jepsen
+      surfaced?
+    answer:
+      hint: Vendors over-claim consistency; testing under partition exposes weaker actual guarantees; the gap between marketing and behavior is the discipline of distributed systems.
+      brief: |
+        Recurring Jepsen findings:
+
+        - "Serializable" databases sometimes serve non-
+          serializable histories under partition.
+        - "Linearizable" claims fail under partition or
+          clock skew.
+        - "Eventually consistent" databases sometimes
+          fail to converge at all under sustained
+          partition.
+        - Default configurations are usually weaker
+          than advertised; achieving the advertised
+          guarantee requires specific (often non-
+          default) settings, sometimes with significant
+          performance cost.
+        - Bug reports filed by Jepsen often surface
+          design issues that vendors did not know
+          existed.
+
+        Pattern: vendors describe consistency in terms
+        that sound stronger than the actual code
+        provides. The gap closes over time as Jepsen
+        finds bugs and vendors fix them, but new
+        versions reintroduce regressions.
+
+        Implication for engineers: do not trust
+        marketing claims about consistency. Read the
+        Jepsen report for your DB. Configure for the
+        guarantee you actually need; verify the
+        configuration achieves it.
+      deep: |
+        Specific historical findings (paraphrased from
+        the analyses, not the marketing):
+
+        - MongoDB: multiple analyses over the years
+          showed write losses and inconsistency under
+          partition in default settings. Significant
+          improvements over time but each major version
+          required re-testing.
+
+        - Cassandra: lightweight transactions (LWT) had
+          subtle bugs around concurrent operations.
+
+        - CockroachDB, YugabyteDB, FoundationDB: stronger
+          fundamentals but specific failure modes
+          discovered.
+
+        - etcd, ZooKeeper: foundational consensus
+          systems; held up well but specific operational
+          configurations matter.
+
+        - Redis: clear that Redis Cluster and Sentinel
+          do not provide strong consistency under
+          partition; vendor messaging eventually caught
+          up to this.
+
+        - Many "NewSQL" claims of "ACID + horizontal
+          scale" turned out to have asterisks visible
+          only under partition testing.
+
+        Methodology lessons:
+
+        - Test under PARTITION. Most systems work fine
+          when the network works fine. The hard cases
+          are partitions, clock skew, packet loss, slow
+          links, and node crashes during operations.
+        - Test under SUSTAINED load. Race conditions
+          appear at scale.
+        - Test the FULL stack including the client
+          library; bugs hide in client retry logic.
+        - Verify by linearizability checking; "looks
+          consistent" is not enough.
+
+        Implications for system design:
+
+        - The consistency model you actually have is
+          the one the database delivers under your
+          load and failure profile, not the one
+          advertised.
+        - Build your system to tolerate weaker
+          guarantees than the database claims, as a
+          safety margin.
+        - If your business correctness depends on a
+          specific guarantee, verify it (or have
+          someone verified it).
+        - Reconciliation jobs are not just for the
+          paranoid; they catch the cases your DB does
+          not handle correctly.
+
+        Cross-link to engineering humility: senior
+        engineers treat consistency claims as a
+        starting point, not a contract. Jepsen is the
+        evidence.
+
+        Recent direction: Jepsen-style testing tools
+        (Maelstrom, MollyDB, etc.) make this
+        methodology accessible to internal teams.
+        Larger orgs now run Jepsen-style tests on
+        their own infrastructure for the same reason.
+      common_mistakes: |
+        - Trusting the marketing page on consistency.
+        - Configuring the DB for the default setting
+          and assuming it gives the advertised
+          guarantee.
+        - Not designing for the case where the DB
+          fails to provide its claimed guarantee.
+        - "We tested it under normal conditions" -
+          normal is not the test that matters.
+      tradeoffs: |
+        Stronger consistency in a distributed DB always
+        costs something: latency (more coordination),
+        availability (refuse rather than misbehave),
+        throughput (serial ordering). Vendors are
+        incentivized to over-claim because the
+        tradeoffs are unpleasant marketing. Engineers
+        are responsible for verifying.
+      related_concepts: [linearizability, serializability, partition-tolerance, consistency-model, testing]
+    follow_ups:
+      - What does Jepsen test that internal QA usually does not?
+      - How do you choose a configuration that achieves the consistency you need?
+      - When should an internal team adopt Jepsen-style testing?
+
+  - slug: when-event-driven-becomes-pain
+    title: When does event-driven architecture become more pain than benefit?
+    difficulty: hard
+    frequency: medium
+    tags: [event-driven, kafka, tradeoff, architecture]
+    source_repo: martinfowler
+    source_url: https://martinfowler.com/articles/microservice-trade-offs.html
+    source_section: "Microservice Trade-Offs - Asynchronous communication"
+    body: |
+      Event-driven architecture (EDA) is the "decouple
+      everything via events" pattern. It scales producers and
+      consumers independently and supports fanout. At what
+      point does it become a net negative?
+    answer:
+      hint: When debugging requires tracing across 10+ events to follow one logical operation, when business invariants span events that don't arrive together, when the event log becomes a load-bearing artifact no one understands.
+      brief: |
+        Event-driven becomes painful when:
+
+        1. Causality is hidden. A logical operation
+           ("user places order") spans 10 events
+           across 5 services. Debugging requires
+           reconstructing the chain from logs across
+           all services. Without sophisticated
+           tracing, this is impossible.
+
+        2. Business invariants do not fit event
+           boundaries. "Charge customer THEN ship
+           product" is naturally a transaction.
+           Expressed as events, you need a saga
+           coordinator, idempotent handlers, and
+           compensating transactions. Net complexity
+           is much higher than a synchronous call.
+
+        3. Schema evolution is permanent. Events
+           published yesterday cannot be unpublished.
+           Consumers from years ago still depend on
+           specific fields. Adding/changing fields
+           requires backwards-compatibility forever
+           or a coordinated upgrade across all
+           consumers.
+
+        4. Event log becomes load-bearing. Initially
+           "the source of truth is the database" and
+           events are notifications. Drift over time:
+           the events ARE the source of truth, the
+           DB is a projection. Now the events are
+           load-bearing and changing event formats
+           is a major migration.
+
+        5. Consumer count explodes. Each new
+           "interested party" subscribes to events.
+           Soon there are 20 consumers of the
+           "order placed" event, each with different
+           latency, different reliability profile,
+           different idempotency story. Operating
+           this is full-time work.
+
+        6. Multi-event transactions. The user expects
+           to see a coherent view of the system, but
+           the underlying events arrive at the
+           consumer at different times. "Order shows
+           up before charge confirmation" is a real
+           user complaint.
+
+        7. Out-of-order delivery. Event B depends on
+           event A having been processed. Kafka per-
+           partition ordering helps but only within
+           a partition; cross-partition ordering
+           requires application-level coordination.
+      deep: |
+        When event-driven is the right call:
+
+        - Fanout to many consumers, especially
+          consumers added over time (analytics,
+          search index, email, downstream services).
+          Without events you have a tangled mesh of
+          point-to-point calls.
+        - Decoupling producer/consumer deploys. They
+          can ship independently as long as the event
+          schema is stable.
+        - Audit log / event sourcing where the events
+          ARE the system of record (intentional).
+        - Buffering bursty load.
+
+        When event-driven is the wrong call:
+
+        - Simple request/response where the caller
+          needs an answer now. The user is waiting.
+        - Strict transactionality across multiple
+          steps. Sagas can express it but at high
+          complexity cost.
+        - Small system where the operational cost of
+          Kafka / SQS exceeds the value.
+        - Team unfamiliar with the operational
+          discipline (DLQ handling, idempotency,
+          schema evolution).
+
+        Hybrid (the most common production pattern):
+
+        - Sync calls for transactional operations within
+          one bounded context.
+        - Async events for cross-context notifications
+          and fanout.
+        - Saga coordinator for cross-context
+          transactions when they cannot be avoided.
+
+        Adrian Cockcroft's perspective from Netflix
+        years: events for fanout and decoupling, sync
+        for the request path. Both at the same time;
+        do not over-commit to either.
+
+        Senior diagnostic questions:
+
+        - "Walk me through the path of one user
+          request." If the answer is "it touches
+          12 events across 5 services and I'd need
+          tracing to be sure," you're paying the EDA
+          tax.
+
+        - "What happens if event X is processed before
+          event Y?" If the answer is "we have an
+          ordering guarantee" - which one? Where? At
+          what cost?
+
+        - "What is the source of truth?" If the answer
+          shifts between "the DB" and "the events"
+          depending on who you ask, the architecture
+          is muddled.
+
+        - "How do we replay events?" If the answer is
+          "we don't" or "we hope we never need to,"
+          you have a fragile event log.
+      common_mistakes: |
+        - Going all-in on EDA for a small system.
+          Operational overhead crushes the team.
+        - Events as a notification but with
+          consumers that perform critical writes.
+          Now the events are load-bearing without
+          design.
+        - No schema registry. Producer changes
+          field name; consumers crash silently in
+          production.
+        - No idempotency at consumers. Duplicates
+          cause double-writes.
+        - No DLQ discipline. Failures pile up
+          invisibly.
+      tradeoffs: |
+        EDA scales horizontally and supports many
+        consumers but adds debugging complexity,
+        consistency challenges, and operational
+        burden. The right choice depends on the
+        balance of fanout/decoupling value against
+        these costs. Hybrid (sync + async)
+        architectures are usually best in practice.
+      related_concepts: [eda, kafka, saga, schema-registry, idempotency, tracing]
+    follow_ups:
+      - When is a saga the right pattern for cross-service transactions?
+      - "Why is debugging EDA harder, and what tools help?"
+      - What is the right hybrid (sync + async) pattern?

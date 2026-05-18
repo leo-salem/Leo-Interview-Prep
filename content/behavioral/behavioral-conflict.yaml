@@ -1,0 +1,1083 @@
+section: behavioral
+topic:
+  slug: behavioral-conflict
+  name: Behavioral - Conflict & Disagreement
+  description: Real behavioral prompts about team disagreements, pushing back, and resolving conflict. Each question includes weak vs strong answer patterns and follow-up pressure questions.
+  sort_order: 20
+
+questions:
+  - slug: disagreed-with-tech-lead
+    title: Tell me about a time you disagreed with your tech lead on a technical decision.
+    difficulty: medium
+    frequency: high
+    tags: [conflict, disagreement, technical-decision, hierarchy]
+    companies: [amazon, google, meta, stripe]
+    body: |
+      Asked at almost every senior+ behavioral round. The interviewer
+      is testing how you handle disagreement up the hierarchy: do you
+      cave, do you steamroll, or do you actually engage productively?
+    answer:
+      hint: They want to see PRODUCTIVE DISAGREEMENT - you pushed, you listened, decision was made on merits, you committed regardless of outcome.
+      brief: |
+        STAR structure:
+
+        - **S**: 1-2 sentences. What project, what decision was on
+          the table.
+        - **T**: Your role and stake in the decision.
+        - **A**: Most of your time here. Specifically:
+          1. How you formed your view (data, prototype, prior
+             experience).
+          2. How you raised the disagreement (1:1 first, not
+             ambushing in a meeting).
+          3. What evidence or argument you brought.
+          4. How you LISTENED to the counter-argument.
+          5. How the decision was reached.
+        - **R**: Outcome. If your view won, what happened. If their
+          view won, did you commit and execute well anyway?
+
+        End with a learning: "what I'd do differently next time".
+      deep: |
+        What the interviewer is looking for at each level:
+
+        - **Junior**: did you raise the disagreement at all? Many
+          juniors swallow concerns.
+        - **Mid**: did you raise it WELL? Private channel first,
+          data not just opinion.
+        - **Senior**: did you ALSO commit to the final decision
+          even when you disagreed? Senior engineers don't
+          undermine decisions they lost.
+        - **Staff+**: did you LEAD the resolution process? Did
+          you change the team's decision-making mechanics?
+
+        The "disagree and commit" frame (Amazon LP) is the
+        target behavior. You disagree fully BEFORE the
+        decision. After, you commit and execute as if you
+        agreed.
+
+        **Pressure follow-ups they will ask**:
+        - "What if they were still wrong?" - you escalate
+          carefully, with evidence, after good-faith effort.
+        - "What if the decision blew up?" - you don't say
+          'I told you so'; you help fix it and treat the
+          postmortem as a learning, not a vindication.
+        - "How did they react to your pushback?" - tests
+          whether you have the political skill to disagree
+          without making it personal.
+
+        Avoid: telling a story where you turned out to be
+        right and the tech lead was an idiot. The interviewer
+        is hiring the person they'll work with, not the
+        person they'll disagree with.
+      common_mistakes: |
+        Weak answer patterns:
+
+        - **"I just deferred to them because they were senior"**
+          - shows no spine. Companies want engineers who push
+          back productively, not yes-people.
+
+        - **"I knew I was right and pushed until they caved"**
+          - shows no humility, no ability to receive new
+          information. Sounds exhausting to work with.
+
+        - **"I disagreed but then sabotaged the project to
+          prove them wrong"** - actually says people. Don't.
+
+        - **"I escalated to their manager immediately"** - shows
+          you can't resolve at the source. Reserve escalation
+          for after good-faith resolution attempts.
+
+        - **Vague stories with no specific decision** - "we
+          disagreed about architecture" tells the interviewer
+          nothing.
+
+        - **Stories where YOU were obviously right and they
+          were obviously wrong** - sound either embellished or
+          like you'd be a difficult colleague.
+      real_world_examples: |
+        Strong answer patterns:
+
+        **"My tech lead wanted to introduce gRPC for our new
+        service. I was concerned because our team had no gRPC
+        expertise and our existing services were REST. I
+        booked a 1:1 to discuss instead of pushing back in
+        the design review. I brought a list of concrete costs
+        I'd identified - team learning curve, debugging story,
+        client library maturity for our stack. They had real
+        reasons too - performance for high-volume internal
+        calls, schema enforcement. We ended up agreeing to a
+        compromise: REST for external endpoints, gRPC only
+        for the specific high-throughput internal RPCs. The
+        compromise was actually better than either of our
+        original positions because it scoped the learning
+        curve. What I'd do differently: I'd have brought the
+        compromise option to the 1:1 instead of waiting for
+        it to emerge - I had the seeds of it in my notes."**
+
+        **"On a recent project the tech lead wanted to add a
+        custom retry library. I thought the existing library
+        was fine and a custom version added maintenance
+        burden. I made my case with concrete examples of
+        the maintenance cost on a previous custom library
+        we'd built. They still wanted to proceed because
+        the existing library lacked one specific feature
+        they needed. I committed and helped build it well -
+        not gracefully, but actually helped. Six months
+        later, the feature they needed was rarely used and
+        we ARE paying the maintenance cost. We talked about
+        it openly at a retro and I think we both learned -
+        not to gloat but because they explicitly said 'I
+        should have weighed your point more'."**
+      tradeoffs: |
+        What the interviewer is testing:
+        - Can you disagree productively?
+        - Can you commit after losing?
+        - Do you have political instinct (1:1 first)?
+        - Are you humble enough to update when proven wrong?
+      related_concepts: [disagree-and-commit, escalation, technical-decision, conflict-resolution]
+    follow_ups:
+      - What if they were still wrong after your pushback?
+      - How did they react when you raised the concern?
+      - Would you do it differently now?
+      - What if the decision involved their own area of expertise?
+      - Have you ever NOT pushed back when you should have?
+
+  - slug: peer-not-pulling-weight
+    title: Tell me about a time a peer wasn't pulling their weight. How did you handle it?
+    difficulty: medium
+    frequency: high
+    tags: [conflict, performance, peer, team]
+    companies: [amazon, meta, google, stripe]
+    body: |
+      Tests whether you can address performance issues with peers
+      WITHOUT going straight to the manager, AND without ignoring
+      the problem.
+    answer:
+      hint: They want to see direct, kind, peer-level conversation FIRST. Then manager involvement if needed.
+      brief: |
+        STAR:
+
+        - **S**: What project, what role the peer had.
+        - **T**: Why their pace / quality / engagement was a
+          problem - be specific about impact.
+        - **A**:
+          1. Direct 1:1 conversation, kind but specific.
+            What you said, what they said.
+          2. Did you uncover context? (Were they blocked? Did
+             they not know what they didn't know? Personal
+             issue?)
+          3. What did you offer or change in your own behavior?
+          4. If the issue persisted, did you escalate
+             appropriately?
+        - **R**: Did things change? Did your relationship
+          survive?
+
+        Key: lead with curiosity, not accusation. "I've noticed
+        X, what's going on?" beats "You're slacking."
+      deep: |
+        The interviewer is testing for:
+
+        - **Direct communication**: do you talk to the person,
+          or just complain to your manager?
+        - **Empathy**: do you assume incompetence/laziness, or
+          do you investigate context?
+        - **Calibrated escalation**: do you wait too long? Do
+          you escalate too fast?
+        - **Team impact awareness**: did you recognize the
+          impact on others, or just on you?
+
+        **Common context that turns out to matter**:
+        - They were blocked but didn't know how to ask for
+          help.
+        - They were on a personal issue (family, health) and
+          didn't tell anyone.
+        - They didn't understand the priority - thought
+          something else was higher.
+        - They had skill gaps they were embarrassed to admit.
+
+        **Pressure follow-ups**:
+        - "What if they got defensive?" - tests whether you
+          can deescalate.
+        - "What if your manager dismissed your concern?" -
+          tests resilience and judgment about how to keep
+          raising.
+        - "Did you take any of their work?" - tests whether
+          you're a martyr or a strategic helper.
+
+        The senior signal: you handle the situation in a way
+        that PRESERVES the relationship while addressing the
+        problem. Burning bridges is junior behavior.
+      common_mistakes: |
+        Weak answer patterns:
+
+        - **"I just did their work for them"** - martyr; doesn't
+          scale; trains the team that you'll absorb their
+          slack.
+
+        - **"I went straight to my manager"** - bypassing the
+          direct conversation makes you look like a snitch and
+          robs the peer of a chance to fix it.
+
+        - **"I called them out in standup"** - public shaming
+          destroys trust.
+
+        - **"I assumed they were lazy and started excluding
+          them from things"** - exclusion isn't addressing the
+          problem.
+
+        - **Stories where you eventually got them fired** -
+          might be true, but a final outcome of "they were
+          fired" usually means earlier interventions didn't
+          work; ask yourself if any of the failure was on you.
+
+        - **Vague "I had a chat with them and things
+          improved"** - too vague to evaluate.
+      real_world_examples: |
+        Strong answer patterns:
+
+        **"On a recent project, a peer was missing standups
+        and their PRs were sitting open for days. I booked
+        a coffee chat and just asked 'how are things going?'
+        They opened up that they were struggling with the
+        codebase - they'd onboarded during a deploy freeze
+        and missed the usual ramp. I offered to pair on
+        their open PRs that afternoon. Two pairings later
+        they were moving fast. If I'd gone to the manager
+        first, the manager would have just had a hard
+        conversation with them about output without
+        understanding the cause. The peer thanked me later -
+        we became closer collaborators because of it."**
+
+        **"On another project, a peer was actually just
+        disengaged - I tried the direct conversation, they
+        agreed to specific commitments, they missed them.
+        After the second time, I told them I was going to
+        loop in our manager not to escalate but to make sure
+        we had visibility on the blockers. The manager
+        intervention was actually the right move - turns out
+        they were quietly job-hunting and didn't want to
+        invest in our work. The manager handled their
+        transition. What I learned: trust the direct
+        conversation first, but don't keep absorbing the
+        impact if it doesn't work."**
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you talk directly to peers?
+        - Do you investigate context before assuming?
+        - Do you escalate at the right time?
+        - Do you preserve relationships while fixing
+          problems?
+      related_concepts: [direct-communication, calibrated-escalation, team-dynamics, performance-conversation]
+    follow_ups:
+      - What if your manager dismissed your concern?
+      - What if the peer was actually more senior than you?
+      - Did you take any of their work to cover?
+      - What if the problem turned out to be your own communication?
+
+  - slug: pm-pushing-aggressive-timeline
+    title: A PM is pushing for an aggressive timeline you don't think is realistic. What do you do?
+    difficulty: medium
+    frequency: high
+    tags: [conflict, timeline, pm, scoping]
+    companies: [amazon, meta, stripe, atlassian]
+    body: |
+      Tests whether you negotiate scope/timeline productively or
+      either cave (and miss) or stonewall (and damage the
+      relationship).
+    answer:
+      hint: Don't say "no". Quantify the cost of the deadline, propose alternatives - scope cuts, phased delivery, more help.
+      brief: |
+        Approach:
+
+        1. **Understand the pressure** - why this timeline?
+          External commitment? Competitive pressure? Optics?
+          The driver determines what flexibility exists.
+
+        2. **Estimate honestly** - break down the work, give
+          a realistic estimate with confidence intervals.
+
+        3. **Present options** instead of refusal:
+          - Original scope, original date: requires X, Y, Z
+            (more people, more risk, less testing).
+          - Reduced scope, original date: what we'd cut.
+          - Full scope, later date: how much later.
+          - Phased delivery: ship the critical path first,
+            polish later.
+
+        4. **Let the PM choose** - they own scope/timeline
+          tradeoffs; you own technical feasibility and risk
+          assessment.
+
+        5. **Document the choice** so when things go badly
+          (or well), the reasoning is preserved.
+      deep: |
+        Why "no" doesn't work: even if you're right, PM goes
+        to your manager or another engineer who says yes.
+        You lose the relationship AND the decision.
+
+        Why "yes" doesn't work: you miss the deadline, ship
+        poor quality, damage trust, and now the PM doesn't
+        trust your estimates either.
+
+        **The negotiation frame**: scope, time, and quality
+        are a triangle. PMs often try to lock all three; your
+        job is to make the tradeoffs visible.
+
+        **Estimating honestly under pressure**:
+        - Break work into <2-day chunks.
+        - Add buffer for unknowns (junior dev: +50%; senior:
+          +30%).
+        - Flag risks separately so they're visible.
+        - Give a range, not a point estimate.
+
+        **Phased delivery is often the answer**:
+        - Critical path that's launchable: 4 weeks.
+        - Nice-to-haves: another 2 weeks.
+        - PM gets to choose what's critical.
+
+        **Pressure follow-ups**:
+        - "What if the PM insists on the original timeline?"
+          - escalate WITH them to their manager, not behind
+          their back. Engineering and product disagreement
+          should be made visible up the chain.
+        - "What if you ended up missing the deadline?" - own
+          it, surface it early (not at the last minute),
+          help with comms to stakeholders.
+        - "What if you delivered ON the aggressive timeline?"
+          - then talk about the quality cost and whether it
+          was the right call in hindsight.
+
+        The senior signal: you treat the PM as a partner with
+        legitimate constraints you might not see, not as an
+        adversary.
+      common_mistakes: |
+        Weak answer patterns:
+
+        - **"I said no and that was that"** - shows no
+          collaboration, no flexibility, no problem-solving.
+
+        - **"I said yes and worked weekends"** - shows
+          inability to negotiate; sets precedent that
+          aggressive timelines work.
+
+        - **"I went to my manager and complained"** - bypasses
+          the partnership conversation.
+
+        - **"I committed and then missed"** - shows poor
+          judgment and damages trust.
+
+        - **Stories with no options presented** - the
+          interviewer wants to see structured negotiation,
+          not refusal or capitulation.
+      real_world_examples: |
+        Strong answer patterns:
+
+        **"My PM wanted a 3-week timeline for a feature I
+        estimated at 6-8 weeks. Before pushing back I asked
+        what was driving the date - turned out it was a
+        marketing campaign already in motion. So the date
+        was somewhat real. I broke down the work and showed
+        them three options: full scope in 7 weeks; a
+        minimal viable version (the announcement banner
+        works, but admin tools aren't built) in 4 weeks; or
+        the 3-week version which would need us to drop the
+        new database schema and use the existing one with
+        some hacks - which I flagged as tech debt we'd
+        regret. We picked the 4-week MVP. Marketing pushed
+        the campaign by a week to match, and we shipped on
+        time. The key was making the tradeoffs visible so
+        we could make a real decision together."**
+
+        **"In another case I caved to a tight timeline and
+        we shipped late. The lesson was that 'committing
+        and then missing' damaged trust more than 'pushing
+        back and shipping on time' would have. I'm more
+        willing to escalate disagreement now, but I do it
+        WITH the PM, not behind them - we'll go to our
+        respective managers together if needed."**
+      tradeoffs: |
+        What the interviewer is testing:
+        - Can you negotiate scope/timeline?
+        - Do you present options, not refusal?
+        - Do you understand the PM has legitimate constraints?
+        - Do you own missed commitments when they happen?
+      related_concepts: [scope-negotiation, estimation, phased-delivery, pm-partnership]
+    follow_ups:
+      - What if the PM insisted on the original timeline?
+      - What if you actually delivered on time but at low quality?
+      - How do you handle estimation when you don't know the work yet?
+      - What if it was your own manager pushing the timeline?
+
+  - slug: code-review-disagreement
+    title: A reviewer is blocking your PR for what you think are nit-level issues. How do you handle it?
+    difficulty: easy
+    frequency: medium
+    tags: [conflict, code-review, communication]
+    companies: [google, meta, stripe]
+    body: |
+      Tests communication, ego management, and ability to navigate
+      review disagreements without burning bridges.
+    answer:
+      hint: First check honestly whether they're actually nits. If they are, address briefly with reasoning, escalate if blocked.
+      brief: |
+        Approach:
+
+        1. **Self-check first** - am I sure they're nits, or
+           am I just defensive? Read again with an open mind.
+
+        2. **Respond to each comment** with either: accept and
+           change, or specific reasoning for the alternative.
+           Don't ignore.
+
+        3. **Take it offline if the thread is going in
+           circles** - sync conversation (1:1, video call, or
+           DM) resolves in 5 minutes what async takes 3 days.
+
+        4. **Find common ground** - "I'll do this if you'll
+           agree to that" trades; or get a third opinion.
+
+        5. **Escalate carefully** if blocked: ask a third
+           senior engineer or your tech lead to weigh in,
+           framed as "we want a tiebreaker" not "they're
+           being unreasonable".
+
+        6. **Reflect on whether it's a pattern** - same
+           reviewer doing this on every PR is a separate
+           conversation outside of the PR.
+      deep: |
+        Common reviewer behaviors and how to handle:
+
+        - **"Why did you do it this way?"** - they're asking,
+          not blocking. Explain.
+        - **"I'd prefer X"** - their preference; if your
+          reasoning is good, push back.
+        - **"This is wrong because X"** - a real concern;
+          engage with X.
+        - **Bikeshed**: long thread about variable naming.
+          Often the most productive resolution is to accept
+          the change and move on; ego is the only thing at
+          stake.
+
+        **What's actually a "nit"**:
+        - Pure style preferences not in any style guide.
+        - Naming preferences with no clarity difference.
+        - Reordering imports.
+
+        **What ISN'T a nit and you should listen**:
+        - Subtle correctness issues you missed.
+        - Maintainability concerns from someone who'll have
+          to read this later.
+        - Concerns about hidden coupling or testability.
+
+        **Senior signal**: you recognize that the goal is
+        SHIPPING GOOD CODE, not WINNING THE PR. Sometimes
+        accepting a stylistic preference you mildly disagree
+        with is worth it to ship and keep the relationship.
+
+        **When a reviewer is the actual problem**:
+        - Consistently slow on PRs.
+        - Blocking on irrelevant concerns.
+        - Power-tripping with junior reviewers.
+
+        Don't address this in the PR thread. Talk 1:1 about
+        the pattern.
+      common_mistakes: |
+        Weak answer patterns:
+
+        - **"I just told them they were wrong and merged
+          anyway"** - bypasses review; destroys trust.
+
+        - **"I caved to all the nits because it wasn't worth
+          fighting"** - sometimes correct, but constant caving
+          trains reviewers to keep nitting.
+
+        - **"I went to my manager"** - skips the direct
+          conversation.
+
+        - **Defensive responses to every comment** - escalates
+          conflict.
+
+        - **Stories where the reviewer is painted as
+          unreasonable** without acknowledging that your code
+          might have actually needed work.
+      real_world_examples: |
+        Strong answer patterns:
+
+        **"On a recent PR a reviewer left 30 comments, most
+        of them stylistic preferences. I addressed each one
+        briefly: accepted about 20 (variable naming, comment
+        wording - not worth the fight), pushed back on
+        about 10 with reasoning. Two of those went into
+        thread arguments. I DM'd the reviewer and said 'hey,
+        can we hop on a quick call about lines 47-52?' - we
+        resolved in 5 minutes what was going to take 3 more
+        rounds of comments. I shipped that PR the same day."**
+
+        **"There was one reviewer who kept blocking my PRs
+        on stylistic preferences not in our style guide. I
+        addressed it OUTSIDE the PR - took them for coffee
+        and said 'I notice we go round and round on style.
+        Can we agree on what's in scope for review?' Turned
+        out they had a lot of strong opinions but weren't
+        aware how much it was slowing down others. We
+        agreed on a more bounded set of concerns and our
+        reviews got much faster. The PR thread wasn't the
+        place to have that conversation."**
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you check your own ego first?
+        - Can you take disagreements offline efficiently?
+        - Do you know when to cave vs. when to push back?
+        - Do you address patterns outside the PR thread?
+      related_concepts: [code-review, communication, ego-management, escalation]
+    follow_ups:
+      - When would you escalate a code review disagreement?
+      - How do you handle a reviewer who's consistently slow?
+      - What if the reviewer is much more senior than you?
+      - When is it OK to merge despite an outstanding comment?
+
+  - slug: across-team-conflict
+    title: Describe a time you had a conflict with another team blocking your work.
+    difficulty: medium
+    frequency: medium
+    tags: [conflict, cross-team, dependency, communication]
+    companies: [amazon, google, meta, atlassian]
+    body: |
+      Cross-team conflict is a senior signal - tests whether you
+      can navigate org boundaries, build alliances, and get
+      results without authority.
+    answer:
+      hint: Build the relationship, understand their constraints, propose options that work for both teams.
+      brief: |
+        STAR:
+
+        - **S**: What was your team's work and what was the
+          other team's responsibility?
+        - **T**: What blocked you - their delay, their
+          refusal, their conflicting priority?
+        - **A**:
+          1. Did you reach out person-to-person first?
+          2. Did you understand their constraints (their
+             priorities, deadlines, oncall load)?
+          3. What options did you propose - take on the work
+             yourself, accept a longer timeline, work around
+             them, escalate?
+          4. How did you maintain the relationship through
+             the disagreement?
+        - **R**: What got resolved and how did the relationship
+          look after?
+      deep: |
+        Cross-team conflict has more dimensions than
+        intra-team:
+
+        - You don't share a manager who can adjudicate.
+        - Their priorities are set by their goals, not yours.
+        - Escalation involves YOUR manager talking to THEIR
+          manager - slow, formal, often perceived as
+          aggressive.
+        - Repeating the same conflict damages your team's
+          reputation with theirs.
+
+        **Common scenarios**:
+        - Their service needs a feature you're blocked on.
+        - You need their API changed and they say "Q3" when
+          you need it next week.
+        - You're trying to deprecate something they use.
+        - You're trying to use their library and it doesn't
+          fit your use case.
+
+        **What works**:
+        - **Empathy first**: their priorities are real to
+          them. Why isn't your ask their priority?
+        - **Trade**: "if you can prioritize X for me, I can
+          do Y for you" - reciprocity buys cooperation.
+        - **Do it yourself**: contribute the change to their
+          code with a PR; reduce their work.
+        - **Phased / partial solutions**: "we don't need the
+          whole feature, just this slice".
+
+        **What doesn't work**:
+        - Going around them to their leadership early.
+        - Posting in public channels making them look bad.
+        - Building a workaround that creates tech debt for
+          everyone.
+        - Cold-emailing without context.
+
+        **When to escalate**: only after you've made a
+        good-faith effort and the other team can't or won't
+        engage. Escalate to YOUR manager first with
+        documentation; let them choose to go to the other
+        team's manager.
+
+        Senior signal: you treat the other team as
+        co-equals with different priorities, not as
+        obstacles. You contribute solutions, not just
+        problems.
+      common_mistakes: |
+        Weak answer patterns:
+
+        - **"They wouldn't help so we built a workaround"** -
+          shows you couldn't navigate the relationship; might
+          have created tech debt.
+
+        - **"I escalated to their VP"** - escalation early
+          and high makes you difficult to work with.
+
+        - **"I just took on their work to unblock"** - works
+          short-term but doesn't scale; trains other teams to
+          dump on you.
+
+        - **Painting the other team as the villain** - the
+          interviewer assumes their team has its own
+          constraints; if you don't acknowledge them, you
+          look one-sided.
+
+        - **Stories where you got what you wanted but burned
+          the relationship** - shows poor long-term thinking.
+      real_world_examples: |
+        Strong answer patterns:
+
+        **"My team needed an auth-team API change to
+        implement a new login flow. The auth team said it
+        was on their roadmap for next quarter. I sat down
+        with their tech lead and learned their queue was
+        backed up because of two security audits eating
+        their bandwidth. I offered: my team would contribute
+        the PR for the change, they'd just need to review.
+        They agreed. I spent a week reading their codebase
+        to write the PR well, and they merged it within a
+        few days of submission. The relationship got
+        stronger - they later asked us for similar help on
+        another project. The lesson: their 'no' wasn't
+        unreasonable, it was a capacity constraint we could
+        help with."**
+
+        **"In another case the conversation didn't resolve
+        - the other team's priorities genuinely conflicted
+        with ours and there was no win-win. I documented
+        the situation - what we asked, what they said, what
+        the impact on us was - and brought it to my manager.
+        She talked to their manager and they decided
+        together that our work would be deprioritized for
+        a sprint while they finished their critical thing,
+        then we'd get a dedicated person from their team
+        for two weeks. That was the right outcome but it
+        took escalation - and I had to make peace with not
+        getting what I wanted on my preferred timeline."**
+      tradeoffs: |
+        What the interviewer is testing:
+        - Can you build cross-team alliances?
+        - Do you understand other teams have their own
+          constraints?
+        - Do you escalate carefully and with documentation?
+        - Do you preserve relationships across conflict?
+      related_concepts: [cross-team-collaboration, escalation, dependency-management, reciprocity]
+    follow_ups:
+      - When would you choose to build a workaround instead of waiting?
+      - How would you have handled it if their team was much more senior?
+      - What if your manager refused to escalate?
+      - Have you ever been the team blocking another team?
+
+  - slug: pushed-back-on-customer-request
+    title: Tell me about a time you had to push back on a customer or stakeholder request.
+    difficulty: medium
+    frequency: medium
+    tags: [conflict, stakeholder, customer, scope]
+    companies: [stripe, atlassian, datadog]
+    body: |
+      Tests whether you can say "no" to external pressure while
+      preserving the relationship and finding alternatives.
+    answer:
+      hint: Don't refuse - reframe. Understand their underlying need vs their stated solution.
+      brief: |
+        STAR:
+
+        - **S**: Who was the customer/stakeholder and what
+          did they ask for?
+        - **T**: Why was the request problematic - technical
+          infeasibility, scope creep, conflicts with other
+          customers, security issues?
+        - **A**:
+          1. What did you ask to understand their underlying
+             need vs. their stated solution?
+          2. What alternatives did you propose?
+          3. How did you communicate the constraints
+             without sounding dismissive?
+        - **R**: What got built (if anything), and what was
+          the customer's reaction?
+      deep: |
+        Most "no" conversations should actually be "yes, but
+        differently" conversations.
+
+        **The XY problem**: customer asks for X (a specific
+        solution) when they really need Y (the underlying
+        goal). Often X is a poor fit but Y is achievable
+        another way.
+
+        Example: customer asks for "real-time webhooks for
+        every event". You dig in - they actually want "to
+        not miss customer status changes". Polling with
+        proper backoff achieves the actual need without the
+        operational complexity of webhooks.
+
+        **Pushback tones**:
+        - **Reframe**: "I think you actually need X, and we
+          can do that this way."
+        - **Trade-off transparency**: "We can do X, but it
+          would cost Y. Is that worth it?"
+        - **Phased delivery**: "We can do part of X now and
+          the rest in Q2."
+        - **Honest "no"**: "We can't do X because of Y, and
+          here's what I'd suggest instead."
+
+        **Stakeholder context matters**:
+        - Internal stakeholder: more freedom to push back.
+        - External customer: depends on relationship - long-
+          term partners get "let's understand together",
+          new customers get more careful navigation.
+        - High-value customer: more accommodation, but not
+          unlimited.
+
+        **Pressure follow-ups**:
+        - "What if they escalated to your CEO?" - tests
+          confidence in your decision and communication.
+        - "What if it cost the company the contract?" -
+          tests whether your "no" was well-founded enough.
+
+        Senior signal: you preserve the relationship even
+        when saying "no", and you offer paths forward.
+      common_mistakes: |
+        Weak answer patterns:
+
+        - **"I just said no"** - leaves the customer
+          frustrated and the underlying need unmet.
+
+        - **"I said yes to avoid conflict"** - shipped the
+          wrong thing.
+
+        - **"I just escalated to my manager"** - shows you
+          couldn't handle the conversation.
+
+        - **Stories where you "won" by sticking to no**
+          without showing what alternative the customer got.
+      real_world_examples: |
+        Strong answer patterns:
+
+        **"A customer asked for 'a way to bulk-delete all
+        their data with one API call'. The naive solution
+        would have been catastrophic - irreversible, easy
+        to fat-finger. I dug into their actual workflow:
+        they were trying to reset a test environment. I
+        proposed a 'snapshot and restore' feature instead -
+        they could snapshot the empty state once, then
+        restore to that snapshot whenever they wanted. Same
+        operational outcome, but reversible and safer for
+        any other customer who might want similar
+        capability. They loved it more than the original
+        ask because it solved problems they hadn't even
+        articulated yet."**
+
+        **"In another case the customer truly wanted X and
+        there was no reframe. I had to explain why X was a
+        no-go - it would have broken our SLA for other
+        customers. I framed it as 'X would degrade your own
+        latency on the rest of your usage by Y%'. They
+        understood once they saw the tradeoff laid out, and
+        we agreed on a smaller workaround. The relationship
+        stayed strong because I treated them as a partner
+        in the constraint, not as the problem."**
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you understand the underlying need vs stated
+          solution?
+        - Do you propose alternatives instead of just saying
+          no?
+        - Can you preserve relationships across constraint?
+      related_concepts: [xy-problem, stakeholder-management, scope-negotiation, alternatives]
+    follow_ups:
+      - What if they escalated above you?
+      - How do you balance customer needs vs system integrity?
+      - What if the customer was much more important than usual?
+      - When would you compromise on technical correctness for a customer?
+
+  - slug: disagreement-on-architecture-direction
+    title: Describe a time you disagreed with your team's architectural direction.
+    difficulty: hard
+    frequency: medium
+    tags: [conflict, architecture, technical-decision]
+    companies: [meta, google, stripe, datadog]
+    body: |
+      Higher-stakes disagreement than a code review - usually
+      a decision with months of consequences. Tests whether you
+      can shape direction without being obstructionist.
+    answer:
+      hint: Bigger decision = more rigor expected. Prototype, data, written argument. THEN disagree-and-commit if you lose.
+      brief: |
+        STAR:
+
+        - **S**: What was the architectural decision being made?
+        - **T**: Why did you disagree? What was your
+          alternative?
+        - **A**:
+          1. How did you prepare your argument - did you
+             prototype, write a document, gather data?
+          2. How did you present it to the team?
+          3. How did you engage with criticism of your view?
+          4. How was the decision ultimately made?
+          5. If you lost, what did your commit look like?
+        - **R**: How did it play out - either way.
+      deep: |
+        Architectural disagreements deserve more rigor than
+        code-review disagreements:
+
+        - **Write it down**: a doc forces you to articulate
+          clearly. Often you discover your view is weaker
+          than you thought.
+        - **Prototype**: 2 days of prototype beats 2 weeks of
+          arguing.
+        - **Data over opinion**: "I think X is slow" loses
+          to "here's a benchmark showing X is 3x slower than
+          Y".
+        - **Frame as costs/benefits**, not as right/wrong.
+
+        **The senior move**: invite the OTHER side to write
+        their proposal too, so it's two docs that the team
+        compares. Far healthier than "I'm right, you're
+        wrong" verbal debates.
+
+        **What "disagree and commit" looks like at the
+        architectural level**:
+        - You make your case fully BEFORE the decision.
+        - Decision is made.
+        - You commit fully, EVEN IF you think it's wrong.
+        - You don't undermine in private conversations.
+        - You don't slow-roll the implementation.
+        - If you're proven right later, you don't gloat -
+          you contribute to the retro learning.
+
+        **Pressure follow-ups**:
+        - "What if the architecture turned out to be wrong?"
+          - tests whether you'd just say "I told you so"
+          or actually help fix it.
+        - "What if you'd been right but couldn't convince
+          the team?" - tests whether you can lose gracefully.
+        - "What if you've never disagreed with your team's
+          architecture?" - might mean you're not engaged
+          enough to have a view.
+
+        Senior signal: you've LED a decision-making process
+        on a contentious architectural question, not just
+        participated as a dissenter.
+      common_mistakes: |
+        Weak answer patterns:
+
+        - **"They wouldn't listen to me"** - shows you
+          weren't persuasive enough or didn't try hard
+          enough channels.
+
+        - **"I quit / changed teams over it"** - usually
+          disproportionate, signals you don't tolerate
+          disagreement.
+
+        - **"I just implemented my version in parallel"** -
+          undermines team decisions; creates parallel
+          architectures.
+
+        - **"I was right and they were wrong"** without
+          recognizing legitimate constraints on the
+          decision.
+
+        - **Stories with no preparation rigor** ("we just
+          discussed it in a meeting and they decided X") -
+          shows you didn't take the disagreement seriously.
+      real_world_examples: |
+        Strong answer patterns:
+
+        **"My team was about to commit to a serverless
+        architecture for our new service. I disagreed - I
+        thought a containerized service with autoscaling
+        would be a better fit for our workload (long-running
+        connections, predictable load). I wrote a 4-page
+        doc with cost projections, latency comparisons from
+        a 2-day prototype, and a list of risks for each
+        approach. I shared it before our architecture
+        meeting so people had time to read. The discussion
+        was productive - my numbers held up but there were
+        operational reasons for serverless I hadn't
+        weighed (team's existing expertise, deployment
+        simplicity). We ended up going serverless. I
+        committed: I led the migration of the first service
+        and identified two of the risks I'd flagged as
+        worth investing in upfront (cold start mitigation,
+        connection management). A year in I think the
+        serverless decision turned out right, though I had
+        valid concerns - the team's pre-existing expertise
+        was the deciding factor and I'd underweighted it."**
+
+        **"In another case I lost the argument and the
+        decision turned out badly - we picked a NoSQL
+        database where I'd argued for Postgres. Two years
+        in we migrated to Postgres for the reasons I'd
+        originally flagged. I didn't gloat. We did a retro
+        and I think the lesson for the team was that we
+        weighted 'flexibility' too high vs 'operational
+        familiarity' - that's now part of how we evaluate
+        new tech."**
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you bring rigor to big disagreements?
+        - Can you commit fully after losing?
+        - Do you contribute to retros without gloating?
+        - Do you LEAD decision processes, not just
+          participate?
+      related_concepts: [disagree-and-commit, architectural-decision, written-proposal, prototype-driven-decisions]
+    follow_ups:
+      - What if you couldn't even get a meeting on your alternative?
+      - What if the decision was made before you joined the team?
+      - What's the difference between this and a code review disagreement?
+
+  - slug: senior-engineer-bullying-junior
+    title: A senior engineer is being rude to a junior in code reviews. What do you do?
+    difficulty: medium
+    frequency: medium
+    tags: [conflict, mentorship, team-health, leadership]
+    companies: [meta, google, atlassian, stripe]
+    body: |
+      Tests whether you observe team dynamics, advocate for less-
+      privileged colleagues, and address poor behavior without
+      grandstanding.
+    answer:
+      hint: Talk to the senior FIRST, privately. Defend the junior IN public. Loop manager only if behavior persists.
+      brief: |
+        Approach:
+
+        1. **Talk to the senior privately** - "I noticed
+           your reviews of X come across as harsh; what's
+           going on?" Curious tone, not accusatory. Sometimes
+           they don't realize their tone.
+
+        2. **Defend the junior in public when needed** - if
+           a senior makes a junior look stupid in a thread,
+           reply with substance that supports the junior
+           ("actually I'd have done it the same way for
+           reason X"). Doesn't have to be confrontational.
+
+        3. **Coach the junior** privately - help them
+           interpret feedback, push back when they should,
+           absorb when valid.
+
+        4. **Loop in your manager** if behavior persists -
+           framed as "I'm seeing pattern X, wanted to flag
+           it" not "Senior is mean".
+
+        5. **Reflect on org culture** - if this pattern is
+           common, the issue might be cultural, not
+           individual.
+      deep: |
+        Different versions of this question:
+
+        - "Tell me about a time you saw bad behavior on your
+          team and what you did."
+        - "Have you ever mentored someone through a difficult
+          interaction with a peer?"
+        - "Tell me about a time you stood up for a
+          teammate."
+
+        All test the same thing: do you actively shape team
+        health, or are you a bystander?
+
+        **What goes wrong if you do nothing**:
+        - Junior loses confidence, leaves the team or the
+          company.
+        - Team norm becomes "this is acceptable" - other
+          juniors face the same.
+        - Recruiting suffers - juniors hear and avoid the
+          team.
+        - You're seen as part of the problem, not part of
+          the solution, by quieter teammates.
+
+        **What goes wrong if you grandstand**:
+        - Public callout makes the senior defensive.
+        - The conflict becomes ABOUT the conflict, not the
+          original behavior.
+        - The junior may feel awkward for being the cause.
+
+        **The hardest version**: senior is your tech lead
+        or your manager. Then the pushback has to be even
+        more diplomatic, and escalation has to be carefully
+        considered.
+
+        **Pressure follow-ups**:
+        - "What if the senior was YOUR mentor?" - tests
+          whether mentorship loyalty trumps team health.
+        - "What if your manager didn't act?" - tests
+          whether you'd escalate further (skip-level, HR).
+        - "What if the junior wanted you to STOP advocating
+          for them?" - tests respect for the junior's
+          agency.
+
+        Senior signal: you treat team health as your
+        responsibility even without formal authority.
+      common_mistakes: |
+        Weak answer patterns:
+
+        - **"I didn't want to get involved"** - says
+          you're a bystander.
+
+        - **"I called them out in the team channel"** -
+          grandstanding; makes you look performative.
+
+        - **"I went straight to the manager"** - skips the
+          direct conversation.
+
+        - **"I told the junior to grow thicker skin"** -
+          tolerates the bad behavior, blames the victim.
+
+        - **Stories where the senior was fired** - might
+          be true but skip past your role in resolution.
+      real_world_examples: |
+        Strong answer patterns:
+
+        **"A senior engineer on my team had a habit of
+        leaving terse, dismissive PR comments on a junior's
+        work. Stuff like 'why?' without explanation, or 'no,
+        do it differently'. I noticed the junior was getting
+        less and less confident, asking fewer questions in
+        standup. I talked to the senior privately over
+        coffee - I framed it as 'I think your reviews come
+        across more harsh than you intend; the junior has
+        been getting quieter and I'm worried we'll lose
+        her'. To his credit, he hadn't realized - he had a
+        tight communication style that worked with peers
+        but landed differently with someone newer. He
+        started adding more context to reviews and the
+        relationship improved within weeks. Separately I
+        had a chat with the junior about how to interpret
+        feedback - that some reviewers are terse without
+        meaning it harshly. The team got healthier from
+        both interventions."**
+
+        **"In another case the senior didn't take the
+        feedback well - kept doing it. I started replying
+        substantively in PR threads where I thought the
+        junior was actually right - not confrontational,
+        just engaging with the technical content in a way
+        that made it clear there were two valid views. The
+        team noticed the pattern. Eventually our manager
+        had a separate conversation with the senior, but I
+        think what shifted his behavior more was that other
+        people started pushing back in threads, not just
+        the junior. He realized he was wrong more often
+        than he'd thought."**
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you actively shape team health?
+        - Do you advocate without grandstanding?
+        - Can you have hard conversations across
+          seniority?
+        - Do you coach affected colleagues too?
+      related_concepts: [team-health, mentorship, code-review-culture, psychological-safety]
+    follow_ups:
+      - What if the senior was your tech lead?
+      - What if your manager didn't act?
+      - What if the junior wanted you to stop?
+      - How would you set expectations for code review tone on your team?

@@ -1,0 +1,568 @@
+section: dsa
+topic:
+  slug: stack-and-queue
+  name: Stack and Queue - Patterns and Problems
+  description: Monotonic stack, valid parens, min-stack, queue from stacks, sliding window max.
+  sort_order: 50
+
+questions:
+  - slug: valid-parentheses
+    title: Validate balanced parentheses (multi-bracket)
+    difficulty: easy
+    frequency: high
+    tags: [stack, parsing]
+    companies: [amazon, meta, google, microsoft]
+    source_url: https://leetcode.com/problems/valid-parentheses/
+    body: |
+      Given a string containing only '()', '[]', '{}', determine if
+      the brackets are balanced and properly nested.
+    answer:
+      hint: Push openers; on a closer, the top of the stack must be its matching opener.
+      brief: |
+        - Push every opener.
+        - On every closer, the stack top must be its matching opener
+          (pop and compare). Mismatch or empty stack -> false.
+        - At the end, the stack must be empty.
+
+        O(n) time, O(n) space.
+      deep: |
+        The matching is best handled with a tiny `Map<Character,
+        Character>` from closer -> matching opener:
+
+        ```
+        Map.of(')', '(', ']', '[', '}', '{')
+        ```
+
+        Then the loop becomes: if char is in map (a closer), check
+        top; else push.
+
+        **Variants you should know**:
+        - **Min remove to make valid**: remove the minimum number
+          of brackets so the string becomes valid. Use a stack of
+          INDICES; what's left in the stack at the end + any closers
+          you couldn't match are deletions.
+        - **Longest valid parens substring**: stack-based or DP.
+        - **Generate parentheses**: backtracking with constraints
+          on remaining opens/closes.
+
+        For language interpreters, the same stack-of-openers idea
+        is the basis for matching `(`, `[`, `{`, `do/end`, `begin/end`,
+        XML tags, etc.
+      common_mistakes: |
+        - Forgetting to check that the stack is empty at the end -
+          "((" passes the loop but is invalid.
+        - Popping without checking if the stack is empty - throws
+          on input like ")(".
+        - Switch on opener and use String.indexOf - works but more
+          code than the map approach.
+      related_concepts: [stack, parsing, min-remove-valid-parens]
+      code_snippets:
+        - language: java
+          caption: Map-based stack matching
+          code: |
+            public boolean isValid(String s) {
+              Deque<Character> stack = new ArrayDeque<>();
+              Map<Character, Character> match = Map.of(')','(', ']','[', '}','{');
+              for (char c : s.toCharArray()) {
+                if (match.containsKey(c)) {
+                  if (stack.isEmpty() || stack.pop() != match.get(c)) return false;
+                } else {
+                  stack.push(c);
+                }
+              }
+              return stack.isEmpty();
+            }
+
+  - slug: min-stack
+    title: Design a Min Stack (push, pop, top, getMin in O(1))
+    difficulty: medium
+    frequency: high
+    tags: [stack, design]
+    companies: [amazon, meta, google]
+    source_url: https://leetcode.com/problems/min-stack/
+    body: |
+      Design a stack that supports push, pop, top, and retrieving
+      the minimum element in constant time.
+    answer:
+      hint: Track min alongside each element (either two stacks or a single stack of pairs).
+      brief: |
+        Two clean implementations:
+
+        1. **Two stacks**: main stack + min stack. Push: also push
+           `min(x, minStack.peek())` onto minStack. Pop: pop both.
+           `getMin` = minStack.peek(). O(1) all ops, O(n) extra
+           space.
+
+        2. **Single stack of (val, currentMin) pairs**: each entry
+           stores both. Same complexity, slightly less code.
+      deep: |
+        **Space-optimized "encode delta" trick** (rarely expected):
+        store `x - currentMin` instead of `x`. When you pop, recover
+        previous min using the negative delta. Saves stack space at
+        the cost of readability. Beware of integer overflow on the
+        delta.
+
+        Why you can't just track "the min" as a single field: if you
+        pop the current minimum, you need the SECOND-smallest, which
+        you didn't remember. Hence pairing min with each element.
+
+        Multi-language analog: `LinkedList` of `int[2]` arrays in
+        Java is the most pragmatic single-stack approach.
+
+        **Generalization**: Max Stack, Median Stack, Range-Min Stack
+        all follow the same template - store any cumulative
+        aggregate alongside each element when its computation
+        depends on the order of remaining elements.
+      common_mistakes: |
+        - Storing only "min so far" as a scalar - breaks when you
+          pop the min.
+        - Comparing only against `peek()` when minStack is empty -
+          push the first element directly.
+        - Off-by-one when also storing depth/count.
+      related_concepts: [stack, monotonic-stack, max-stack]
+      code_snippets:
+        - language: java
+          caption: Two-stack min stack
+          code: |
+            class MinStack {
+              private final Deque<Integer> stack = new ArrayDeque<>();
+              private final Deque<Integer> mins = new ArrayDeque<>();
+              public void push(int x) {
+                stack.push(x);
+                mins.push(mins.isEmpty() ? x : Math.min(x, mins.peek()));
+              }
+              public void pop() { stack.pop(); mins.pop(); }
+              public int top() { return stack.peek(); }
+              public int getMin() { return mins.peek(); }
+            }
+
+  - slug: daily-temperatures-monotonic-stack
+    title: Daily Temperatures (monotonic stack pattern)
+    difficulty: medium
+    frequency: high
+    tags: [stack, monotonic-stack]
+    companies: [amazon, meta, google]
+    source_url: https://leetcode.com/problems/daily-temperatures/
+    body: |
+      Given a daily temperature array, return an array where each
+      entry is "how many days until a warmer temperature?" (0 if
+      none).
+    answer:
+      hint: Monotonic decreasing stack of indices waiting for a warmer day.
+      brief: |
+        Use a stack of INDICES of days that haven't yet seen a
+        warmer day. Iterate left-to-right:
+
+        - While the stack is non-empty AND today's temp > temp at
+          stack top: pop, set answer[popped] = today_index -
+          popped_index.
+        - Push today's index.
+
+        O(n) total - each index pushed and popped at most once.
+      deep: |
+        This is the **canonical monotonic stack** pattern. Recognize
+        it whenever the problem asks "for each element, find the
+        next/previous element that's greater/smaller/etc."
+
+        Direction + monotonicity = 4 templates:
+        - Next greater element -> left-to-right, monotonic
+          DECREASING stack (pop when you find a bigger one).
+        - Next smaller element -> left-to-right, monotonic
+          INCREASING stack.
+        - Previous greater element -> right-to-left, decreasing.
+        - Previous smaller element -> right-to-left, increasing.
+
+        Each is O(n) amortized: every element pushed and popped at
+        most once.
+
+        **Problems built on this pattern**:
+        - Next Greater Element I / II.
+        - Largest Rectangle in Histogram (one of the hardest -
+          uses monotonic increasing stack with sentinel).
+        - Trapping Rain Water (also solvable with two pointers).
+        - Sum of Subarray Minimums.
+        - Stock Span.
+      common_mistakes: |
+        - Pushing temperatures instead of indices - you need the
+          index to compute the distance.
+        - Using `<=` instead of `<` (or vice versa) - changes
+          strict/non-strict semantics. Daily Temperatures is
+          STRICTLY greater.
+        - Forgetting the leftover stack means "no warmer day ever" -
+          those entries should be 0 (default in int[]).
+      real_world_examples: |
+        - Stock span (next greater price).
+        - Range query "find next event of higher severity".
+        - Histogram-based image analysis.
+      related_concepts: [monotonic-stack, next-greater-element, largest-rectangle-histogram]
+      code_snippets:
+        - language: java
+          caption: Monotonic decreasing stack
+          code: |
+            public int[] dailyTemperatures(int[] T) {
+              int n = T.length;
+              int[] ans = new int[n];
+              Deque<Integer> stack = new ArrayDeque<>();
+              for (int i = 0; i < n; i++) {
+                while (!stack.isEmpty() && T[i] > T[stack.peek()]) {
+                  int j = stack.pop();
+                  ans[j] = i - j;
+                }
+                stack.push(i);
+              }
+              return ans;
+            }
+    follow_ups:
+      - How would you solve "Next Greater Element II" where the array is circular?
+      - How would you find the largest rectangle in a histogram?
+
+  - slug: largest-rectangle-histogram
+    title: Largest Rectangle in Histogram
+    difficulty: hard
+    frequency: medium
+    tags: [stack, monotonic-stack, histogram]
+    companies: [amazon, google, meta]
+    source_url: https://leetcode.com/problems/largest-rectangle-in-histogram/
+    body: |
+      Given heights of bars in a histogram (each bar width 1), find
+      the area of the largest rectangle that fits inside the
+      histogram.
+    answer:
+      hint: Monotonic INCREASING stack. When you pop, the popped bar's max-width rectangle is fully determined.
+      brief: |
+        Maintain a monotonic increasing stack of indices. Iterate:
+
+        - While `heights[i] < heights[stack.top()]`, pop. The popped
+          bar `h = heights[popped]` can extend right to `i-1` and
+          left to `stack.newTop() + 1`. Area = h * (i - newTop - 1).
+          Track max.
+        - Push i.
+
+        After the main loop, treat any leftover indices as
+        extending to index n. The cleanest implementation appends a
+        sentinel `0` at the end (and optionally at the start) to
+        force the stack to flush naturally.
+
+        O(n).
+      deep: |
+        Why this works: when you pop bar `h` at the moment you see
+        a SHORTER bar at position i, you've established that the
+        widest rectangle with HEIGHT = h spans exactly from
+        `previousShorterIndex + 1` to `i - 1`. The previous shorter
+        index is the new stack top (the stack is monotonic
+        increasing, so the bar BELOW the popped one is shorter).
+
+        Each bar gets popped exactly once and we compute its
+        rectangle then -> O(n) total.
+
+        **The sentinel trick**: appending a `0` at index `n` means
+        every remaining bar in the stack gets popped during normal
+        loop iteration. Without the sentinel you need a second loop
+        after the main one to flush; the sentinel saves duplicate
+        code.
+
+        **Maximal Rectangle in a 2D binary matrix** (LeetCode 85):
+        for each row, compute a "histogram of column heights" of
+        consecutive 1s ending at this row, then run Largest
+        Rectangle in Histogram on each. O(rows * cols).
+      common_mistakes: |
+        - Width computation off-by-one. The width is
+          `i - newTop - 1`, NOT `i - newTop`.
+        - Storing heights in the stack instead of indices - you
+          can't compute width without the index.
+        - Forgetting to flush leftover stack elements at the end.
+      tradeoffs: |
+        Monotonic stack: O(n) optimal. Divide-and-conquer with
+        segment tree: O(n log n), more memory, hard to write.
+        Brute force: O(n^2). The monotonic stack solution is the
+        only acceptable one for a "hard" interview.
+      related_concepts: [monotonic-stack, maximal-rectangle-2d, segment-tree]
+      code_snippets:
+        - language: java
+          caption: Monotonic stack with sentinel
+          code: |
+            public int largestRectangleArea(int[] heights) {
+              int n = heights.length;
+              int[] h = Arrays.copyOf(heights, n + 1); // sentinel 0
+              Deque<Integer> stack = new ArrayDeque<>();
+              int best = 0;
+              for (int i = 0; i <= n; i++) {
+                while (!stack.isEmpty() && h[i] < h[stack.peek()]) {
+                  int top = stack.pop();
+                  int left = stack.isEmpty() ? -1 : stack.peek();
+                  best = Math.max(best, h[top] * (i - left - 1));
+                }
+                stack.push(i);
+              }
+              return best;
+            }
+
+  - slug: sliding-window-maximum
+    title: Sliding Window Maximum
+    difficulty: hard
+    frequency: high
+    tags: [queue, deque, monotonic-deque, sliding-window]
+    companies: [amazon, google, meta]
+    source_url: https://leetcode.com/problems/sliding-window-maximum/
+    body: |
+      Given an integer array and a window size `k`, return the
+      maximum of each sliding window of size k.
+    answer:
+      hint: Monotonic decreasing deque of INDICES.
+      brief: |
+        Maintain a deque of indices whose values are monotonically
+        decreasing from front to back. For each i:
+
+        1. Remove front index if it's outside the window
+           (`front < i - k + 1`).
+        2. Remove indices from the BACK while their value <=
+           nums[i] (they can never be the max while nums[i] is in
+           the window).
+        3. Append i to the back.
+        4. If `i >= k - 1`, record nums[deque.front()] as the
+           window max.
+
+        O(n) - each index enters and leaves at most once.
+      deep: |
+        Why the deque pattern works: any element that is less than
+        or equal to a newer element AND within the same window can
+        never be the maximum, because the newer element is at least
+        as large and will outlive it. So we discard such elements
+        eagerly. The front of the deque is always the current
+        window's max.
+
+        **PriorityQueue alternative**: O(n log k) - heap of
+        (value, index), pop stale tops lazily. Simpler to write,
+        slower than the deque. Use it under interview pressure if
+        deque indexing is tripping you up.
+
+        **Generalizes to**:
+        - Sliding window minimum (flip the comparison).
+        - "Shortest subarray with sum >= K" - monotonic deque on
+          prefix sums.
+        - Constrained subsequence sum DP.
+      common_mistakes: |
+        - Storing values in the deque instead of indices - you lose
+          the ability to evict stale elements.
+        - Using `<` vs `<=` inconsistently when popping the back -
+          one gives strict-decreasing (you lose duplicates), the
+          other gives non-strict (you keep them). For max, `<=` is
+          safe.
+        - Forgetting to evict the front when it falls out of the
+          window.
+      real_world_examples: |
+        - Real-time monitoring: rolling max latency over the last
+          K samples.
+        - Stock charting (rolling high / low).
+        - Game engines (rolling input min/max for analog smoothing).
+      tradeoffs: |
+        Monotonic deque: O(n), optimal, slightly fragile to write.
+        Heap: O(n log k), easier to write. Naive: O(n * k).
+      related_concepts: [monotonic-deque, sliding-window, priority-queue]
+      code_snippets:
+        - language: java
+          caption: Monotonic decreasing deque of indices
+          code: |
+            public int[] maxSlidingWindow(int[] nums, int k) {
+              int n = nums.length;
+              int[] out = new int[n - k + 1];
+              Deque<Integer> dq = new ArrayDeque<>();
+              for (int i = 0; i < n; i++) {
+                if (!dq.isEmpty() && dq.peekFirst() < i - k + 1) dq.pollFirst();
+                while (!dq.isEmpty() && nums[dq.peekLast()] <= nums[i]) dq.pollLast();
+                dq.offerLast(i);
+                if (i >= k - 1) out[i - k + 1] = nums[dq.peekFirst()];
+              }
+              return out;
+            }
+
+  - slug: implement-queue-using-stacks
+    title: Implement a Queue using two Stacks
+    difficulty: easy
+    frequency: medium
+    tags: [stack, queue, design]
+    companies: [meta, amazon]
+    source_url: https://leetcode.com/problems/implement-queue-using-stacks/
+    body: |
+      Implement first-in-first-out queue operations (push, pop,
+      peek, empty) using only two stacks.
+    answer:
+      hint: One "in" stack, one "out" stack. Move when "out" runs dry.
+      brief: |
+        - `push(x)` -> push onto `in`. O(1).
+        - `pop()` / `peek()` -> if `out` is empty, pour all of `in`
+          into `out` (reversing order). Then pop/peek `out`.
+        - `empty()` -> both stacks empty.
+
+        **Amortized** O(1) per op. Worst case O(n) when pouring.
+      deep: |
+        Why amortized O(1): each element is pushed onto `in`, then
+        moved to `out` exactly once across its lifetime. Three
+        operations per element total, divided across many calls.
+
+        The clean way to argue this in an interview: assign each
+        element a "potential" of 2 when pushed; the pour operation
+        spends potential rather than real time.
+
+        **Symmetric problem**: Implement Stack using two Queues.
+        Two clean approaches:
+        - Make push O(n): rotate the queue after every push so the
+          newest element is at the front. Pop/peek O(1).
+        - Make pop O(n): rotate on pop.
+        Pick whichever the interviewer wants optimized.
+
+        Real-world usage: this two-stack trick is the basis of
+        **persistent queues** in functional programming (Okasaki's
+        queue). Pour-on-empty becomes "reverse the inbox list when
+        outbox is empty" - same idea, immutable data structures.
+      common_mistakes: |
+        - Pouring on every operation - O(n) per call.
+        - Forgetting the empty-out-stack check before pouring -
+          would clobber correct ordering.
+        - Calling `peek` without lazy-pour - returns the wrong end.
+      related_concepts: [stack, queue, amortized-analysis, persistent-queue]
+      code_snippets:
+        - language: java
+          caption: Two-stack queue
+          code: |
+            class MyQueue {
+              private final Deque<Integer> in = new ArrayDeque<>();
+              private final Deque<Integer> out = new ArrayDeque<>();
+              public void push(int x) { in.push(x); }
+              public int pop() { peek(); return out.pop(); }
+              public int peek() {
+                if (out.isEmpty()) while (!in.isEmpty()) out.push(in.pop());
+                return out.peek();
+              }
+              public boolean empty() { return in.isEmpty() && out.isEmpty(); }
+            }
+
+  - slug: evaluate-reverse-polish-notation
+    title: Evaluate Reverse Polish Notation (postfix)
+    difficulty: medium
+    frequency: medium
+    tags: [stack, parsing, expression-eval]
+    companies: [amazon, linkedin]
+    source_url: https://leetcode.com/problems/evaluate-reverse-polish-notation/
+    body: |
+      Evaluate the value of an arithmetic expression in Reverse
+      Polish (postfix) notation. Operators: +, -, *, /. Operands
+      are integers. Division truncates toward zero.
+    answer:
+      hint: Scan tokens; push numbers, on an operator pop two and push the result.
+      brief: |
+        Stack of ints. For each token:
+
+        - If it's an operator: pop right, pop left (order matters!),
+          compute, push.
+        - Else parse as int and push.
+
+        Final answer is the single remaining stack element.
+
+        O(n).
+      deep: |
+        **Why RPN exists**: no parentheses, no operator-precedence
+        rules to encode - the order of tokens uniquely determines
+        evaluation. HP calculators famously used RPN; Forth and
+        PostScript are stack languages built on the same idea.
+
+        **Connection to infix evaluation**: a typical calculator does
+        infix-to-postfix conversion (shunting-yard) followed by RPN
+        eval, OR a direct two-stack infix evaluator with one stack
+        for operators and one for operands.
+
+        Common gotchas:
+        - Operand order on subtract and divide: stack is LIFO, so
+          the SECOND popped value is the LEFT operand. `left -
+          right`, not `right - left`.
+        - Java's int division truncates toward zero by default for
+          positive results but toward negative infinity for negative
+          results in some languages - in Java `/` truncates toward
+          zero, matching the spec. (Don't use `Math.floorDiv`.)
+        - Integer overflow on multiplication - use long if input
+          might overflow.
+      common_mistakes: |
+        - Swapped left/right in subtract / divide.
+        - Treating multi-digit negative numbers ("-23") as an
+          operator followed by a number. Parse the whole token
+          as an int.
+        - Empty stack at end (malformed input) - the spec usually
+          guarantees validity, but worth a guard.
+      real_world_examples: |
+        - Bytecode VMs (JVM stack-based instructions).
+        - Forth, PostScript.
+        - HP RPN calculators.
+      related_concepts: [stack, shunting-yard, infix-evaluation, expression-tree]
+
+  - slug: asteroid-collision
+    title: Asteroid Collision
+    difficulty: medium
+    frequency: medium
+    tags: [stack, simulation]
+    companies: [amazon, google]
+    source_url: https://leetcode.com/problems/asteroid-collision/
+    body: |
+      Each integer in an array represents an asteroid. Positive
+      means moving right, negative means moving left, magnitude is
+      size. When two collide, the smaller explodes; equal sizes
+      both explode. Return the state after all collisions.
+    answer:
+      hint: Stack pattern - new asteroid collides with the top until stability.
+      brief: |
+        Stack of currently-surviving asteroids. For each incoming
+        asteroid `a`:
+
+        - If `a > 0` (moving right): push. No collision possible
+          with current top (top is also right-moving OR a left-
+          mover that's already past).
+        - If `a < 0`: collide with stack tops that are POSITIVE.
+          While stack top is positive:
+            - If `|a| > top`: top explodes (pop), continue.
+            - If `|a| == top`: both explode, break.
+            - If `|a| < top`: `a` explodes, break.
+          If the loop ends without `a` exploding, push `a`.
+
+        O(n) - each asteroid pushed and popped at most once.
+      deep: |
+        Recognize the family: this is a stack-based **simulation
+        problem**, similar in spirit to:
+
+        - Backspace string compare.
+        - Remove all adjacent duplicates in string.
+        - Decode string (with bracket multipliers).
+        - Min remove to make valid parentheses.
+
+        Common pattern: walk through input; the stack represents
+        "what's surviving so far"; each new element interacts with
+        the stack top until a stable state is reached.
+
+        Watch out for "implicit OR" in collision rules - the
+        question is essentially specifying a tiny state machine
+        and the bug surface is in getting every branch correct.
+      common_mistakes: |
+        - Treating two right-movers as a possible collision (they
+          don't - both moving right, the back never catches up).
+        - Forgetting the equal-magnitude case (BOTH explode).
+        - Mutating the input list while iterating - off-by-one
+          chaos. Use a separate stack.
+      related_concepts: [stack, simulation, monotonic-stack]
+      code_snippets:
+        - language: java
+          caption: Stack simulation
+          code: |
+            public int[] asteroidCollision(int[] asteroids) {
+              Deque<Integer> stack = new ArrayDeque<>();
+              outer:
+              for (int a : asteroids) {
+                while (!stack.isEmpty() && a < 0 && stack.peek() > 0) {
+                  int top = stack.peek();
+                  if (top < -a) { stack.pop(); continue; }
+                  if (top == -a) { stack.pop(); }
+                  continue outer;
+                }
+                stack.push(a);
+              }
+              int[] out = new int[stack.size()];
+              for (int i = out.length - 1; i >= 0; i--) out[i] = stack.pop();
+              return out;
+            }

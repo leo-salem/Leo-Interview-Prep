@@ -1,0 +1,486 @@
+section: java-developer
+topic:
+  slug: jvm-memory-model
+  name: JVM Memory Model
+  description: Happens-before, volatile, final-field freeze, synchronized memory effects, reordering.
+  sort_order: 65
+
+resources:
+  - title: "JLS 17.4 - Memory Model"
+    url: https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html
+    description: The formal Java Memory Model specification, Java SE 21.
+  - title: "Java memory model (Wikipedia)"
+    url: https://en.wikipedia.org/wiki/Java_memory_model
+    description: Background on JSR-133, history, and why the original JMM was broken.
+
+questions:
+  - slug: what-is-the-jmm
+    title: What is the Java Memory Model and why does it exist?
+    difficulty: medium
+    frequency: high
+    tags: [jmm, jsr-133, concurrency]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Java_memory_model
+    source_section: "History; Core Purpose"
+    body: |
+      Compilers reorder. CPUs reorder. Caches make different cores see
+      different values. Without rules, "write X then read X" from
+      another thread is anyone's guess.
+    answer:
+      hint: It defines what writes a read is allowed to see.
+      brief: |
+        The **Java Memory Model (JMM)** defines what behaviors are
+        legal for multithreaded Java programs. It specifies which
+        writes a read is allowed to observe, when one action's effects
+        must be visible to another, and how much the compiler and CPU
+        are allowed to reorder.
+
+        The original 1995 JMM was widely considered broken - it
+        prevented common compiler optimizations and gave weak
+        guarantees. **JSR-133** rewrote it for Java 5 (2004), giving
+        clear semantics for `volatile`, `final`, and `synchronized` and
+        introducing the **happens-before** relation as the central
+        concept.
+
+        The JMM was the first comprehensive memory model for a popular
+        language; C++11's memory model was influenced by it.
+      related_concepts: [happens-before, jsr-133, instruction-reordering]
+    follow_ups:
+      - What was wrong with the original (pre-JSR-133) JMM?
+      - How does the JMM relate to sequential consistency?
+
+  - slug: happens-before
+    title: Explain the happens-before relation.
+    difficulty: hard
+    frequency: high
+    tags: [happens-before, jmm, concurrency]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html
+    source_section: "17.4.5 Happens-before Order"
+    body: |
+      Two threads, one writes shared data then sets a flag, the other
+      reads the flag and then the data. What guarantees that the data
+      read is the right one?
+    answer:
+      hint: A partial order; if A happens-before B, A's effects are visible to B.
+      brief: |
+        **Happens-before** is a partial order between actions in a
+        multithreaded program. If action A happens-before action B,
+        then A's memory effects (writes) must be visible to B, and A's
+        statements appear to execute before B's.
+
+        Key edges:
+        - **Program order** within a single thread - earlier statements
+          happen-before later statements in the same thread.
+        - **Monitor lock** - an unlock on monitor M happens-before
+          every subsequent lock on M.
+        - **Volatile** - a write to a volatile field happens-before
+          every subsequent read of that field.
+        - **Thread start** - `Thread.start()` happens-before any action
+          in the started thread.
+        - **Thread join** - all actions in a thread happen-before any
+          other thread returning from `join()` on it.
+        - **Transitivity** - if `hb(a, b)` and `hb(b, c)` then
+          `hb(a, c)`.
+
+        A **data race** is two conflicting accesses (at least one
+        write) not ordered by happens-before. Race-free programs appear
+        sequentially consistent.
+      related_concepts: [synchronizes-with, sequential-consistency, data-race]
+      code_snippets:
+        - language: java
+          caption: Volatile establishes happens-before
+          code: |
+            class Handoff {
+              int data;
+              volatile boolean ready;
+
+              void writer() {
+                data = 42;          // (A)
+                ready = true;       // (B) volatile write
+              }
+              void reader() {
+                if (ready) {        // (C) volatile read
+                  int x = data;     // (D) guaranteed to see 42
+                }
+              }
+            }
+            // (A) hb (B) hb (C) hb (D)
+    follow_ups:
+      - What is "synchronizes-with"?
+      - Are happens-before edges the same as actual time ordering?
+
+  - slug: volatile-semantics
+    title: What does `volatile` guarantee, and what doesn't it guarantee?
+    difficulty: medium
+    frequency: high
+    tags: [volatile, jmm, visibility]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html
+    source_section: "17.4 Volatile Semantics"
+    body: |
+      Marking a counter `volatile` doesn't make `counter++` thread-safe.
+      But marking a flag `volatile` does make a publish-then-poll
+      pattern correct.
+    answer:
+      hint: Atomic reads/writes and memory ordering; not atomic compound updates.
+      brief: |
+        `volatile` guarantees:
+        - **Atomic** reads and writes of the field, even for 64-bit
+          `long`/`double` (which otherwise may tear as two 32-bit
+          writes).
+        - **Visibility** - a write is immediately visible to subsequent
+          reads on other threads; values can't be cached in a register
+          across a volatile read.
+        - **Ordering** (post-JSR-133) - a volatile write happens-before
+          every subsequent volatile read of the same field. Operations
+          before the write can't be reordered after it; operations
+          after the read can't be reordered before it.
+
+        It does **not** make compound actions atomic:
+        - `counter++` is read-modify-write, three operations; two
+          threads can both read the same value and increment to the
+          same result.
+        - "Check-then-act" patterns (`if (x == null) x = init()`) still
+          race.
+
+        Use `AtomicInteger`, `synchronized`, or a `Lock` for atomic
+        compound updates.
+      common_mistakes: |
+        - Using volatile for counters - use AtomicInteger.
+        - Forgetting that volatile only orders accesses to the **same**
+          field; non-volatile writes before a volatile write are
+          ordered with that volatile write but unordered with other
+          threads' non-volatile reads.
+      related_concepts: [atomic, happens-before, cache-coherence]
+      code_snippets:
+        - language: java
+          caption: Correct and incorrect volatile usage
+          code: |
+            volatile boolean stop = false;  // correct - flag pattern
+            volatile int counter = 0;
+            counter++;                      // WRONG - not atomic
+
+            // Use AtomicInteger instead
+            AtomicInteger c = new AtomicInteger();
+            c.incrementAndGet();
+    follow_ups:
+      - Why does `long` need volatile for atomic writes on 32-bit JVMs?
+      - When can you replace volatile with AtomicReference?
+
+  - slug: dcl-and-volatile
+    title: Why does double-checked locking need `volatile`?
+    difficulty: hard
+    frequency: high
+    tags: [double-checked-locking, volatile, jmm, singleton]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Java_memory_model
+    source_section: "Instruction Reordering; Lock synchronization"
+    body: |
+      Pre-JSR-133, classic double-checked locking was broken even on
+      uniprocessors. Post-JSR-133, it works if and only if the field
+      is `volatile`.
+    answer:
+      hint: Without volatile, a partially-constructed object can be observed.
+      brief: |
+        **Double-checked locking** (DCL) checks the field outside a
+        lock for speed, then re-checks inside the lock for safety:
+
+        ```java
+        if (instance == null) {
+          synchronized (lock) {
+            if (instance == null) instance = new Singleton();
+          }
+        }
+        return instance;
+        ```
+
+        Without `volatile`, the assignment `instance = new Singleton()`
+        is not atomic - it's roughly: (1) allocate memory, (2) write
+        fields of the new object, (3) publish the reference. The
+        compiler or CPU may reorder (2) and (3). Another thread doing
+        the outer `if (instance == null)` check (no lock!) can see a
+        non-null reference to a partially-constructed object - its
+        fields still default zeros - and use it, producing nonsense or
+        NPEs.
+
+        Declaring `instance` **volatile** establishes happens-before:
+        all writes that initialize the new object happen-before the
+        publishing write, and any thread that reads non-null from the
+        volatile field sees a fully-constructed object.
+
+        Modern alternatives: **initialization-on-demand holder**
+        (lazy class-loading), enum singleton, or just eager init.
+      tradeoffs: |
+        DCL with volatile works but is easy to get wrong. The holder
+        idiom and enum singleton are simpler and faster (no volatile
+        read in steady state).
+      related_concepts: [singleton, lazy-init, holder-pattern]
+      code_snippets:
+        - language: java
+          caption: Correct DCL with volatile
+          code: |
+            class Singleton {
+              private static volatile Singleton instance;
+              static Singleton get() {
+                Singleton s = instance;
+                if (s == null) {
+                  synchronized (Singleton.class) {
+                    s = instance;
+                    if (s == null) instance = s = new Singleton();
+                  }
+                }
+                return s;
+              }
+            }
+    follow_ups:
+      - What's the initialization-on-demand holder idiom?
+      - Why is `enum` the simplest correct singleton?
+
+  - slug: final-field-freeze
+    title: How do `final` field semantics enable safe publication?
+    difficulty: hard
+    frequency: medium
+    tags: [final, jmm, immutability, publication]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html
+    source_section: "17.5 Final Field Semantics"
+    body: |
+      Pass a newly-constructed object to another thread via a non-final
+      reference and that thread can see uninitialized state - unless
+      all fields are `final`.
+    answer:
+      hint: A "freeze" action at constructor exit; final fields are visible without sync.
+      brief: |
+        When a constructor with `final` fields completes, the JMM
+        inserts a **freeze action**. Any thread that obtains a
+        reference to the object **after** the constructor returns is
+        guaranteed to see the correctly initialized values of those
+        final fields - **without any synchronization**.
+
+        Non-final fields don't get this guarantee. If you publish the
+        reference through a data race (e.g., assigning to a non-volatile
+        static field), another thread may see the reference but see
+        default zero values for non-final fields.
+
+        Practical consequence: **immutable objects** with all-final
+        fields can be shared across threads safely, even via racy
+        publication. This is why `String` and `Integer` are safe.
+      common_mistakes: |
+        - Marking the reference final but not its fields - that
+          protects the reference, not the contents.
+        - Letting `this` escape the constructor (e.g., registering
+          listeners in the constructor body) - the freeze hasn't
+          happened yet.
+      related_concepts: [immutability, safe-publication, this-escape]
+      code_snippets:
+        - language: java
+          caption: Final field guarantees
+          code: |
+            class Point {
+              final int x, y;       // final fields
+              int z;                // non-final
+              Point(int x, int y, int z) {
+                this.x = x; this.y = y; this.z = z;
+              }
+            }
+            // After constructor exit, any thread that obtains a Point ref
+            // sees the correct x and y. z is not guaranteed without
+            // synchronization on the publishing write.
+    follow_ups:
+      - What does it mean for `this` to "escape" a constructor?
+      - Why is String safe to share across threads?
+
+  - slug: synchronized-memory-effects
+    title: What memory effects does `synchronized` provide beyond mutual exclusion?
+    difficulty: medium
+    frequency: high
+    tags: [synchronized, jmm, monitor]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html
+    source_section: "17.4.4 Synchronization Order; 17.4.5 Happens-before"
+    body: |
+      Beginners think `synchronized` is "just a lock". Its memory
+      semantics are equally important.
+    answer:
+      hint: Lock acquisition sees everything previous unlock published.
+      brief: |
+        `synchronized` on the same monitor provides two guarantees:
+        1. **Mutual exclusion** - at most one thread holds the monitor
+           at a time.
+        2. **Memory visibility** - an unlock on monitor M happens-before
+           every subsequent lock on M. Everything a thread did while
+           holding M is visible to the next thread that acquires M.
+
+        That's why you don't need volatile on fields you only read and
+        write inside `synchronized` blocks on the same monitor - the
+        monitor establishes happens-before.
+
+        Critically, both threads must use **the same** monitor. Locking
+        on different objects (or on `this` in some methods and on
+        `ClassName.class` in others) gives mutual exclusion but no
+        visibility guarantees between them.
+      related_concepts: [happens-before, monitor, visibility]
+      code_snippets:
+        - language: java
+          caption: synchronized for visibility
+          code: |
+            class Counter {
+              private int n;
+              synchronized void inc() { n++; }
+              synchronized int get() { return n; } // sync needed for visibility
+            }
+            // get() must also be synchronized (or n must be volatile)
+            // otherwise the reader may see stale n.
+    follow_ups:
+      - Why must readers also synchronize?
+      - What's the difference between synchronized(this) and synchronized(SomeClass.class)?
+
+  - slug: reordering-and-as-if-serial
+    title: What instruction reordering is the JVM allowed to do?
+    difficulty: hard
+    frequency: medium
+    tags: [reordering, jit, jmm]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Java_memory_model
+    source_section: "Instruction Reordering; As-if-serial semantics"
+    body: |
+      The JIT and CPU both reorder. How much, and what stops them?
+    answer:
+      hint: As-if-serial within a thread; happens-before across threads.
+      brief: |
+        The JVM, JIT, and CPU may reorder instructions as long as the
+        result within a single thread is **as-if-serial** - the
+        observable behavior of that thread alone is unchanged.
+
+        Across threads, reordering is constrained only by
+        happens-before edges - i.e., by `synchronized`, `volatile`,
+        thread start/join, and final-field freeze. Anything not pinned
+        by happens-before is fair game.
+
+        That's why an unsynchronized program can see writes in an
+        impossible-looking order. Classic example - thread 1 does
+        `a = 1; b = 2;` and thread 2 does `r1 = b; r2 = a;`. Without
+        synchronization, thread 2 can legally see `r1 = 2, r2 = 0`
+        because the writes (or the reads) may be reordered.
+      tradeoffs: |
+        Reordering enables compiler optimizations (CSE, dead store
+        elimination, register allocation) and CPU optimizations
+        (out-of-order execution, write buffers). Without it, modern
+        hardware would be much slower; with it, multithreaded code
+        needs synchronization to be correct.
+      related_concepts: [as-if-serial, happens-before, memory-barriers]
+    follow_ups:
+      - What is a write buffer and how does it cause reordering?
+      - Can you observe reordering deterministically in a JCStress test?
+
+  - slug: memory-barriers
+    title: What are memory barriers (LoadLoad, StoreStore, LoadStore, StoreLoad)?
+    difficulty: hard
+    frequency: low
+    tags: [memory-barriers, jmm, hardware]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Java_memory_model
+    source_section: "Instruction Reordering"
+    body: |
+      Below the JMM abstraction, the JIT inserts CPU memory barriers to
+      enforce ordering. There are four kinds.
+    answer:
+      hint: Each barrier forbids one of the four reorderings between adjacent loads/stores.
+      brief: |
+        A **memory barrier** (or **fence**) is a CPU instruction that
+        prevents specific reorderings between memory operations on
+        either side of the barrier.
+
+        - **LoadLoad** - all loads before the barrier complete before
+          loads after.
+        - **StoreStore** - all stores before the barrier are visible
+          before stores after (flush write buffer).
+        - **LoadStore** - all loads before the barrier complete before
+          stores after.
+        - **StoreLoad** - all stores before the barrier are globally
+          visible before any load after. This is the most expensive
+          barrier (drains the write buffer and forces a re-fetch).
+
+        The JIT emits the minimum set of barriers needed to satisfy the
+        JMM. On x86 (strong memory model), only StoreLoad is expensive
+        (others are essentially free). On weaker models (ARM, POWER)
+        all four matter.
+
+        A volatile write on x86 is typically compiled to a `lock`-prefixed
+        instruction, which acts as a StoreLoad barrier.
+      related_concepts: [hardware-memory-model, x86, arm, lock-prefix]
+    follow_ups:
+      - Why is StoreLoad the expensive one?
+      - How does x86's strong memory model help Java?
+
+  - slug: race-free-sequential-consistency
+    title: What is the "data-race-free" guarantee in the JMM?
+    difficulty: medium
+    frequency: medium
+    tags: [data-race, sequential-consistency, jmm]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html
+    source_section: "17.4.3 Program Order; Sequential Consistency"
+    body: |
+      The JMM's headline promise: write correctly synchronized programs
+      and you don't have to think about reordering at all.
+    answer:
+      hint: No data races -> all executions look sequentially consistent.
+      brief: |
+        If a program has **no data races** - every pair of conflicting
+        accesses (at least one a write to the same variable) is ordered
+        by happens-before - then all executions are guaranteed to be
+        **sequentially consistent**. Reads see writes in a single
+        global total order consistent with program order in each
+        thread.
+
+        This is the JMM's gift to application programmers: forget about
+        reordering and barriers. Just use synchronized, volatile, atomic
+        classes, and concurrent collections correctly, and the
+        execution looks exactly like an interleaving of the source
+        program.
+
+        The complicated parts of the JMM (causality, out-of-thin-air
+        reads) only matter when you intentionally write racy code -
+        which you should not.
+      related_concepts: [data-race, happens-before, sequential-consistency]
+    follow_ups:
+      - What's an "out-of-thin-air" read?
+      - Why is `unsafe publication` of an immutable object often still safe?
+
+  - slug: why-jsr133-was-needed
+    title: What was wrong with the original Java Memory Model and what did JSR-133 fix?
+    difficulty: hard
+    frequency: low
+    tags: [jsr-133, jmm, history]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Java_memory_model
+    source_section: "History"
+    body: |
+      Java 1.0 shipped with a memory model. By 2001 it was clear it
+      didn't work. JSR-133 rewrote it for Java 5.
+    answer:
+      hint: Original JMM blocked optimizations, broke volatile, and final wasn't really immutable.
+      brief: |
+        The 1995 JMM had several problems:
+        - **Forbade common optimizations** the compiler relied on,
+          while still not giving programmers what they needed.
+        - **Volatile didn't order non-volatile accesses** - so volatile
+          alone couldn't safely publish data, breaking patterns like
+          double-checked locking.
+        - **Final fields weren't really final** - other threads could
+          observe them changing value after construction.
+        - **Definitions were ambiguous** - reasonable implementations
+          disagreed on what was allowed.
+
+        **JSR-133** (Java 5, 2004) rewrote the model around
+        happens-before, gave volatile acquire/release semantics that
+        also order surrounding accesses, introduced the final-field
+        freeze, and forbade out-of-thin-air reads. It enabled
+        `java.util.concurrent`, made DCL with volatile work, and made
+        immutable objects safely shareable.
+      related_concepts: [jmm-history, doug-lea, java-concurrent]
+    follow_ups:
+      - Who led JSR-133?
+      - Why did this rewrite enable java.util.concurrent?

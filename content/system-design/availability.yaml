@@ -1,0 +1,363 @@
+section: system-design
+topic:
+  slug: availability
+  name: Availability and SLOs
+  description: Nines table, MTBF/MTTR, SLO/SLA/SLI, error budgets, redundancy patterns.
+  sort_order: 125
+
+resources:
+  - title: "Wikipedia - High availability"
+    url: https://en.wikipedia.org/wiki/High_availability
+    description: Definition, nines table, MTBF/MTTR, redundancy formula, SLA
+  - title: "donnemartin/system-design-primer - Availability"
+    url: https://github.com/donnemartin/system-design-primer
+    description: Availability in numbers, failover patterns
+
+questions:
+  - slug: ha-definition
+    title: Define "high availability" and what it actually guarantees.
+    difficulty: easy
+    frequency: high
+    tags: [availability, ha, fundamentals]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/High_availability
+    source_section: "High availability - Overview"
+    body: |
+      "HA" gets thrown around constantly. Pin down what it formally
+      means and what the three core design principles are.
+    answer:
+      hint: HA aims to ensure an agreed level of operational performance for a higher than normal period.
+      brief: |
+        Per Wikipedia: "High availability (HA) is a characteristic of
+        a system that aims to ensure an agreed level of operational
+        performance, usually uptime, for a higher than normal
+        period."
+
+        The three classical design principles for achieving HA:
+
+        1. **Elimination of single points of failure** through
+           redundancy.
+        2. **Reliable crossover** in those redundant systems - the
+           failover mechanism must not itself become a failure mode.
+        3. **Failure detection** so the system actually notices and
+           responds when a component dies.
+
+        Note what HA does *not* mean: 100% uptime (impossible), zero
+        data loss (that's durability), or fast response time (that's
+        performance). HA is purely about being available - able to
+        accept and serve requests - across some agreed-upon window.
+      related_concepts: [redundancy, failover, durability]
+    follow_ups:
+      - What's the difference between availability and reliability?
+
+  - slug: nines-table
+    title: What's the nines table and what does each tier mean in real downtime?
+    difficulty: medium
+    frequency: high
+    tags: [availability, slo, nines]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/High_availability
+    source_section: "High availability - Percentage calculation"
+    body: |
+      "Four nines" sounds great, but how much downtime does it
+      actually allow? Quote the table and pick the right tier for a
+      typical SaaS.
+    answer:
+      hint: Each extra nine cuts downtime by 10x and roughly 10x's the cost.
+      brief: |
+        Per the Wikipedia high-availability table:
+
+        | Availability | Annual downtime | Monthly | Daily |
+        |--------------|-----------------|---------|-------|
+        | 99.9% (three 9s) | ~9 hours | ~44 min | ~1.4 min |
+        | 99.99% (four 9s) | ~53 min | ~4.4 min | ~8.6 s |
+        | 99.999% (five 9s) | ~5.3 min | ~26 s | ~860 ms |
+
+        The System Design Primer rounds slightly differently:
+        "99.9%... Downtime per year: 8h 45min 57s" and "99.99%...
+        Downtime per year: 52min 35.7s."
+
+        Picking a tier:
+
+        - **99.9%** - normal SaaS, single-region with backups
+        - **99.99%** - serious SaaS, multi-AZ, automated failover
+        - **99.999%** - telco, payments rails, global multi-region;
+          extremely expensive to operate
+        - **Don't aim higher than your dependencies** - if you're
+          built on AWS S3 (99.99%), you can't honestly promise more
+
+        Each extra nine is roughly 10x more expensive than the last.
+      common_mistakes: |
+        Promising five nines without considering the dependency
+        floor. Your DNS, registrar, TLS cert authority, and cloud
+        provider all have their own SLOs. Your max is the product
+        of theirs.
+      related_concepts: [slo, dependency-chain, blast-radius]
+    follow_ups:
+      - If you run on AWS EC2 (99.99% SLA), can your service offer 99.999%?
+
+  - slug: mtbf-mttr
+    title: Define MTBF and MTTR and explain why MTTR usually matters more.
+    difficulty: medium
+    frequency: medium
+    tags: [availability, mtbf, mttr, reliability]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/High_availability
+    source_section: "High availability - Reliability"
+    body: |
+      Two basic reliability metrics shape every HA conversation.
+      Define both and explain why modern SRE places more emphasis
+      on the second.
+    answer:
+      hint: MTBF = how often it breaks. MTTR = how long it stays broken.
+      brief: |
+        Per Wikipedia's HA article:
+
+        - **MTBF (Mean Time Between Failures)** - "measures system
+          reliability intervals" - on average, how long the system
+          runs before something fails.
+        - **MTTR (Mean Time To Recovery / Repair)** - "total time
+          needed to restore service after outages."
+
+        Availability is roughly `MTBF / (MTBF + MTTR)`.
+
+        Why MTTR usually dominates: in a complex distributed system,
+        you can't drive MTBF to infinity - something is always going
+        to fail (a disk, a deploy, a cosmic ray). What you *can*
+        control is detection and recovery time. A failure that
+        auto-heals in 30 seconds is invisible to users; one that
+        takes 30 minutes makes the news.
+
+        Concrete MTTR levers:
+
+        - Health checks + auto-restart (sub-second to seconds)
+        - Auto-failover to standby (sub-minute)
+        - Runbooks and automation (vs paging a human)
+        - Good observability (faster diagnosis)
+
+        SRE practice usually invests in MTTR because the ROI is
+        higher than chasing a marginal increase in MTBF.
+      related_concepts: [rto, rpo, incident-response]
+    follow_ups:
+      - What's the difference between MTTR and RTO?
+
+  - slug: slo-sla-sli
+    title: SLI vs SLO vs SLA - what's the difference?
+    difficulty: medium
+    frequency: high
+    tags: [availability, slo, sla, sli, sre]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/High_availability
+    source_section: "High availability - Service level agreement"
+    body: |
+      These three acronyms travel together. Define each, give an
+      example, and explain who they're for.
+    answer:
+      hint: SLI is the measurement, SLO is the internal target, SLA is the contract.
+      brief: |
+        Per Wikipedia, an SLA "formalizes an organization's
+        availability objectives and requirements." That's the
+        external contract. The terms layer like this:
+
+        - **SLI - Service Level Indicator** - the actual measurement.
+          "Fraction of requests that returned 2xx in under 200ms."
+          Calculated from real telemetry.
+        - **SLO - Service Level Objective** - the internal target
+          for that SLI. "99.9% of requests return 2xx in under
+          200ms over a rolling 30-day window."
+        - **SLA - Service Level Agreement** - the contract with
+          customers, usually slightly weaker than the SLO with
+          financial penalties. "If we hit < 99.5%, we credit 10% of
+          monthly fees."
+
+        Mental model: SLA is what you promise customers, SLO is
+        what you actually aim for internally (always tighter than
+        the SLA to give yourself headroom), and SLI is the metric
+        that tells you how close you are.
+
+        Good SLIs are user-perceivable: latency, error rate,
+        availability. Avoid "CPU utilization" as an SLI - users
+        don't care about your CPU.
+      common_mistakes: |
+        Setting SLOs at 100%. That makes the error budget zero and
+        forces you to ship nothing. Reliability above customer
+        expectations is wasted reliability.
+      related_concepts: [error-budgets, sre, observability]
+    follow_ups:
+      - Why does Google SRE consider 100% the wrong SLO target?
+
+  - slug: error-budgets
+    title: What is an error budget and how do you use it?
+    difficulty: hard
+    frequency: medium
+    tags: [availability, slo, error-budget, sre]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "Availability in numbers"
+    body: |
+      The flip side of an SLO is what you're allowed to break. Walk
+      through error budgets and how they're used to mediate between
+      reliability and shipping speed.
+    answer:
+      hint: 100% minus your SLO = how much downtime you're allowed to spend.
+      brief: |
+        If your SLO is 99.9% over 30 days, your **error budget** is
+        the remaining 0.1% - roughly 43 minutes of downtime per
+        month (the SDP notes "99.9%... Downtime per month: 43m 49.7s").
+        That budget is yours to spend.
+
+        The contract:
+
+        - **Budget remaining** -> ship features aggressively. Risky
+          deploys are fine; you can absorb a small regression.
+        - **Budget exhausted** -> deploy freeze, all-hands focus on
+          reliability work until the budget recovers (usually a
+          rolling window).
+
+        Why this works: it converts a fuzzy "are we reliable enough?"
+        argument into math. Product and engineering can no longer
+        disagree about whether to slow down - the SLI/SLO tells
+        them. The team gets explicit permission to take risk while
+        in budget, and clear stop-signal when out.
+
+        Pre-requisites: trustworthy SLIs, agreed SLO, and management
+        willing to actually enforce the freeze. Without enforcement,
+        the budget is fiction.
+      tradeoffs: |
+        Setting the SLO too high burns the budget on noise and
+        causes constant freezes. Too low and the budget never
+        engages. The right number is "what users actually demand,"
+        not "the most we can technically achieve."
+      related_concepts: [slo, sre, deploy-freeze, toil]
+    follow_ups:
+      - What do you do if you exhaust the error budget in the first week of the month?
+
+  - slug: redundancy-formula
+    title: How does redundancy turn unreliable parts into a reliable system?
+    difficulty: hard
+    frequency: medium
+    tags: [availability, redundancy, math]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/High_availability
+    source_section: "High availability - Parallel redundancy"
+    body: |
+      Use the parallel-redundancy formula to show how N modestly-
+      reliable components combine into a highly available system,
+      and explain the big assumption.
+    answer:
+      hint: Availability = 1 - (1 - X)^N - works only if failures are independent.
+      brief: |
+        Per Wikipedia: "Parallel redundancy formula: Availability =
+        1 - (1 - X)^N, where X is individual component availability
+        and N is component count. This enables systems with modest
+        individual availability to achieve high overall availability
+        through independent failure modes."
+
+        Example: two replicas at 99% availability each.
+        `1 - (1 - 0.99)^2 = 1 - 0.0001 = 99.99%`. Two nines became
+        four nines just by duplicating.
+
+        The killer phrase is "independent failure modes." The math
+        only works if the failures are uncorrelated. In practice
+        they often aren't:
+
+        - Both replicas in the same rack -> one breaker trips them
+          together.
+        - Both running the same buggy build -> one bad deploy kills
+          both.
+        - Both depending on the same Postgres primary -> primary
+          dies, both go down.
+
+        That's why HA architecture goes to such lengths to spread
+        replicas across racks, AZs, regions, software versions
+        (during canary), and even cloud providers.
+      common_mistakes: |
+        Quoting `1 - (1 - X)^N` without checking that the failures
+        are independent. Two nodes in the same hypervisor are *not*
+        independent; their joint failure probability is way higher
+        than the formula predicts.
+      related_concepts: [multi-az, correlated-failures, blast-radius]
+    follow_ups:
+      - Why is multi-region availability usually less than multi-region uptime in marketing?
+
+  - slug: passive-vs-active-redundancy
+    title: Passive vs active redundancy - what's the difference?
+    difficulty: medium
+    frequency: medium
+    tags: [availability, redundancy, failover]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/High_availability
+    source_section: "High availability - Types of redundancy"
+    body: |
+      Wikipedia distinguishes passive and active redundancy. Define
+      both and give a system-design example of each.
+    answer:
+      hint: Passive = extra capacity sits there. Active = the system actively detects failure and reconfigures.
+      brief: |
+        Per Wikipedia:
+
+        - **Passive redundancy** - "excess capacity accommodates
+          performance decline." Spare components are present but
+          don't actively detect failure. If one dies, the others
+          absorb the load, but there's no explicit failover step.
+          Example: a 3-replica cache where you sized so any 2 can
+          handle peak.
+        - **Active redundancy** - "multiple components with
+          automatic failure detection and reconfiguration." The
+          system watches itself and explicitly fails over. Example:
+          a Postgres primary/standby pair with Patroni - on primary
+          failure, Patroni promotes the standby and updates the
+          VIP.
+
+        Passive is simpler and cheaper to operate but has slower
+        effective failure handling. Active redundancy is needed
+        whenever a request can't just be retried elsewhere (writes
+        to a primary, stateful sessions, leader elections).
+
+        Most real systems mix both: passive for stateless tiers
+        (more LB targets), active for stateful tiers (primary/
+        replica with promotion).
+      related_concepts: [failover, leader-election, n-plus-one]
+    follow_ups:
+      - When does N+1 redundancy stop being enough?
+
+  - slug: availability-vs-durability
+    title: How is availability different from durability?
+    difficulty: medium
+    frequency: medium
+    tags: [availability, durability, storage]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/High_availability
+    source_section: "High availability - Overview"
+    body: |
+      S3 famously advertises 99.999999999% durability but only
+      99.99% availability. Explain the distinction.
+    answer:
+      hint: Availability = can I serve a request now? Durability = will my data still exist later?
+      brief: |
+        Per Wikipedia, HA targets "operational performance, usually
+        uptime." That's availability - the probability that the
+        system answers a request right now.
+
+        **Durability** is a different property: the probability that
+        data you've already stored is still intact at some future
+        time, even after failures. S3's "eleven nines of durability"
+        means the chance of losing an object is roughly 1 in 100
+        billion per year - but that says nothing about whether you
+        can read it during a regional outage.
+
+        Concrete contrast:
+
+        - An S3 region goes offline. Availability drops to 0% for
+          that region. Durability is unaffected - your bytes are
+          still safe and will be readable when the region recovers.
+        - A datacenter burns down and all replicas were there.
+          That's a durability failure - the data is gone.
+
+        Why they're separate dials: high durability needs
+        replication across failure domains; high availability needs
+        replication you can read from quickly. The same N copies can
+        serve both, but you tune timeouts and read paths differently.
+      related_concepts: [rpo, replication, backups]
+    follow_ups:
+      - Does adding more replicas always help durability?

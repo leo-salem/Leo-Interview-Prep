@@ -1,0 +1,487 @@
+section: java-developer
+topic:
+  slug: streams-and-functional
+  name: Streams and Functional Programming
+  description: Stream pipelines, lambdas, Optional, collectors, parallelStream, lazy evaluation.
+  sort_order: 28
+
+resources:
+  - title: "java.util.stream.Stream (Javadoc)"
+    url: https://docs.oracle.com/javase/8/docs/api/java/util/stream/Stream.html
+    description: Authoritative API contract for Stream pipelines.
+  - title: "Aggregate Operations (Oracle Tutorial)"
+    url: https://docs.oracle.com/javase/tutorial/collections/streams/
+    description: Oracle tutorial on streams, reductions, and lambdas.
+  - title: "Java version history (Wikipedia)"
+    url: https://en.wikipedia.org/wiki/Java_version_history
+    description: Context on when lambdas, streams, and Optional were introduced.
+
+questions:
+  - slug: intermediate-vs-terminal
+    title: What's the difference between intermediate and terminal stream operations?
+    difficulty: easy
+    frequency: high
+    tags: [streams, pipeline]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/javase/8/docs/api/java/util/stream/Stream.html
+    source_section: "Stream Pipeline Architecture; Intermediate vs Terminal"
+    body: |
+      You chain `.filter().map().peek()` on a stream and notice nothing
+      runs. Add `.count()` and suddenly everything fires. What's going
+      on?
+    answer:
+      hint: Intermediate ops are lazy; terminal ops trigger execution.
+      brief: |
+        A stream pipeline has three parts: a **source** (collection,
+        array, generator), zero or more **intermediate operations**
+        (filter, map, flatMap, sorted, distinct, peek, limit, skip),
+        and exactly one **terminal operation** (forEach, collect,
+        reduce, count, findFirst, anyMatch).
+
+        Intermediate operations are **lazy** - they return a new
+        stream but do no work. Terminal operations are **eager** -
+        they drain the pipeline and produce a result or side effect.
+
+        Without a terminal op, nothing runs. That's why `peek` is for
+        debugging only; if you forget the terminal call, peek never
+        fires either. After a terminal op the stream is consumed - any
+        further use throws IllegalStateException.
+      related_concepts: [lazy-evaluation, short-circuiting]
+      code_snippets:
+        - language: java
+          caption: Pipeline that prints nothing without a terminal op
+          code: |
+            Stream.of(1, 2, 3)
+                .peek(System.out::println)
+                .map(x -> x * 2);   // no terminal op -> prints nothing
+
+            Stream.of(1, 2, 3)
+                .peek(System.out::println)
+                .map(x -> x * 2)
+                .count();           // prints 1, 2, 3
+    follow_ups:
+      - Which operations are short-circuiting?
+      - Can you reuse a stream after a terminal op?
+
+  - slug: lazy-evaluation
+    title: How does lazy evaluation work in streams, and why does it matter?
+    difficulty: medium
+    frequency: high
+    tags: [streams, lazy-evaluation, performance]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/javase/8/docs/api/java/util/stream/Stream.html
+    source_section: "Lazy Evaluation"
+    body: |
+      A stream from a billion-element source with `.filter(...).limit(10)`
+      only processes ~10 elements. How?
+    answer:
+      hint: Pipelines pull element-by-element from the terminal op.
+      brief: |
+        Streams process elements **on demand**, pulled by the terminal
+        operation. The intermediate chain is a recipe; the terminal op
+        asks for one element, the source produces it, it flows through
+        every intermediate stage, then the next element is pulled.
+
+        This enables:
+        - **Short-circuiting** - `findFirst`, `anyMatch`, `limit` stop
+          as soon as the answer is known.
+        - **Infinite streams** - `Stream.iterate(0, i -> i + 1)` is fine
+          if followed by `.limit(n)`.
+        - **Fusion** - the JIT can often fuse adjacent `map`/`filter`
+          into a single pass over the data with no intermediate
+          collections.
+
+        Side-effecting lambdas in intermediate ops are a code smell
+        precisely because of laziness - they fire in an unintuitive
+        order, or not at all.
+      common_mistakes: |
+        - Putting `forEach` or `peek` with side effects in the middle
+          of a pipeline and assuming order.
+        - Calling a terminal op like `count()` on a stream from
+          `Files.lines()` without try-with-resources -> file handle
+          leak.
+      related_concepts: [short-circuiting, infinite-streams, stream-fusion]
+    follow_ups:
+      - Which intermediate operations are stateful?
+      - Why does `peek` fire only when a downstream consumer asks for elements?
+
+  - slug: collectors-deep-dive
+    title: How do Collectors work, and how do you use `groupingBy` and `partitioningBy`?
+    difficulty: medium
+    frequency: high
+    tags: [collectors, streams, reduction]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/javase/8/docs/api/java/util/stream/Stream.html
+    source_section: "Collectors"
+    body: |
+      You want orders grouped by customer, summing the total per group.
+      That's a single `collect(...)` call.
+    answer:
+      hint: Collectors compose supplier, accumulator, combiner, finisher.
+      brief: |
+        A `Collector` is a four-part recipe for a **mutable reduction**:
+        a supplier (creates the container), accumulator (adds an element),
+        combiner (merges two containers - used in parallel), and an
+        optional finisher (transforms the container).
+
+        Common factories on `Collectors`:
+        - `toList()`, `toSet()`, `toMap(keyFn, valFn)`
+        - `groupingBy(classifier)` - returns `Map<K, List<V>>`
+        - `groupingBy(classifier, downstream)` - downstream is another
+          Collector, enabling nested grouping or aggregation per group.
+        - `partitioningBy(predicate)` - special case returning
+          `Map<Boolean, List<T>>`.
+        - `counting()`, `summingInt()`, `mapping()`, `reducing()`.
+
+        Collectors compose, which is the point: "group orders by
+        customer, then sum totals" is a single nested expression.
+      related_concepts: [reduction, mutable-reduction, grouping]
+      code_snippets:
+        - language: java
+          caption: Composed collector
+          code: |
+            Map<String, BigDecimal> totalByCustomer = orders.stream()
+                .collect(Collectors.groupingBy(
+                    Order::getCustomer,
+                    Collectors.reducing(
+                        BigDecimal.ZERO,
+                        Order::getTotal,
+                        BigDecimal::add)));
+
+            Map<String, Long> countByCity = people.stream()
+                .collect(Collectors.groupingBy(
+                    Person::getCity, Collectors.counting()));
+    follow_ups:
+      - When would you write a custom Collector?
+      - What's the difference between `toMap` and `groupingBy`?
+
+  - slug: map-vs-flatmap
+    title: When do you use `flatMap` instead of `map`?
+    difficulty: medium
+    frequency: high
+    tags: [flatmap, map, streams]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/javase/8/docs/api/java/util/stream/Stream.html
+    source_section: "FlatMap vs Map"
+    body: |
+      You have `List<Order>`, each with a `List<LineItem>`. You want a
+      flat stream of all line items.
+    answer:
+      hint: Use map when transforming 1-to-1; flatMap when each element produces a stream.
+      brief: |
+        `map(Function<T, R>)` produces a 1:1 transformation -
+        `Stream<T>` becomes `Stream<R>`. `flatMap(Function<T, Stream<R>>)`
+        produces a 1:many transformation and concatenates all resulting
+        streams into a single `Stream<R>`.
+
+        If you `map(Order::getLineItems)` you get `Stream<List<LineItem>>`
+        (a stream of lists, nested). If you `flatMap(o -> o.getLineItems().stream())`
+        you get `Stream<LineItem>` (flat).
+
+        `flatMap` also handles Optional - `optional.flatMap(this::findChild)`
+        avoids `Optional<Optional<T>>`.
+      related_concepts: [map, optional, monads]
+      code_snippets:
+        - language: java
+          caption: flatMap flattens
+          code: |
+            List<LineItem> all = orders.stream()
+                .flatMap(o -> o.getLineItems().stream())
+                .collect(Collectors.toList());
+
+            // Split lines into words
+            Stream<String> words = lines.stream()
+                .flatMap(line -> Stream.of(line.split(" +")));
+    follow_ups:
+      - Why does Optional have flatMap?
+      - What happens if the inner stream is null?
+
+  - slug: optional-correctly
+    title: How should you use Optional, and how shouldn't you?
+    difficulty: medium
+    frequency: high
+    tags: [optional, null, api-design]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Java_version_history
+    source_section: "Java 8 - Lambda expressions, Streams, Optional"
+    body: |
+      Optional was added in Java 8 alongside streams. It's widely
+      misused: as fields, as parameters, with `.get()` calls everywhere.
+    answer:
+      hint: Return type for "may be absent"; not a field, not a parameter, not Serializable.
+      brief: |
+        `Optional<T>` is a container that may or may not hold a value.
+        Brian Goetz's design intent: a **return type** for methods that
+        may legitimately have no result (e.g., `findFirst`,
+        `Stream.max`). It documents "this might be empty" in the type
+        system and gives composable methods (`map`, `flatMap`,
+        `orElse`, `ifPresent`).
+
+        Don't use it for:
+        - **Fields** - not Serializable, adds an object wrapper, and
+          collections can be empty instead.
+        - **Method parameters** - overloading or default values are
+          better; an Optional parameter just shifts the null check.
+        - **Collections** - prefer empty `List`/`Set`/`Map`.
+
+        Avoid `.get()` without checking - it throws if empty. Prefer
+        `orElse`, `orElseGet`, `orElseThrow`, `ifPresent`.
+      common_mistakes: |
+        - `opt.isPresent() ? opt.get() : default` -> use `orElse(default)`.
+        - `Optional<List<X>>` -> empty list works fine, drop the Optional.
+        - Returning `null` from a method that declares `Optional<T>`.
+      related_concepts: [null-safety, monad]
+      code_snippets:
+        - language: java
+          caption: Idiomatic Optional usage
+          code: |
+            Optional<User> user = repo.findById(id);
+            String name = user.map(User::getName).orElse("anonymous");
+            user.ifPresent(this::audit);
+            User u = user.orElseThrow(() -> new NotFoundException(id));
+    follow_ups:
+      - Why is Optional not Serializable?
+      - What's the difference between orElse and orElseGet?
+
+  - slug: parallel-stream-pitfalls
+    title: When should you use parallelStream, and when does it hurt?
+    difficulty: hard
+    frequency: high
+    tags: [parallel-streams, performance, fork-join]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/javase/8/docs/api/java/util/stream/Stream.html
+    source_section: "Parallel Streams"
+    body: |
+      Someone adds `.parallel()` to a stream "for performance" in a
+      request-handling thread. Throughput collapses. Why?
+    answer:
+      hint: It uses the common ForkJoinPool - one shared resource per JVM.
+      brief: |
+        `parallelStream()` (or `.parallel()`) runs the pipeline on the
+        **common ForkJoinPool**, which has `Runtime.availableProcessors() - 1`
+        threads, shared across the whole JVM.
+
+        Parallel streams help when:
+        - The dataset is large.
+        - The per-element work is CPU-bound and substantial.
+        - Operations are stateless, associative, and non-interfering.
+        - The data source splits cheaply (ArrayList yes, LinkedList no).
+
+        They hurt when:
+        - Tasks are I/O-bound or blocking - they hog the common pool
+          and starve everything else.
+        - The data source is hard to split (LinkedList, Iterator).
+        - Operations are stateful (sorted, distinct) or order-dependent.
+        - Per-element work is tiny - overhead dwarfs benefit.
+        - Inside a web request - you're stealing CPU from sibling
+          requests.
+
+        Rule of thumb: benchmark before adding `.parallel()`. Default to
+        sequential.
+      common_mistakes: |
+        - Putting blocking I/O inside a parallelStream - blocks common
+          pool, hurts the whole JVM.
+        - Assuming parallelStream preserves encounter order (it does for
+          ordered sources, but forEach unordered is faster).
+        - Side-effecting accumulators (use Collectors instead of shared
+          mutable state).
+      tradeoffs: |
+        Free parallelism is enticing but the common-pool sharing means
+        one bad parallel stream affects unrelated code. Some shops ban
+        parallelStream entirely in production code paths.
+      related_concepts: [fork-join-pool, spliterator, common-pool]
+    follow_ups:
+      - How can you run a parallel stream on a custom pool?
+      - Why do LinkedLists parallelize poorly?
+
+  - slug: reduce-vs-collect
+    title: Difference between `reduce` and `collect`?
+    difficulty: medium
+    frequency: medium
+    tags: [reduce, collect, streams]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/javase/8/docs/api/java/util/stream/Stream.html
+    source_section: "Reduction Operations; Mutable Reduction (Collect)"
+    body: |
+      Both reduce a stream to a single result. When do you pick which?
+    answer:
+      hint: reduce builds an immutable result; collect mutates a container.
+      brief: |
+        **`reduce`** is for immutable reductions - associative
+        accumulation into a single value (sum, max, concatenation of
+        Strings into one String). Signature pattern:
+        `T reduce(T identity, BinaryOperator<T> op)`.
+
+        **`collect`** is for mutable reductions - accumulating into a
+        container (List, Map, StringBuilder). Built around a `Collector`
+        with supplier/accumulator/combiner. Avoids creating O(n)
+        intermediate objects.
+
+        Using `reduce` for String concatenation is O(n^2) because each
+        step allocates a new String. `collect(Collectors.joining())`
+        uses a StringBuilder under the hood and is O(n).
+
+        Both must use **associative** operations to parallelize
+        correctly.
+      common_mistakes: |
+        - `stream.reduce("", String::concat)` - quadratic. Use
+          `Collectors.joining()`.
+        - Non-associative reduce in a parallel stream - results depend
+          on split.
+      related_concepts: [reduction, collectors, associativity]
+      code_snippets:
+        - language: java
+          caption: reduce vs collect
+          code: |
+            // Immutable reduction
+            int sum = nums.stream().reduce(0, Integer::sum);
+
+            // Mutable reduction
+            String csv = names.stream().collect(Collectors.joining(","));
+            List<String> upper = names.stream()
+                .map(String::toUpperCase)
+                .collect(Collectors.toList());
+    follow_ups:
+      - Why must the combiner be associative for parallel streams?
+      - When do you use the three-argument reduce?
+
+  - slug: lambda-capture-rules
+    title: What can a lambda capture from its enclosing scope?
+    difficulty: medium
+    frequency: medium
+    tags: [lambdas, closures, scoping]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/javase/tutorial/collections/streams/
+    source_section: "Lambda Usage"
+    body: |
+      `int counter = 0; list.forEach(x -> counter++);` doesn't compile.
+      But `list.forEach(x -> System.out.println(this.name));` does. Why
+      the asymmetry?
+    answer:
+      hint: Locals must be effectively final; fields are mutable through `this`.
+      brief: |
+        A lambda body can read:
+        - **Local variables** that are `final` or **effectively final**
+          (never reassigned after initialization).
+        - **Instance and static fields** of the enclosing class (these
+          are not "captured" in the same sense - the lambda holds the
+          `this` reference and goes through it).
+        - **The enclosing `this`** - lambdas don't introduce a new
+          `this` like anonymous inner classes do; `this` inside a
+          lambda refers to the enclosing instance.
+
+        Locals must be effectively final because the lambda might
+        outlive the enclosing method's stack frame (passed to a thread
+        pool, stored, etc.). If the local could be reassigned, the
+        lambda would need a synchronized cell. Java sidesteps the
+        complexity by simply requiring effectively final.
+
+        Workaround for "mutable" capture: use a single-element array,
+        AtomicInteger, or wrap in an object. Or restructure to avoid
+        side effects.
+      related_concepts: [effectively-final, closures, anonymous-classes]
+      code_snippets:
+        - language: java
+          caption: Capture pitfalls
+          code: |
+            int counter = 0;
+            // list.forEach(x -> counter++); // ERROR - not effectively final
+
+            AtomicInteger c = new AtomicInteger();
+            list.forEach(x -> c.incrementAndGet()); // works
+
+            // 'this' inside a lambda is the enclosing instance
+            list.forEach(x -> handle(this.config, x));
+    follow_ups:
+      - How is `this` different in a lambda vs anonymous inner class?
+      - What is "effectively final"?
+
+  - slug: when-stream-beats-loop
+    title: When are streams clearly better than a for-loop, and when not?
+    difficulty: easy
+    frequency: medium
+    tags: [streams, readability, performance]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/javase/tutorial/collections/streams/
+    source_section: "Key Differences from Iterators"
+    body: |
+      Streams aren't always faster or clearer. When is each better?
+    answer:
+      hint: Streams shine on declarative pipelines; loops win on simple iteration with state.
+      brief: |
+        **Streams win** when:
+        - You compose multiple transformations (filter+map+collect).
+        - The intent is declarative ("group by customer, sum totals").
+        - You want to swap sequential for parallel later.
+        - You're working with infinite or lazy data.
+
+        **Loops win** when:
+        - You need to mutate external state or iterate over indices.
+        - There's complex control flow (multiple breaks, early returns,
+          throwing checked exceptions).
+        - Stack traces matter - lambdas show up as gnarly synthetic
+          frames.
+        - The operation is one filter or one map - the stream version
+          isn't more readable.
+
+        Performance: for simple cases, loops are typically slightly
+        faster (no Spliterator/Stream object overhead), but rarely
+        enough to matter. Readability and intent are the real win.
+      tradeoffs: |
+        Streams have higher fixed setup cost per pipeline; loops have
+        higher per-element control overhead in the source. For tight
+        inner loops at scale, benchmark.
+      common_mistakes: |
+        - Forcing a stream version of imperative code "because Java 8".
+        - Wrapping a stream around a single filter then converting back
+          to a List - just use a loop or removeIf.
+      related_concepts: [readability, micro-benchmarks]
+    follow_ups:
+      - Why are checked exceptions awkward inside lambdas?
+      - When does a primitive stream (IntStream) significantly outperform Stream<Integer>?
+
+  - slug: method-references
+    title: What are method references and when are they clearer than lambdas?
+    difficulty: easy
+    frequency: medium
+    tags: [method-references, lambdas, functional-interfaces]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Java_version_history
+    source_section: "Java 8 - Lambda expressions"
+    body: |
+      `s -> s.toUpperCase()` can be written `String::toUpperCase`. Both
+      compile to the same functional interface. Which to use?
+    answer:
+      hint: Prefer the method reference when the lambda just calls one method.
+      brief: |
+        A **method reference** (`Class::method` or `instance::method`)
+        is shorthand for a lambda that just forwards its arguments to
+        an existing method. The compiler synthesizes a matching
+        functional-interface implementation.
+
+        Four kinds:
+        - **Static**: `Integer::parseInt`
+        - **Bound instance**: `logger::info` (specific instance)
+        - **Unbound instance**: `String::length` (instance becomes the
+          first argument)
+        - **Constructor**: `ArrayList::new`
+
+        Prefer them when the body is just a single call - they read
+        better and survive renames via IDE refactoring. Use a lambda
+        when arguments need reordering, defaults, or extra logic.
+      related_concepts: [functional-interfaces, lambdas]
+      code_snippets:
+        - language: java
+          caption: Four flavors
+          code: |
+            // static
+            stream.map(Integer::parseInt);
+            // bound instance
+            stream.forEach(System.out::println);
+            // unbound instance
+            stream.map(String::length);
+            // constructor
+            stream.map(ArrayList::new);
+    follow_ups:
+      - When can the compiler not infer the target type for a method reference?
+      - What is a functional interface?

@@ -1,0 +1,93 @@
+section: company
+topic:
+  slug: companies-overview
+  name: Big-Tech Quick Overview (Primer)
+  description: What to expect at Amazon, Google, Meta, Stripe, Microsoft, Uber.
+  sort_order: 10
+
+questions:
+  - slug: amazon-overview
+    title: "Amazon: see the dedicated company-amazon deep-dive"
+    difficulty: easy
+    tags: [amazon, cross-reference]
+    related_to: ["company/company-amazon/amazon-interview-culture"]
+    answer:
+      brief: |
+        Amazon has a dedicated deep-dive at company/company-amazon. Follow the link for full coverage of Amazon's interview culture, the 16 Leadership Principles, STAR-format behavioral prep, and the technical bar.
+
+  - slug: google-overview
+    title: "Google: see the dedicated company-google deep-dive"
+    difficulty: easy
+    tags: [google, cross-reference]
+    related_to: ["company/company-google/google-interview-style-overview"]
+    answer:
+      brief: |
+        Google has a dedicated deep-dive at company/company-google. Follow the link for full coverage of Google's algorithmically intense interview style, hiring committee process, and engineering culture.
+
+  - slug: meta-overview
+    title: "Meta (Facebook): see the dedicated company-meta deep-dive"
+    difficulty: easy
+    tags: [meta, cross-reference]
+    related_to: ["company/company-meta/meta-interview-style-overview"]
+    answer:
+      brief: |
+        Meta has a dedicated deep-dive at company/company-meta. Follow the link for full coverage of Meta's fast-paced coding loop, product-flavored system design, and the "Jedi" behavioral round.
+
+  - slug: stripe-overview
+    title: "Stripe: see the dedicated company-stripe deep-dive"
+    difficulty: easy
+    tags: [stripe, cross-reference]
+    related_to: ["company/company-stripe/stripe-interview-style-overview"]
+    answer:
+      brief: |
+        Stripe has a dedicated deep-dive at company/company-stripe. Follow the link for full coverage of Stripe's interview style, technical focus areas (idempotency, payments, reliability), and behavioral expectations.
+
+  - slug: microsoft-overview
+    title: What's special about Microsoft interviews?
+    difficulty: medium
+    tags: [microsoft]
+    companies: [microsoft]
+    answer:
+      brief: |
+        More approachable conversational tone than Google/Meta. Typical
+        loop:
+
+        - 4-5 rounds, mix of coding (medium LC), system design (for
+          experienced), and behavioral.
+        - Coding emphasizes **fundamentals + edge cases** over tricky
+          algorithms. Walk through your test cases before submitting.
+        - "As-appropriate" team-matching after passing — your interview
+          group often chooses you, so multiple teams can re-interview.
+
+  - slug: uber-overview
+    title: What's special about Uber interviews?
+    difficulty: medium
+    tags: [uber, distributed]
+    companies: [uber]
+    answer:
+      brief: |
+        Uber leans heavily on **distributed systems** for backend roles.
+        Common system design topics: ride matching, surge pricing,
+        location updates at scale, trip pipeline.
+
+        Coding rounds are LeetCode medium; the bar for backend
+        candidates is heavier on system design and "scale your
+        previous projects" discussion.
+
+  - slug: openai-overview
+    title: "OpenAI: see the dedicated company-openai deep-dive"
+    difficulty: easy
+    tags: [openai, cross-reference]
+    related_to: ["company/company-openai/openai-interview-style-overview"]
+    answer:
+      brief: |
+        OpenAI has a dedicated deep-dive at company/company-openai. Follow the link for full coverage of OpenAI's systems/infra focus, code-review round, and mission-fit signal.
+
+  - slug: datadog-overview
+    title: "Datadog: see the dedicated company-datadog deep-dive"
+    difficulty: easy
+    tags: [datadog, cross-reference]
+    related_to: ["company/company-datadog/datadog-interview-style-overview"]
+    answer:
+      brief: |
+        Datadog has a dedicated deep-dive at company/company-datadog. Follow the link for full coverage of Datadog's product-engineering craft loop, take-home/pair-coding format, and time-series system design.

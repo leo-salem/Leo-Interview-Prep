@@ -1,0 +1,379 @@
+section: dsa
+topic:
+  slug: graphs-patterns
+  name: Graphs - Patterns and Problems
+  description: BFS, DFS, topological sort, union-find, shortest paths, MST, connected components.
+  sort_order: 35
+
+questions:
+  - slug: bfs-shortest-path-grid
+    title: BFS for shortest path in an unweighted grid
+    difficulty: medium
+    frequency: high
+    tags: [graph, bfs, grid, shortest-path]
+    companies: [amazon, meta, google]
+    source_url: https://leetcode.com/problems/shortest-path-in-binary-matrix/
+    body: |
+      Given an n x n grid of 0s and 1s, return the length of the
+      shortest clear path from top-left to bottom-right where you can
+      walk in 8 directions (or 4, per the problem variant). Cells with
+      0 are walkable, 1s are blocked. Return -1 if unreachable.
+    answer:
+      hint: BFS is OPTIMAL for unweighted shortest path.
+      brief: |
+        Standard grid BFS:
+
+        - Queue of (row, col, distance).
+        - Mark visited on ENQUEUE, not on dequeue, to avoid pushing
+          the same cell twice.
+        - 4- or 8-directional neighbors (problem-dependent).
+        - Return distance when you reach the target.
+
+        O(n^2) for an n x n grid.
+      deep: |
+        Why BFS and not DFS: BFS visits cells in nondecreasing distance
+        order, so the first time you reach the target it's via a
+        shortest path. DFS would explore some long meandering path
+        first.
+
+        **Important: mark visited on enqueue, not dequeue.** If you
+        mark on dequeue, the same cell can be enqueued from multiple
+        neighbors before any of them are processed, blowing up memory
+        and time.
+
+        Variants:
+
+        - **0-1 BFS (deque)**: edges of weight 0 or 1, use a
+          `Deque` - addFirst for 0-edges, addLast for 1-edges.
+          Still linear.
+        - **Multi-source BFS**: enqueue all sources at distance 0.
+          E.g., "shortest distance from any zero" - enqueue all zeros,
+          BFS outward.
+        - **Bidirectional BFS**: search from both ends, meet in the
+          middle. Roughly square-roots the work.
+      common_mistakes: |
+        - Marking visited on dequeue -> O(n^2) cells but O(n^4)
+          enqueues.
+        - Forgetting bounds checks before reading the grid -
+          ArrayIndexOutOfBoundsException.
+        - DFS shortest path - it works for "is there a path" but NOT
+          for shortest.
+        - Tracking distance via a separate map when you could store
+          (row, col, dist) in the queue.
+      related_concepts: [bfs, shortest-path, multi-source-bfs, dijkstra]
+
+  - slug: dfs-number-of-islands
+    title: Number of islands in a grid
+    difficulty: medium
+    frequency: high
+    tags: [graph, dfs, bfs, grid, union-find]
+    companies: [amazon, meta, google, microsoft]
+    source_url: https://leetcode.com/problems/number-of-islands/
+    body: |
+      Given an m x n grid of '1' (land) and '0' (water), count the
+      number of islands. An island is land cells connected
+      4-directionally.
+    answer:
+      hint: Scan; on each unvisited land cell, DFS/BFS to mark its whole island.
+      brief: |
+        Loop over the grid. When you hit a '1' you haven't visited:
+
+        1. Increment island count.
+        2. DFS or BFS from that cell, marking every connected '1' as
+           visited (mutate to '0' or use a visited[][]).
+
+        O(m*n).
+      deep: |
+        Three valid approaches, with tradeoffs:
+
+        1. **DFS recursive**: shortest code. Risk: stack overflow on
+           huge inputs (full grid is one island, DFS depth = m*n).
+        2. **BFS iterative**: safe vs. stack overflow.
+        3. **Union-Find**: useful when the problem becomes "how does
+           the count change as cells become land one at a time"
+           (Number of Islands II). Per-op alpha-near-constant.
+
+        Mutating the grid (flipping '1' to '0') saves the visited
+        array but destroys input. In an interview, ask whether mutation
+        is acceptable.
+      common_mistakes: |
+        - Forgetting to also mark the starting cell as visited at the
+          top of DFS - infinite recursion via the cell calling its
+          neighbor which calls it back.
+        - Counting islands where you visit each cell instead of
+          starting-cell only - over-counts.
+        - Out-of-bound checks AFTER reading the cell - crash.
+      real_world_examples: |
+        - Connected-component labeling in computer vision.
+        - Flood-fill in paint apps.
+        - Region detection in game maps.
+      related_concepts: [dfs, bfs, union-find, connected-components, flood-fill]
+      code_snippets:
+        - language: java
+          caption: DFS island count
+          code: |
+            public int numIslands(char[][] g) {
+              int m = g.length, n = g[0].length, count = 0;
+              for (int i = 0; i < m; i++)
+                for (int j = 0; j < n; j++)
+                  if (g[i][j] == '1') { count++; dfs(g, i, j); }
+              return count;
+            }
+            private void dfs(char[][] g, int i, int j) {
+              if (i<0||j<0||i>=g.length||j>=g[0].length||g[i][j]!='1') return;
+              g[i][j] = '0';
+              dfs(g, i+1, j); dfs(g, i-1, j);
+              dfs(g, i, j+1); dfs(g, i, j-1);
+            }
+
+  - slug: topological-sort
+    title: Topological sort and course schedule
+    difficulty: medium
+    frequency: high
+    tags: [graph, topological-sort, kahn, dfs]
+    companies: [amazon, google, meta, uber]
+    source_url: https://leetcode.com/problems/course-schedule-ii/
+    body: |
+      Given N courses (0..N-1) and a list of prerequisite pairs
+      `[a, b]` meaning "to take a you must first take b", return an
+      ordering in which you can complete all courses, or empty if
+      impossible (cycle).
+    answer:
+      hint: Kahn's algorithm (BFS with in-degree) OR DFS with post-order.
+      brief: |
+        Two standard topo-sort algorithms:
+
+        1. **Kahn's (BFS, in-degree)**:
+           - Compute in-degree of each node.
+           - Queue all nodes with in-degree 0.
+           - Pop one at a time, append to output, decrement in-degree
+             of neighbors. Enqueue any new zeros.
+           - If output size != N at the end -> cycle.
+
+        2. **DFS-based**:
+           - DFS, marking nodes WHITE -> GRAY (in current stack) ->
+             BLACK (done).
+           - Cycle iff you hit a GRAY node.
+           - Push to a stack on BLACK; reverse stack = topo order.
+
+        Both O(V + E).
+      deep: |
+        **Kahn's strength**: detects cycles naturally, easy to write
+        iteratively, gives you the topo order in forward direction.
+        Naturally extends to "find lexicographically smallest" (use a
+        priority queue).
+
+        **DFS strength**: easier to also collect SCCs (Tarjan, Kosaraju)
+        and works smoothly when you want post-order info for free.
+
+        When the graph isn't actually a DAG, both algorithms will tell
+        you, but only Kahn's tells you EXACTLY which nodes are stuck
+        in the cycle (the ones still with in-degree > 0).
+
+        Variants:
+        - **Parallel course schedule**: same DAG, but you want
+          MINIMUM SEMESTERS - that's longest path in DAG (DP on topo
+          order).
+        - **Alien dictionary**: build the DAG from character ordering
+          implied by sorted words, then topo-sort.
+      common_mistakes: |
+        - Mixing up edge direction. "a depends on b" should add edge
+          b -> a (b is a prerequisite, so b comes first). Be very
+          explicit about which direction "depends" means.
+        - Not detecting cycles - returning a partial order when the
+          graph is cyclic.
+        - For DFS: using a single "visited" boolean instead of
+          three-color, so you can't tell "cycle" from "already done".
+      real_world_examples: |
+        - Build systems (make, bazel) ordering target compilation.
+        - Spring bean dependency wiring.
+        - Spreadsheet cell recomputation order.
+        - Package manager install order.
+      related_concepts: [dag, kahn, cycle-detection, scc, longest-path-dag]
+      code_snippets:
+        - language: java
+          caption: Kahn's algorithm
+          code: |
+            public int[] findOrder(int n, int[][] prereqs) {
+              List<List<Integer>> g = new ArrayList<>();
+              for (int i = 0; i < n; i++) g.add(new ArrayList<>());
+              int[] indeg = new int[n];
+              for (int[] p : prereqs) { g.get(p[1]).add(p[0]); indeg[p[0]]++; }
+              Deque<Integer> q = new ArrayDeque<>();
+              for (int i = 0; i < n; i++) if (indeg[i] == 0) q.offer(i);
+              int[] out = new int[n]; int idx = 0;
+              while (!q.isEmpty()) {
+                int u = q.poll();
+                out[idx++] = u;
+                for (int v : g.get(u)) if (--indeg[v] == 0) q.offer(v);
+              }
+              return idx == n ? out : new int[0];
+            }
+
+  - slug: dijkstra-shortest-path
+    title: Dijkstra's shortest path (weighted, non-negative)
+    difficulty: medium
+    frequency: medium
+    tags: [graph, shortest-path, dijkstra, priority-queue]
+    companies: [google, amazon, uber, meta]
+    source_url: https://leetcode.com/problems/network-delay-time/
+    body: |
+      Given a weighted directed graph with non-negative edge weights
+      and a source node, find the shortest distance from the source
+      to every other node.
+    answer:
+      hint: Priority queue keyed by tentative distance; greedily relax.
+      brief: |
+        Standard implementation:
+
+        1. `dist[source] = 0`, others = INF.
+        2. Push `(0, source)` into a min-heap.
+        3. Pop the smallest `(d, u)`. If `d > dist[u]` skip
+           (stale entry). Otherwise relax every edge u -> v:
+           if `dist[u] + w < dist[v]`, update and push.
+        4. Repeat until heap empty.
+
+        O((V + E) log V) with a binary heap.
+      deep: |
+        **Why non-negative edges**: Dijkstra's greedy choice assumes
+        that once you pop a node, you've found its true shortest
+        distance. Negative edges can later discover a cheaper path,
+        breaking this invariant. For negative weights, use
+        Bellman-Ford (O(VE)) or SPFA.
+
+        **The "skip stale" trick**: PriorityQueue<int[]> doesn't
+        support decrease-key efficiently in standard libraries. So you
+        push duplicate entries with smaller distances and discard
+        outdated pops with `if (d > dist[u]) continue;`. This is the
+        idiomatic Java pattern.
+
+        **Pure-array Dijkstra (no heap)**: O(V^2). Better when the
+        graph is dense (E ~ V^2) because you skip the log factor and
+        the heap overhead.
+
+        **A***: Dijkstra plus a heuristic h(node) added to the priority
+        key. Same correctness when h is admissible (never
+        overestimates).
+      common_mistakes: |
+        - Pushing every relaxation result without the "skip stale"
+          guard - duplicate work, but still correct.
+        - Using on graphs with negative edges - silently wrong.
+        - Forgetting to initialize `dist[]` to INF (default 0 in Java).
+      real_world_examples: |
+        - Routing protocols (OSPF uses Dijkstra over link-state DB).
+        - GPS map routing (with A* heuristic for speed).
+        - Network latency calculators.
+      tradeoffs: |
+        Binary heap: standard. Fibonacci heap: theoretical O(E + V log
+        V), almost never used. Bellman-Ford: handles negatives but
+        slower. A*: faster in practice with a good heuristic, doesn't
+        give all-pairs.
+      related_concepts: [bellman-ford, a-star, priority-queue, bfs]
+      code_snippets:
+        - language: java
+          caption: Dijkstra with min-heap
+          code: |
+            public int[] dijkstra(int n, int[][] edges, int src) {
+              List<int[]>[] g = new List[n];
+              for (int i = 0; i < n; i++) g[i] = new ArrayList<>();
+              for (int[] e : edges) g[e[0]].add(new int[]{e[1], e[2]});
+              int[] dist = new int[n];
+              Arrays.fill(dist, Integer.MAX_VALUE);
+              dist[src] = 0;
+              PriorityQueue<int[]> pq = new PriorityQueue<>((a,b) -> a[0]-b[0]);
+              pq.offer(new int[]{0, src});
+              while (!pq.isEmpty()) {
+                int[] cur = pq.poll();
+                int d = cur[0], u = cur[1];
+                if (d > dist[u]) continue;
+                for (int[] e : g[u]) {
+                  int v = e[0], w = e[1];
+                  if (dist[u] + w < dist[v]) {
+                    dist[v] = dist[u] + w;
+                    pq.offer(new int[]{dist[v], v});
+                  }
+                }
+              }
+              return dist;
+            }
+
+  - slug: union-find-redundant-connection
+    title: Union-Find and detecting cycles / connected components
+    difficulty: medium
+    frequency: medium
+    tags: [graph, union-find, dsu]
+    companies: [google, amazon, meta]
+    source_url: https://leetcode.com/problems/redundant-connection/
+    body: |
+      Given an undirected graph that started as a tree with N nodes
+      and then had ONE extra edge added (creating exactly one cycle),
+      find that extra edge.
+    answer:
+      hint: Union-Find. Iterate edges; the first edge whose two endpoints are already connected is the answer.
+      brief: |
+        Disjoint-Set Union with path compression + union by rank.
+
+        For each edge (u, v):
+        - If find(u) == find(v), they're already connected -> this
+          edge creates a cycle. Return it.
+        - Otherwise union(u, v) and continue.
+
+        Near-O(alpha(N)) per operation (effectively constant).
+      deep: |
+        The two optimizations are independent and additive:
+
+        - **Path compression** (in `find`): on the way up, point every
+          node directly to the root. Future finds are O(1).
+        - **Union by rank/size** (in `union`): always attach the
+          smaller tree under the larger. Keeps trees balanced even
+          before path compression kicks in.
+
+        Either alone gives near-log behavior; together you get
+        amortized O(alpha(n)) - inverse Ackermann, effectively
+        constant for any realistic input.
+
+        Union-Find shines when:
+        - Connectivity queries come online (DFS/BFS would have to
+          rebuild from scratch).
+        - You're building a Minimum Spanning Tree (Kruskal's).
+        - You're counting connected components dynamically.
+
+        Doesn't shine for: shortest-path, anything requiring actual
+        graph traversal (path enumeration, tree structure).
+      common_mistakes: |
+        - Forgetting path compression - trees degenerate to chains,
+          O(N) per find.
+        - Setting `parent[x] = y` directly without recursing through
+          find -> roots become wrong.
+        - For "redundant connection" specifically: returning the
+          first edge instead of the LAST in the input order if the
+          spec asks for the latest.
+      real_world_examples: |
+        - Kruskal's MST.
+        - Image segmentation (connected pixels).
+        - Network connectivity over time (cable plug events).
+        - Account-linking systems detecting duplicate users.
+      related_concepts: [dsu, kruskal, mst, connected-components]
+      code_snippets:
+        - language: java
+          caption: Union-Find with both optimizations
+          code: |
+            class DSU {
+              int[] parent, rank;
+              DSU(int n) {
+                parent = new int[n]; rank = new int[n];
+                for (int i = 0; i < n; i++) parent[i] = i;
+              }
+              int find(int x) {
+                if (parent[x] != x) parent[x] = find(parent[x]);
+                return parent[x];
+              }
+              boolean union(int a, int b) {
+                int ra = find(a), rb = find(b);
+                if (ra == rb) return false;
+                if (rank[ra] < rank[rb]) { int t=ra; ra=rb; rb=t; }
+                parent[rb] = ra;
+                if (rank[ra] == rank[rb]) rank[ra]++;
+                return true;
+              }
+            }

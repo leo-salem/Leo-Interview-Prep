@@ -1,0 +1,476 @@
+section: system-design
+topic:
+  slug: bloom-filters
+  name: Bloom Filters and Probabilistic Data Structures
+  description: What Bloom filters are, the math (k, m, n, false-positive rate), real-world usage (Cassandra, Chrome, Akamai), and when to reach for them.
+  sort_order: 70
+
+resources:
+  - title: "Wikipedia - Bloom filter"
+    url: https://en.wikipedia.org/wiki/Bloom_filter
+    description: Formal definition, math, variants, applications
+  - title: "Cassandra docs - Bloom filters"
+    url: https://cassandra.apache.org/doc/latest/cassandra/managing/operating/bloom_filters.html
+    description: How Cassandra uses Bloom filters for SSTable lookups and the bloom_filter_fp_chance parameter
+
+questions:
+  - slug: bloom-filter-definition
+    title: What is a Bloom filter and what does it guarantee?
+    difficulty: easy
+    frequency: high
+    tags: [bloom-filter, probabilistic, data-structure]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Bloom_filter
+    source_section: "Bloom filter - introduction"
+    body: |
+      Define the Bloom filter formally. What operations does it
+      support, and what are the formal guarantees about its
+      answers?
+    answer:
+      hint: It's a SET-MEMBERSHIP data structure. No false negatives. False positives possible.
+      brief: |
+        A Bloom filter is a space-efficient probabilistic data
+        structure used to test whether an element is a member of a
+        set. Per Wikipedia: "False positive matches are possible,
+        but false negatives are not."
+
+        Operations:
+        - **Insert(x)**: feed x to each of the k hash functions to
+          get k array positions. Set the bits at all those
+          positions to 1.
+        - **Query(x)**: hash x to the same k positions. If ANY of
+          those bits is 0, x is DEFINITELY NOT in the set. If all
+          are 1, x is PROBABLY in the set (might be a false
+          positive).
+
+        Implication: a Bloom filter answers "definitely not" or
+        "maybe yes". You never get "definitely yes".
+      deep: |
+        The structure: a bit array of m bits, plus k independent
+        hash functions each mapping to [0, m-1].
+
+        Why no false negatives: if x was inserted, its k bits were
+        SET. They can only go up. So at query time they're
+        guaranteed still 1, and the query returns "maybe yes".
+
+        Why false positives are possible: a query for y returns
+        "maybe yes" if all k of y's bits happen to be 1. Those
+        bits might have been set to 1 by inserts of other elements,
+        producing a collision.
+
+        The classic use case: a "fast filter" in front of an
+        expensive lookup. If the Bloom filter says "definitely
+        not", you skip the lookup entirely. If it says "maybe",
+        you do the expensive lookup and confirm.
+
+        Tunable: increasing m (bit array size) and/or k (number
+        of hashes) reduces false positive rate at the cost of
+        memory and hash compute.
+      common_mistakes: |
+        Misuses:
+        - Treating "maybe" as "yes" - you must follow up with the
+          actual lookup if you need certainty.
+        - Counting elements with a Bloom filter - it doesn't
+          support exact count. Use a HyperLogLog for that.
+        - Removing elements from a basic Bloom filter - not
+          supported (see the deletion question).
+      tradeoffs: |
+        - Memory savings vs accuracy. Per Wikipedia, "fewer than
+          10 bits per element are required for a 1% false positive
+          probability, independent of the size or number of
+          elements."
+        - Compare to a hash set: O(n*key_size) memory vs O(n*~10)
+          bits. Huge win for large sets.
+      related_concepts: [hash-set, hyperloglog, count-min-sketch, cuckoo-filter]
+    follow_ups:
+      - Why can't you delete from a basic Bloom filter?
+      - What's the difference between a Bloom filter and a hash set?
+      - How is HyperLogLog different from a Bloom filter?
+
+  - slug: bloom-filter-math
+    title: What's the math relating k, m, n, and false positive rate?
+    difficulty: hard
+    frequency: medium
+    tags: [bloom-filter, probability, sizing]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Bloom_filter
+    source_section: "Probability of false positives - optimal number of hash functions"
+    body: |
+      Given m bits, n inserted elements, and k hash functions, what's
+      the false positive probability? What's the optimal k for a
+      given (m, n)?
+    answer:
+      hint: "FP rate ≈ (1 − e^(−kn/m))^k. Optimal k = (m/n) ln 2."
+      brief: |
+        Per the Wikipedia derivation:
+
+        - **False positive probability**:
+          ε ≈ (1 − e^(−kn/m))^k
+
+        - **Optimal hash count**:
+          k_opt = (m/n) ln 2  ≈ 0.693 × (m/n)
+
+        - **Optimal bits-per-element for target ε**:
+          m/n = -log₂(ε) / ln 2  ≈ -1.44 × log₂(ε)
+
+        Rule of thumb: about 10 bits per element gives ~1% false
+        positive rate, regardless of the absolute number of
+        elements.
+      deep: |
+        Why the formula has that shape:
+
+        After inserting n elements with k hash functions each, the
+        probability a specific bit is still 0 is approximately
+        e^(−kn/m). The probability it's been set to 1 is
+        1 − e^(−kn/m). A query for an absent element returns "maybe
+        yes" only if ALL k of its hashed positions are 1 - and
+        those k events are approximately independent, giving:
+
+        ε ≈ (1 − e^(−kn/m))^k
+
+        Minimizing ε with respect to k by taking the derivative
+        gives k_opt = (m/n) ln 2. Plugging back in gives the
+        optimal-ε formula.
+
+        Sizing examples (FP rate, bits/element, hashes):
+        - 1% FP: ~10 bits/element, k=7
+        - 0.1% FP: ~15 bits/element, k=10
+        - 0.01% FP: ~20 bits/element, k=14
+
+        These hold INDEPENDENT of the absolute n - a big strength
+        of Bloom filters.
+      common_mistakes: |
+        Common errors:
+        - Using too many hash functions for the (m, n) pair -
+          oversaturates bits, increases FP rate counterintuitively.
+        - Using too few hash functions - leaves bits unused,
+          increases FP rate.
+        - Forgetting that you must DECIDE m and k BEFORE inserts.
+          Adding more elements past your n_target degrades FP rate
+          rapidly.
+      tradeoffs: |
+        Practical sizing process:
+        1. Pick acceptable FP rate.
+        2. Estimate max n you'll insert.
+        3. Compute m = n * (-log₂(ε)) / ln 2.
+        4. Compute k = (m/n) ln 2, round to nearest integer.
+        5. Verify the achieved FP rate with the formula.
+      related_concepts: [hashing, probability, set-membership]
+    follow_ups:
+      - What happens if n grows past your target?
+      - How are the k hash functions usually implemented in practice?
+      - When would you use a Scalable Bloom Filter?
+
+  - slug: bloom-filter-cassandra-sstables
+    title: How does Cassandra use Bloom filters and what does bloom_filter_fp_chance tune?
+    difficulty: medium
+    frequency: medium
+    tags: [bloom-filter, cassandra, sstable]
+    source_repo: cassandra-docs
+    source_url: https://cassandra.apache.org/doc/latest/cassandra/managing/operating/bloom_filters.html
+    source_section: "Bloom Filters - Cassandra operations docs"
+    body: |
+      Cassandra is the canonical real-world Bloom filter example.
+      What does Cassandra use them for, and what does
+      `bloom_filter_fp_chance` control?
+    answer:
+      hint: Cassandra uses one Bloom filter per SSTable to skip files that "definitely don't" have the key.
+      brief: |
+        Each SSTable on disk has an associated Bloom filter. When
+        reading a key, Cassandra checks each candidate SSTable's
+        Bloom filter first. Per the docs: "Bloom filters help
+        Cassandra avoid unnecessary SSTable checks during reads."
+
+        - "Definitely not in this SSTable" -> skip this file.
+        - "Maybe in this SSTable" -> open the file and check the
+          index.
+
+        Without Bloom filters, every read would have to consult
+        every SSTable's index. With them, most SSTables are
+        skipped immediately.
+
+        `bloom_filter_fp_chance` is a per-table setting that
+        controls the target false positive rate:
+        - Default 0.01 (1%) for most compaction strategies.
+        - Default 0.1 (10%) for LeveledCompactionStrategy
+          (because LCS has fewer SSTables per read anyway).
+      deep: |
+        Memory cost: per the docs, "the bloom filter for
+        bloom_filter_fp_chance = 0.01 will require about three
+        times as much memory" compared to fp_chance = 0.1. Bloom
+        filters live off-heap and don't count against JVM heap
+        sizing.
+
+        Tuning guidance from the docs:
+        - More RAM / slower disks -> lower fp_chance (0.01)
+          minimizes I/O.
+        - Less RAM / faster disks -> higher fp_chance reduces
+          memory at the cost of extra reads.
+        - Analytics workloads -> much higher fp_chance is fine
+          since reads are infrequent or full-scan.
+
+        Operational note: changing `bloom_filter_fp_chance` only
+        affects NEWLY written SSTables. Existing files need
+        compaction or `nodetool scrub` to regenerate.
+      common_mistakes: |
+        Tuning mistakes:
+        - Setting fp_chance very low (e.g. 0.001) without
+          considering memory cost.
+        - Changing the setting and assuming existing tables
+          benefit immediately - they don't.
+        - Treating Bloom filter false positives as bugs -
+          they're inherent. Real bug is if your application
+          can't handle "maybe yes" -> "actually no".
+      tradeoffs: |
+        Cassandra's design choice illustrates the Bloom filter
+        tradeoff:
+        - Small per-table memory cost (10s of MB) to skip
+          potentially TBs of unnecessary I/O.
+        - The 1% FP rate means 1% of reads do an unnecessary
+          SSTable open - still way cheaper than NOT having the
+          filter.
+      related_concepts: [cassandra, sstable, lsm-tree, leveled-compaction]
+    follow_ups:
+      - Why does LeveledCompactionStrategy use a higher default fp_chance?
+      - How would you observe Bloom filter effectiveness in Cassandra metrics?
+      - What other LSM-tree databases use Bloom filters similarly?
+
+  - slug: bloom-filter-deletion-impossible
+    title: Why can't you delete from a basic Bloom filter?
+    difficulty: medium
+    frequency: medium
+    tags: [bloom-filter, deletion, counting-bloom]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Bloom_filter
+    source_section: "Removing - Bloom filter limitations"
+    body: |
+      A basic Bloom filter supports insert and query but not
+      delete. Why? And how do variants like the Counting Bloom
+      Filter address this?
+    answer:
+      hint: Deleting requires UNSETTING bits, but those bits might be shared with other elements. Unsetting would cause false negatives.
+      brief: |
+        Per Wikipedia: "Removing an element from this simple Bloom
+        filter is impossible because there is no way to tell which
+        of the k bits it maps to should be cleared."
+
+        Concretely: when you inserted x, you set k bits to 1. But
+        any of those bits might ALSO have been set by other
+        inserts (collisions). If you naively cleared x's k bits,
+        you'd accidentally remove the membership signal of those
+        other elements - creating false NEGATIVES, which violate
+        the Bloom filter's "no false negatives" guarantee.
+
+        Fix: the **Counting Bloom Filter** replaces each bit
+        with a small counter (typically 4 bits). Insert
+        increments; delete decrements. The query returns "maybe
+        yes" if all counters are > 0. Counters that go to 0
+        correctly remove the contribution.
+
+        Cost: 4x memory at 4 bits per cell, plus counter
+        overflow handling.
+      deep: |
+        Counting Bloom Filter implementation details:
+
+        - Each slot is a small unsigned integer (typically 4 bits,
+          allowing counts 0-15).
+        - Insert: increment all k positions.
+        - Delete: decrement all k positions.
+        - Query: same as Bloom filter (check all k > 0).
+
+        Counter overflow: with 4-bit counters and many inserts at
+        the same position, you can saturate. Standard handling is
+        to "cap" the counter at the max (don't decrement past
+        saturation), which can introduce false positives but
+        preserves no-false-negative.
+
+        Alternative for "delete-capable" set membership:
+        **Cuckoo Filter** - supports deletions, has similar space
+        efficiency, and has better cache locality per Wikipedia.
+        Many modern systems pick Cuckoo over Counting Bloom for
+        delete-required workloads.
+
+        Note that even for Counting Bloom, you must NOT decrement
+        an element that wasn't actually inserted - doing so
+        breaks the structure. Maintain a separate authoritative
+        store to know what's been inserted.
+      common_mistakes: |
+        Pitfalls:
+        - Trying to "rebuild" a Bloom filter to remove an element -
+          you can't selectively remove without re-inserting
+          everything else, which defeats the point.
+        - Decrementing a Counting Bloom Filter for an element you
+          aren't sure was inserted - corrupts the counts.
+        - Using a basic Bloom filter for a workload that does
+          deletions - silently breaks correctness.
+      tradeoffs: |
+        - Need deletions? Counting Bloom (4x memory) or Cuckoo
+          Filter.
+        - Stable working set? Basic Bloom filter is fine, rebuild
+          periodically if churn matters.
+      related_concepts: [counting-bloom-filter, cuckoo-filter, false-negative]
+    follow_ups:
+      - How does a Cuckoo Filter differ from a Counting Bloom Filter?
+      - When would you rebuild a Bloom filter from scratch instead of using a variant?
+      - What's "saturated" in a Counting Bloom Filter context?
+
+  - slug: bloom-filter-real-world-examples
+    title: Give real-world systems that use Bloom filters and what each uses them for.
+    difficulty: easy
+    frequency: medium
+    tags: [bloom-filter, examples, real-world]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Bloom_filter
+    source_section: "Applications - examples of Bloom filter use"
+    body: |
+      Bloom filters are widely deployed in production systems.
+      Name several and what each uses them for.
+    answer:
+      hint: "Cassandra/HBase: SSTable lookups. Chrome: malicious URL pre-check. Akamai: one-hit-wonder detection. Squid: cache digests."
+      brief: |
+        Per Wikipedia and primary docs:
+
+        - **Cassandra / HBase**: each SSTable has a Bloom filter
+          to "reduce the disk lookups for non-existent rows or
+          columns" - the per-SSTable Bloom skips files that
+          definitely don't have the key.
+
+        - **Chrome (Google Safe Browsing)**: candidate URLs are
+          "first checked against a local Bloom filter" of
+          known-malicious URLs. Only matches trigger a server
+          round-trip.
+
+        - **Squid Web Proxy**: "uses Bloom filters for cache
+          digests" - peer caches exchange compact Bloom filters
+          to identify which has a given URL cached.
+
+        - **Akamai**: prevents caching "one-hit-wonders" by
+          detecting whether a URL has been requested before.
+          Only caches on the second request, avoiding caching
+          throw-away content.
+
+        - **Bitcoin (SPV clients)**: Bloom filters used in BIP-37
+          to let lightweight clients ask peers for transactions
+          matching their addresses without revealing exact
+          addresses.
+
+        - **Postgres**: optional Bloom filter index extension
+          (`bloom`) for queries with many equality predicates.
+      deep: |
+        Common shape across these uses:
+
+        1. There's an EXPENSIVE LOOKUP (disk I/O, network round-
+           trip, expensive computation).
+        2. Most queries return "not present" (high miss rate is
+           expected).
+        3. False positives are tolerable because the system
+           falls back to the authoritative check.
+
+        Bloom filter as a "negative cache": if the question is
+        "do I need to do the expensive thing?", Bloom can quickly
+        answer "no" most of the time.
+
+        Anti-pattern: using a Bloom filter where most queries hit
+        (low miss rate). In that case the filter rarely saves
+        work and adds overhead.
+      tradeoffs: |
+        When to reach for Bloom filters in your own design:
+        - You're about to do disk I/O / network call to check
+          membership.
+        - You expect a high miss rate (most queries return
+          "not present").
+        - The cost of confirming a "maybe yes" is bounded.
+      related_concepts: [negative-cache, ssstable, cdn, safe-browsing]
+    follow_ups:
+      - When is a Bloom filter the WRONG choice?
+      - How does Akamai detect "one-hit-wonders" exactly?
+      - What's BIP-37 and why was it later deprecated?
+
+  - slug: bloom-filter-vs-cuckoo-vs-hyperloglog
+    title: When would you choose a Bloom filter vs Cuckoo filter vs HyperLogLog?
+    difficulty: medium
+    frequency: medium
+    tags: [bloom-filter, cuckoo-filter, hyperloglog, comparison]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Bloom_filter
+    source_section: "Alternatives - Cuckoo filter and related structures"
+    body: |
+      Three popular probabilistic data structures: Bloom filter,
+      Cuckoo filter, HyperLogLog. They solve overlapping but
+      distinct problems. How do you choose?
+    answer:
+      hint: Bloom and Cuckoo are SET MEMBERSHIP. HyperLogLog is CARDINALITY ESTIMATION (count of distinct elements).
+      brief: |
+        Different questions they answer:
+
+        - **Bloom filter** - "is x probably in this set?"
+          No deletion, possible false positives.
+
+        - **Cuckoo filter** - same question as Bloom but
+          SUPPORTS DELETION. Per Wikipedia, also has "better
+          locality of reference" (cache-friendlier) at
+          comparable space cost.
+
+        - **HyperLogLog** - "approximately how many DISTINCT
+          elements have been inserted?" Doesn't answer
+          membership at all. Memory is essentially constant
+          (~1.5 KB) for tens of millions of distinct elements
+          with ~2% error.
+
+        Choose Bloom: set membership, no deletion needed,
+        well-understood, widely supported.
+
+        Choose Cuckoo: set membership + deletion required, or
+        you care about cache locality.
+
+        Choose HyperLogLog: counting distinct, not membership.
+      deep: |
+        Cuckoo filter mechanism: each element is stored in one
+        of 2 buckets (chosen by 2 hash functions). On insert
+        collision, "kick out" an existing element and re-place
+        it in its alternative bucket. The element being kicked
+        knows its other home because it's stored as a small
+        FINGERPRINT (e.g. 12-16 bits) plus an XOR trick.
+
+        HyperLogLog mechanism: hash each element to a bucket.
+        In each bucket, track the longest run of leading zeros
+        seen in any hashed element. The maximum run length
+        across all buckets correlates with cardinality (more
+        elements -> rarer long runs are more likely). Combine
+        across buckets with the harmonic mean for the
+        estimate.
+
+        Use case combinations:
+        - **Redis**: provides both Bloom (via RedisBloom
+          module) and HyperLogLog (built-in via PFCOUNT /
+          PFADD).
+        - **Cassandra**: Bloom filters per SSTable; uses
+          HyperLogLog for cardinality estimation in nodetool
+          tablestats.
+        - **Distributed systems with deletion**: Cuckoo is the
+          common choice now (e.g. RocksDB has both options).
+
+        Common confusion: "HyperLogLog tells me what's in the
+        set" - no, it just counts distinct elements. If you
+        also need to check membership, use a Bloom filter.
+      common_mistakes: |
+        Mistakes:
+        - Using a Bloom filter for counting - it can't tell you
+          how many distinct elements you've inserted (you
+          could approximate by tracking insert count
+          separately).
+        - Using HyperLogLog for membership queries - it can't.
+        - Picking Cuckoo over Bloom without needing deletion -
+          you pay slightly more complexity for unused
+          capability.
+      tradeoffs: |
+        Approximate memory:
+        - Bloom (1% FP): ~10 bits per element.
+        - Cuckoo (1% FP): ~12 bits per element.
+        - HyperLogLog: ~1.5 KB TOTAL for billions of distinct
+          elements with 2% error.
+      related_concepts: [cuckoo-filter, hyperloglog, count-min-sketch, probabilistic]
+    follow_ups:
+      - What's the count-min sketch and what does it count?
+      - How does Redis implement HyperLogLog (PFADD/PFCOUNT)?
+      - When does Cuckoo filter perform WORSE than Bloom?

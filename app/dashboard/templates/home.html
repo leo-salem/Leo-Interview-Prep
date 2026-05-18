@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Interview Prep · Home{% endblock %}
+
+{% block content %}
+<h1>Pick a section to study</h1>
+<p class="muted">Browse topics, open a question, think first, then reveal the answer. Your progress is saved automatically.</p>
+
+<div class="sections-grid">
+  {% for s in sections %}
+  <a class="section-card" href="/section/{{ s.slug }}">
+    <span class="icon">{{ s.icon or s.slug }}</span>
+    <h3>{{ s.name }}</h3>
+    {% if s.description %}<p class="muted small">{{ s.description }}</p>{% endif %}
+    <div class="meta">
+      <span>{{ section_stats[s.id].topics }} topics</span>
+      <span>{{ section_stats[s.id].questions }} questions</span>
+      {% if section_stats[s.id].mastered %}
+      <span class="muted">· {{ section_stats[s.id].mastered }} mastered</span>
+      {% endif %}
+    </div>
+  </a>
+  {% endfor %}
+</div>
+{% endblock %}

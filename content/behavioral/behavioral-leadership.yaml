@@ -1,0 +1,1161 @@
+section: behavioral
+topic:
+  slug: behavioral-leadership
+  name: Behavioral - Leadership, Influence, Mentorship
+  description: Behavioral prompts about leading without authority, mentoring, influencing senior decisions, and growing teams. Includes STAR scaffolds, common mistakes, and follow-up pressure questions.
+  sort_order: 25
+
+questions:
+  - slug: led-without-authority-cross-team
+    title: Tell me about a time you led an initiative without formal authority.
+    difficulty: medium
+    frequency: high
+    tags: [leadership, influence, senior-ic, cross-functional]
+    companies: [amazon, google, meta, stripe]
+    source_repo: staffeng-stories
+    source_url: https://staffeng.com/stories/
+    source_section: "StaffEng stories - tech lead and staff IC archetypes"
+    body: |
+      Almost every senior+ loop asks this. The interviewer wants
+      to see that you can drive an outcome through influence,
+      not org chart, because most cross-team work happens that
+      way.
+    answer:
+      hint: STAR. Show the gap nobody owned, how you built coalition (1:1s, docs, prototypes), and the measurable outcome.
+      brief: |
+        Situation: My team and two adjacent teams were all
+        rolling our own retry / circuit-breaker code across
+        ~15 microservices. I noticed three production incidents
+        in two months traced back to subtly different retry
+        behaviors.
+
+        Task: I had no mandate to fix this, but the cost was
+        accumulating. I decided to drive a unified resilience
+        library across all three teams.
+
+        Action: I wrote a 3-page proposal documenting the
+        incidents, the duplicated code, and a proposed shared
+        library. I ran 1:1s with each tech lead BEFORE the
+        group meeting so concerns surfaced privately. I built
+        a 200-line prototype that one team could adopt in a
+        single sprint. I volunteered to maintain it for the
+        first quarter and wrote the migration guide myself.
+
+        Result: All three teams adopted within six weeks. Two
+        quarters later, retry-related incidents dropped to
+        zero. A second team picked up co-maintenance, so I
+        wasn't a permanent bottleneck. The library is still in
+        use 18 months later.
+
+        Learning: Pre-aligning 1:1 before group meetings was
+        the move that unlocked adoption - I'd previously
+        tried to drive consensus in a single meeting and it
+        always stalled.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "What if one team had refused?" -> I'd have shipped
+          the library for the two willing teams first and
+          let the third opt in when their next incident hit.
+          Forcing adoption damages the relationship and the
+          library both - voluntary adoption with a clear
+          incident-driven case is far more durable.
+
+        - "How did you handle a tech lead who was politely
+          stalling?" -> I asked directly what their concern
+          was. Turned out they had a strong opinion on the
+          error-classification API. I redesigned that piece
+          to match their preference; they became my best
+          advocate. Stalling is usually unresolved concern,
+          not opposition.
+
+        - "Did your own manager support this?" -> I told my
+          manager what I was doing in our 1:1 BEFORE it
+          became visible. She gave me cover with her peer
+          managers when it surfaced. Going public before
+          internal alignment would have looked political.
+      common_mistakes: |
+        - "We built a shared library" - the interviewer can't
+          see YOUR contribution.
+        - Heroic narrative ("nobody else cared so I did it
+          all myself") - reads as poor collaboration.
+        - No measurable result - "people seemed to like it"
+          isn't evidence.
+        - Trying to lead by emailing everyone simultaneously
+          instead of pre-aligning 1:1.
+        - Skipping the maintenance question - if you didn't
+          plan for who owns this after you, you didn't
+          really lead it.
+      tradeoffs: |
+        Amazon LPs: Ownership (acted beyond your scope),
+        Earn Trust (1:1 pre-alignment), Deliver Results
+        (measurable incident drop), Invent and Simplify
+        (one library instead of three). Google: "general
+        cognitive ability + leadership" rubric. Meta:
+        "drive" signal.
+      related_concepts: [influence-without-authority, coalition-building, technical-leadership, ownership]
+    follow_ups:
+      - What if one of the tech leads refused?
+      - How did you avoid becoming the permanent owner?
+      - What if your own manager hadn't supported this?
+      - Have you ever tried this and FAILED to get buy-in?
+      - How is this different from being a tech lead with the title?
+
+  - slug: mentored-struggling-teammate
+    title: Tell me about a time you mentored a teammate who was struggling.
+    difficulty: medium
+    frequency: high
+    tags: [mentorship, leadership, influence]
+    companies: [amazon, google, meta, atlassian]
+    source_repo: cracking-coding-interview
+    source_url: https://www.crackingthecodinginterview.com/
+    source_section: "Cracking the Coding Interview (McDowell) - behavioral chapter, mentorship prompts"
+    body: |
+      Pretty standard at the mid+ level. The interviewer is
+      testing whether you can help someone grow without doing
+      their work for them or making them feel bad.
+    answer:
+      hint: STAR. Diagnose the real gap, choose teaching method (pair, doc, questioning), measure their growth, not your effort.
+      brief: |
+        Situation: A junior on my team had been with us four
+        months and was missing his sprint commitments
+        consistently - usually one task out of three slipping
+        to the next sprint.
+
+        Task: Our manager asked me to help informally before
+        it became a performance conversation.
+
+        Action: I started with a coffee chat, not a code
+        review. I asked him to walk me through how he sized
+        and started a task. The real gap surfaced fast: he
+        was spending ~2 days reading the entire affected
+        subsystem before writing any code, and he never
+        asked questions because he didn't want to look slow.
+        I shared my own approach - read just enough to find
+        the boundary, write a small failing test, then learn
+        the rest as the test drives you. We paired on his
+        next ticket and I made him drive while I asked
+        Socratic questions. Then I introduced a "30-minute
+        rule": if he was stuck for 30 minutes, he had to
+        Slack me or another senior, no exceptions.
+
+        Result: Within three sprints he was hitting all
+        commitments. Six months later he led a small project
+        and explicitly told our manager the 30-minute rule
+        had unblocked him. He still uses it.
+
+        Learning: The problem looked like speed but was
+        actually about asking for help.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "What if the 30-minute rule hadn't worked?" -> I'd
+          have escalated to our manager with what I'd
+          tried. Not to throw him under the bus, but
+          because at some point informal mentorship hits
+          its ceiling and the manager has tools I don't -
+          adjusted scope, formal PIP support, role
+          reassignment. Mentoring isn't the same as
+          managing.
+
+        - "How did you avoid taking his work?" -> I never
+          touched his keyboard. Pair-programming where you
+          drive is the discipline. The temptation to
+          'just fix it' is real but it teaches them
+          nothing and trains them to wait for you.
+
+        - "What if you'd been wrong about the root cause?"
+          -> I checked in two weeks after the chat to
+          ask if my read was right. He said the 30-minute
+          rule helped most, the pairing helped a little.
+          That feedback let me drop the pairing and
+          double down on the part that worked.
+      common_mistakes: |
+        - Telling a story where you basically did the
+          person's work for them.
+        - "I told them they needed to be faster" - shows
+          no diagnosis.
+        - Taking credit for their later growth ("I made
+          them a senior engineer").
+        - No measurable change in their performance.
+        - Stories where the person eventually left or got
+          fired with no self-reflection on what mentorship
+          could have done differently.
+      tradeoffs: |
+        Amazon LPs: Hire and Develop the Best, Earn Trust,
+        Are Right A Lot (diagnosing the real gap). Google
+        promo: "growing others" is a senior+ requirement.
+        Meta: "people development" signal at IC5+.
+      related_concepts: [mentorship, socratic-method, calibrated-escalation, performance-conversation]
+    follow_ups:
+      - What if the 30-minute rule hadn't worked?
+      - How did you avoid taking on his work?
+      - What if your manager hadn't asked - would you have stepped in anyway?
+      - Have you ever mentored someone who didn't improve?
+
+  - slug: influenced-senior-decision
+    title: Tell me about a time you influenced a decision made by someone significantly more senior than you.
+    difficulty: hard
+    frequency: high
+    tags: [influence, leadership, senior-ic, ambiguity]
+    companies: [amazon, stripe, meta, google]
+    source_repo: pragmatic-engineer
+    source_url: https://blog.pragmaticengineer.com/the-staff-engineers-path/
+    source_section: "The Staff Engineer's Path - influencing up the org"
+    body: |
+      Common senior+ prompt. They want to see that you can
+      change a decision above your pay grade through evidence
+      and framing, not just by being right in your own head.
+    answer:
+      hint: STAR. Show the data you brought, the framing you chose, and respect for their context you couldn't see.
+      brief: |
+        Situation: Our director announced in an all-hands that
+        we'd migrate our entire data layer from MySQL to a new
+        managed NoSQL store over the next year. My team would
+        be one of the first to migrate.
+
+        Task: I had two months of prototype experience with
+        the target system and was confident it was the wrong
+        fit for our access patterns (heavy joins, strong
+        consistency requirements). I wanted to influence the
+        decision before our team committed engineering cycles.
+
+        Action: I did not push back in the all-hands. I asked
+        my manager for 30 minutes with the director and
+        prepared a one-page memo: three specific query
+        patterns from our service, their cost on MySQL today,
+        the projected cost on the new store with concrete
+        numbers from my prototype, and one alternative -
+        keep MySQL for our service while the migration
+        proceeded elsewhere. I explicitly named what I
+        couldn't see: org-wide cost negotiation, vendor
+        commitments, hiring constraints. I asked for his read.
+
+        Result: He'd genuinely not seen those query patterns.
+        He took two weeks to validate with the platform team,
+        then announced that services with our access
+        pattern would stay on MySQL. About six other teams
+        benefited.
+
+        Learning: Naming what you can't see signals humility
+        and makes the other side more open to your data.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "What if he'd said no?" -> I'd have committed to
+          the migration in good faith and surfaced concrete
+          problems as they hit, with the memo as the
+          predicted-issues log. Disagree and commit means
+          you execute the decision, but you don't pretend
+          you agreed - keeping the predictions visible lets
+          everyone learn from whichever side was right.
+
+        - "Wasn't it risky to challenge a director?" -> The
+          risk of staying quiet was higher - if I was right,
+          we'd have wasted six months of engineering. I
+          framed it as 'I might be missing context, here's
+          what I see' rather than 'this is wrong'. That
+          framing makes it easy for them to engage without
+          having to back down publicly.
+
+        - "What if your data had been wrong?" -> He'd have
+          told me so and I'd have learned something. The
+          memo format meant my reasoning was inspectable -
+          if it was flawed, the flaw would surface quickly,
+          which is what I wanted.
+      common_mistakes: |
+        - "I told them they were wrong" - shows no political
+          awareness.
+        - Pushing back in a public forum (all-hands,
+          all-team) instead of private channel first.
+        - No data - just opinion.
+        - Not acknowledging what you might not see from
+          your seat.
+        - Taking credit for the reversed decision - real
+          influence requires letting them own the change.
+      tradeoffs: |
+        Amazon LPs: Have Backbone Disagree and Commit
+        (raised concerns through proper channel), Earn
+        Trust (private memo, named your blind spots),
+        Are Right A Lot (data not opinion). Meta: "drive"
+        and "engineering excellence". Stripe: "rigor".
+      related_concepts: [influencing-up, disagree-and-commit, written-memo, political-awareness]
+    follow_ups:
+      - What if he had said no?
+      - Why didn't you raise it in the all-hands?
+      - What if your data had turned out to be wrong?
+      - Have you ever influenced a decision and later regretted it?
+
+  - slug: built-consensus-across-teams
+    title: Describe a time you built consensus among teams with conflicting priorities.
+    difficulty: hard
+    frequency: medium
+    tags: [leadership, consensus, cross-functional, influence]
+    companies: [amazon, google, atlassian, stripe]
+    source_repo: staffeng-stories
+    source_url: https://staffeng.com/stories/
+    source_section: "StaffEng stories - cross-team coordination"
+    body: |
+      Senior signal. They want to see you can find shared
+      ground when each team has legitimate, competing goals.
+    answer:
+      hint: STAR. Map each team's actual goal, find the slice that serves all, document the deal so it survives memory drift.
+      brief: |
+        Situation: Three teams shared a Kafka cluster that
+        had become unstable. Team A wanted to shard by tenant
+        for isolation. Team B wanted to add more partitions
+        to handle their throughput growth. Team C wanted to
+        migrate off Kafka entirely. We had budget and on-call
+        capacity for exactly one of those, not all three.
+
+        Task: I was not the tech lead of any of these teams,
+        but I was the most affected on-call. I offered to
+        drive a decision.
+
+        Action: I held 1:1s with each team's tech lead
+        first. I asked what problem they were actually
+        trying to solve, not what solution they wanted. Team
+        A's real goal was incident blast-radius reduction.
+        Team B's was throughput. Team C's was a six-month
+        bet on a different paradigm. Then I wrote a one-page
+        comparison: each option's cost, what it gave each
+        team, and what it failed to give. I called a 45-min
+        meeting with one agenda item: agree on a six-month
+        plan, not a perfect plan. We landed on: add
+        partitions now (cheap, helps B, doesn't hurt A or
+        C), commit to per-tenant sharding next quarter for
+        A, and Team C runs a parallel evaluation that we'd
+        revisit before any migration.
+
+        Result: Cluster stabilized in two weeks. All three
+        teams felt heard. The written agreement survived
+        a leadership change six months later because it was
+        a doc, not a verbal handshake.
+
+        Learning: Pre-meeting 1:1s and writing the agreement
+        down were the two moves that mattered.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "What if one team had vetoed?" -> I'd have
+          escalated to our shared manager with the doc
+          showing the trade-offs and each team's position.
+          A neutral third party making the decision based
+          on shared documentation beats either dictation
+          or stalemate.
+
+        - "How did you avoid favoring one team?" -> I made
+          the framing 'what does each option give and cost
+          each team' explicit in the doc. Anyone could
+          check my framing. If I'd been biased toward Team
+          A, they'd have called it out - and that's the
+          point. Public reasoning is harder to bias than
+          private.
+
+        - "What if the agreement broke later?" -> Six
+          months in we did revisit it - Team C's evaluation
+          showed migration wasn't worth it. Because we'd
+          documented the criteria up front, that
+          conversation was 20 minutes, not a fight.
+      common_mistakes: |
+        - "We had a meeting and decided X" - skips the
+          pre-alignment work that actually drives consensus.
+        - Imposing your preferred solution under the guise
+          of facilitation.
+        - No written record - verbal agreements rot in 90
+          days.
+        - Conflating consensus with unanimity - good
+          consensus is "everyone can live with this", not
+          "everyone loves this".
+        - Stories where the consensus didn't survive any
+          stress test.
+      tradeoffs: |
+        Amazon LPs: Earn Trust (1:1s first), Are Right A
+        Lot (each option compared on merits), Deliver
+        Results (cluster stabilized), Invent and Simplify
+        (one doc replaced months of arguing). Google:
+        "navigates ambiguity" rubric.
+      related_concepts: [consensus-building, written-decision-record, neutral-facilitation, escalation]
+    follow_ups:
+      - What if one team had vetoed?
+      - How did you avoid favoring your own preference?
+      - What if the agreement had broken six months later?
+      - How is this different from being a project manager?
+
+  - slug: took-over-struggling-project
+    title: Tell me about a time you took over a project that was struggling.
+    difficulty: hard
+    frequency: medium
+    tags: [leadership, ownership, turnaround, ambiguity]
+    companies: [amazon, meta, stripe]
+    source_repo: pragmatic-engineer
+    source_url: https://blog.pragmaticengineer.com/
+    source_section: "The Pragmatic Engineer - turnaround projects"
+    body: |
+      The interviewer wants to see how you diagnose the real
+      problem versus the symptoms, and whether you can rebuild
+      trust on a project that's lost it.
+    answer:
+      hint: STAR. Diagnose first (what is broken - scope, technical, people, comms), stabilize, then rebuild.
+      brief: |
+        Situation: An internal search service had been "two
+        weeks from launch" for five months. The original tech
+        lead had moved teams. Three engineers were assigned
+        but morale was visibly low - PRs sat for days, standups
+        were brief.
+
+        Task: My manager asked me to take it over and decide:
+        ship, restart, or kill.
+
+        Action: My first week was diagnosis only - I did not
+        write any code. I read the design doc, read every
+        open PR, and had 30-minute 1:1s with each of the
+        three engineers. The picture: scope had crept
+        silently (three stakeholders had added requirements
+        post-design), the index strategy didn't match the
+        query patterns we'd discovered, and the team felt
+        the original deadline was being held over them
+        unfairly. I wrote a one-page reset memo: cut scope
+        back to the original three query types, swap the
+        index strategy, reset the launch date to six weeks
+        out, and explicitly retire the original deadline.
+        I got sign-off from the three stakeholders by
+        showing what dropped and offering follow-on tickets.
+
+        Result: We shipped in five weeks. The three
+        engineers gave me unsolicited positive feedback to
+        my manager - mainly about killing the old deadline.
+
+        Learning: Most struggling projects have a morale
+        problem on top of the technical problem. Fix the
+        morale by making the situation honest before you
+        fix the code.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "What if you'd decided to kill it?" -> I had a
+          version of the memo prepared for that case too.
+          Killing it would have required a one-page
+          write-up of what we'd learned, what stakeholders
+          got instead, and what the salvageable pieces
+          were. The hardest part of killing a project is
+          giving the team something to feel proud of -
+          the learnings ARE that thing if you frame them
+          right.
+
+        - "Did you bring back the original tech lead?" ->
+          I talked to him to understand the history but
+          didn't pull him back in. He'd moved teams for
+          a reason and yanking him would have undermined
+          my mandate. The team needed a clean reset,
+          not a return to a dynamic that had stopped
+          working.
+
+        - "How did you handle the engineers who blamed
+          previous leadership?" -> I listened, didn't
+          agree or disagree publicly, and redirected to
+          'what do we do from here'. Re-litigating the
+          past is satisfying but it doesn't ship.
+      common_mistakes: |
+        - Rewriting all the code on day one - shows
+          contempt for prior work and the team.
+        - Blaming the previous lead publicly - even if
+          warranted, it poisons your own start.
+        - Not resetting the timeline - you inherit other
+          people's bad estimates.
+        - No diagnosis week - jumping to action without
+          understanding what's actually broken.
+        - Stories where you "saved" the project but the
+          team left afterward.
+      tradeoffs: |
+        Amazon LPs: Ownership (took it on without being
+        the natural owner), Have Backbone (killed the old
+        deadline), Earn Trust (1:1s first, honest reset),
+        Deliver Results. Stripe: "extreme ownership"
+        signal.
+      related_concepts: [turnaround, scope-reset, team-morale, honest-replanning]
+    follow_ups:
+      - What if you'd decided to kill it instead?
+      - How did you handle the stakeholders losing scope?
+      - What if the team hadn't trusted the reset?
+      - Did you ever follow up six months later to check?
+
+  - slug: grew-junior-to-mid
+    title: Tell me about a time you helped grow a junior engineer to a higher level.
+    difficulty: medium
+    frequency: medium
+    tags: [mentorship, leadership, growth, senior-ic]
+    companies: [amazon, google, meta, atlassian]
+    source_repo: cracking-coding-interview
+    source_url: https://www.crackingthecodinginterview.com/
+    source_section: "The Manager's Path (Fournoy) - growing engineers"
+    body: |
+      Senior+ behavioral. They want to see deliberate
+      development of someone over time, not a one-off act of
+      kindness.
+    answer:
+      hint: STAR with timeline. Show the growth plan, the stretch assignments, the calibrated feedback, and a concrete level-up outcome.
+      brief: |
+        Situation: A junior engineer joined our team eight
+        months out of bootcamp. Solid fundamentals but kept
+        scoping work too small and avoided design
+        discussions.
+
+        Task: Our manager asked me to be her unofficial
+        mentor with the explicit goal of getting her ready
+        for a mid-level promotion in the next cycle.
+
+        Action: I made a six-month informal growth plan
+        with her in our first 1:1. Three areas: bigger scope,
+        design voice, code-review depth. For scope, I
+        deliberately handed her two tickets I would have
+        normally taken - and committed not to rescue her
+        if she got stuck for less than a day. For design
+        voice, I asked her to present one design doc per
+        month to the team, and we'd rehearse 1:1 first
+        until she stopped looking for my approval mid-
+        sentence. For code review, I started CC'ing her on
+        my reviews of complex PRs and asked her what she'd
+        comment on before I commented myself. I gave
+        weekly written feedback in our 1:1s - not vague
+        encouragement, specific things she did and could
+        improve.
+
+        Result: She was promoted to mid-level at the next
+        cycle. Two years later she's a senior engineer
+        and now mentors others. She told her promotion
+        committee that the "no rescue under a day" rule
+        was the thing that changed her.
+
+        Learning: A growth plan with explicit areas and
+        calibrated stretch beats ad hoc mentorship by a
+        lot.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "What if she hadn't been ready for promotion?" ->
+          I'd have written that honestly in my feedback to
+          our manager. Letting someone go up for promo
+          they'll fail wastes their time and damages their
+          confidence. Better to say 'six more months of X'
+          with specifics than rubber-stamp it.
+
+        - "How did you balance this with your own work?" ->
+          I budgeted about four hours a week for the
+          mentorship - 1:1, rehearsals, CC'd reviews. My
+          manager knew and we adjusted my project load
+          accordingly. Mentorship that's invisible to
+          your manager is mentorship that burns you out.
+
+        - "What if your styles had clashed?" -> Asked her
+          early what kind of feedback worked best for her.
+          She wanted written, in advance of conversations,
+          so she could process. I would have given verbal
+          on the spot. Adjusting to the mentee's mode is
+          part of the job.
+      common_mistakes: |
+        - Vague "I gave her good advice" - no plan, no
+          measurable outcome.
+        - Taking credit for the promotion - she earned it,
+          you helped.
+        - No structure - "mentorship" without explicit
+          areas of focus rarely results in level-up.
+        - Mentoring without manager visibility - turns into
+          unmeasured shadow work.
+        - Stories where the mentee never actually levelled
+          up.
+      tradeoffs: |
+        Amazon LPs: Hire and Develop the Best (explicit
+        senior IC duty), Earn Trust, Insist on Highest
+        Standards (no rubber-stamp). Google: "growing
+        others" required for L5+. Meta: "people
+        development" at IC5+.
+      related_concepts: [mentorship, growth-plan, calibrated-stretch, feedback-modes]
+    follow_ups:
+      - What if she hadn't been ready for promotion?
+      - How did you balance this with your own work?
+      - What if your styles had clashed?
+      - Have you ever had a mentorship that didn't work?
+
+  - slug: advocated-non-obvious-direction
+    title: Tell me about a time you advocated for a technical direction the team initially didn't want.
+    difficulty: hard
+    frequency: medium
+    tags: [leadership, influence, technical-direction, senior-ic]
+    companies: [stripe, amazon, meta, datadog]
+    source_repo: pragmatic-engineer
+    source_url: https://blog.pragmaticengineer.com/
+    source_section: "The Pragmatic Engineer - technical leadership posts"
+    body: |
+      Senior signal. They want to see you can shape direction
+      through rigor and patience, not just persistence.
+    answer:
+      hint: STAR. Show the prototype/data, the iteration on your own proposal based on team feedback, and what made adoption finally tip.
+      brief: |
+        Situation: My team was about to commit to building a
+        custom job-scheduling system to replace cron. I
+        thought the existing managed scheduler we already paid
+        for could do 90% of what we needed if we changed how
+        we used it.
+
+        Task: I had to either talk the team out of the build
+        or commit to it.
+
+        Action: I built a 2-day prototype showing five of our
+        existing cron jobs running on the managed scheduler
+        with our actual config. I documented the 10% gap
+        (one specific feature around chained jobs) and
+        proposed a small wrapper to cover it. I shared the
+        prototype before our design meeting and asked for
+        specific objections, not general reactions. The team
+        raised three real concerns: operational visibility,
+        cost at scale, and lock-in. I addressed each in a
+        revised doc - added a dashboard plan for visibility,
+        ran cost math for our actual job volume showing it
+        was cheaper than the build, and noted that the
+        wrapper would isolate us if we ever needed to swap
+        schedulers. At the design meeting the conversation
+        was about my revised proposal, not about whether to
+        proceed.
+
+        Result: Team adopted the managed scheduler path. We
+        saved an estimated six months of build time. The
+        wrapper added one engineer-week. Three quarters
+        later, no regret.
+
+        Learning: Iterating on your own proposal based on
+        the team's pushback is how you actually win - not by
+        defending the original.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "What if the team had still said no?" -> I would
+          have committed to the build and contributed
+          well. I had a senior peer who'd promised to
+          back me up if the team voted me down without
+          engaging with the data; that didn't end up
+          needed but it was my fallback.
+
+        - "What if your prototype had been wrong?" -> Two
+          of the team's concerns DID change my mind on
+          parts of the proposal - that's the function of
+          the prototype, to surface where you're wrong
+          cheaply. If the whole thing had been wrong I'd
+          have said so publicly and supported the build.
+
+        - "How did you avoid coming across as
+          obstructionist?" -> I committed to do the work
+          either way and said so up front. The proposal
+          was a 'here's a cheaper option, let's decide
+          on the merits' not 'don't build this'. That
+          framing matters.
+      common_mistakes: |
+        - Just arguing in meetings without a prototype or
+          data.
+        - Not iterating your proposal when the team
+          raises real concerns - signals you were never
+          really listening.
+        - "I told them they were wrong" - missing the
+          coalition-building work.
+        - Coming across as obstructionist instead of
+          contributing a real alternative.
+        - Stories where you "won" but the team resented
+          you for it.
+      tradeoffs: |
+        Amazon LPs: Invent and Simplify (avoided a build),
+        Frugality (cheaper), Have Backbone Disagree and
+        Commit, Are Right A Lot. Stripe: "rigor". Meta:
+        "engineering excellence".
+      related_concepts: [prototype-driven-influence, iterative-proposal, opposition-mapping, build-vs-buy]
+    follow_ups:
+      - What if the team had still said no?
+      - What if your prototype had been wrong?
+      - How did you avoid coming across as obstructionist?
+      - Did you ever advocate for a direction that turned out wrong?
+
+  - slug: team-values-mismatch
+    title: Tell me about a time you navigated a values mismatch on your team.
+    difficulty: hard
+    frequency: medium
+    tags: [leadership, culture, conflict, senior-ic]
+    companies: [stripe, atlassian, meta]
+    source_repo: pragmatic-engineer
+    source_url: https://blog.pragmaticengineer.com/
+    source_section: "The Pragmatic Engineer - team culture and norms"
+    body: |
+      Tests whether you can address culture problems without
+      grandstanding or moralizing.
+    answer:
+      hint: STAR. Pick a values gap (testing, code review, on-call, customer focus). Show direct conversation and structural fix, not just complaint.
+      brief: |
+        Situation: I joined a new team where the prevailing
+        norm was "ship fast, fix in prod". On-call pages were
+        frequent and the same person handled most of them
+        because nobody else understood the system. I valued
+        testing and shared on-call knowledge; the team
+        valued shipping velocity.
+
+        Task: I didn't want to lecture the team or pretend
+        the mismatch wasn't there.
+
+        Action: I started by doing the work I'd want to see -
+        wrote tests for my own PRs and added runbook entries
+        for every page I handled. After a month I shared in
+        retro: "Pages are concentrated on one person; I
+        think we can spread the load with runbooks. Want to
+        try as an experiment?" Not a values argument, an
+        operational one. The team agreed to a four-week
+        experiment: every page that woke someone up
+        generated a runbook entry. I volunteered to template
+        and seed the first five. Separately, I asked the
+        tech lead in a 1:1 whether the test-light culture
+        was a deliberate choice or just an accumulated
+        habit. He said honestly it was habit and he was
+        open to lifting it. We added a 'one test for the
+        bug' rule for every bug-fix PR.
+
+        Result: Page concentration dropped over two
+        quarters - the senior on-call went from 70% of
+        pages to about 35%. Bug-fix regression rate
+        dropped noticeably. The "values" never came up
+        explicitly; the operational outcomes did the talking.
+
+        Learning: Framing values changes as experiments
+        with measurable outcomes is more durable than
+        framing them as right-vs-wrong.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "What if the team had rejected your experiment?"
+          -> I'd have asked why and revised. If the no
+          was values-based and durable, I'd have to
+          decide whether to stay - some mismatches are
+          real and changing teams is the honest move.
+
+        - "Did you ever consider just leaving?" -> Yes,
+          briefly. I gave it a quarter of trying because
+          team culture can shift when one person models
+          something different. If nothing had moved I'd
+          have asked for a transfer rather than become
+          a perpetually frustrated outlier.
+
+        - "How did you avoid moralizing?" -> By talking
+          about outcomes, not virtue. 'Pages are
+          concentrated' is observable. 'You should care
+          about testing' is preaching. Nobody changes
+          for the second framing.
+      common_mistakes: |
+        - Telling the team they're doing it wrong.
+        - Quitting silently without trying to shift the
+          dynamic.
+        - Moralizing in retros.
+        - No measurable outcome of your influence.
+        - Stories where you "tried to change the culture"
+          with no specifics.
+      tradeoffs: |
+        Amazon LPs: Insist on Highest Standards, Earn
+        Trust, Ownership (acted on a team-level problem).
+        Stripe: "extreme ownership" + "rigor". Atlassian:
+        "team-first".
+      related_concepts: [team-culture, leading-by-example, experiments-vs-values, on-call-load]
+    follow_ups:
+      - What if the team had rejected your experiment?
+      - Did you ever consider leaving instead?
+      - How did you avoid moralizing?
+      - What if your tech lead had pushed back?
+
+  - slug: motivated-team-during-death-march
+    title: Tell me about a time you kept a team motivated during a difficult crunch.
+    difficulty: medium
+    frequency: medium
+    tags: [leadership, pressure, motivation, senior-ic]
+    companies: [amazon, meta, stripe]
+    source_repo: cracking-coding-interview
+    source_url: https://www.crackingthecodinginterview.com/
+    source_section: "Cracking the Coding Interview - leadership behavioral prompts"
+    body: |
+      Tests whether you can lead through a hard period without
+      either denying the hardness or burning the team out.
+    answer:
+      hint: STAR. Show honest acknowledgment, scope cuts you fought for, small wins, and your protection of the team's recovery time after.
+      brief: |
+        Situation: My team had a hard regulatory deadline -
+        a compliance feature shipping or our company would
+        face fines. We were six weeks from a 12-week piece
+        of work when the deadline landed.
+
+        Task: I wasn't the manager but I was the most senior
+        IC. The manager asked me to drive day-to-day while
+        she negotiated scope upward.
+
+        Action: First, I named the situation in standup -
+        "this is going to be hard, here's what we're cutting,
+        here's what's not negotiable". Pretending it wasn't
+        crunch would have lost trust immediately. Second,
+        I worked with the manager to cut scope hard - two
+        of five sub-features deferred to a fast-follow,
+        with regulator acknowledgment. Third, I made the
+        daily rhythm sustainable: one shared standup, one
+        async update at end of day, no weekend work as a
+        rule (with one exception which I personally took
+        so nobody else had to). Fourth, I celebrated small
+        wins publicly - first feature merged, first
+        end-to-end test passing - because in crunch the
+        wins feel invisible. Fifth, I told the manager I
+        wanted protected recovery time for the team after
+        ship, and got commitment for two weeks of bug-bash
+        and chill before new feature work.
+
+        Result: We shipped on time at acceptable quality.
+        The recovery window held - no one left in the
+        quarter after, and the team reported in retro
+        that this crunch felt different from past ones.
+
+        Learning: Crunch is sometimes unavoidable; making
+        it honest and time-boxed is what makes it tolerable.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "What if you'd missed the deadline?" -> The
+          scope-cut option was always sitting there - we'd
+          have cut further. The fallback the manager had
+          negotiated was a 30-day extension at the cost
+          of a public commitment. Missing without telling
+          would have been catastrophic; missing with
+          notice was a controlled loss.
+
+        - "How did you handle the engineer who burned
+          out?" -> One of them visibly hit the wall in
+          week four. I took two of his tickets, told the
+          manager, and we gave him three days off mid-
+          crunch. The team covered. He came back and
+          finished strong. Letting him push through would
+          have cost more.
+
+        - "What if your manager had blocked the recovery
+          time?" -> I'd have made the case in writing and
+          escalated. Teams that crunch without recovery
+          attrit, and that's a cost the org pays whether
+          they see it or not.
+      common_mistakes: |
+        - "I worked weekends and so did the team" -
+          glorifying overwork is a red flag.
+        - Denying the crunch was hard - destroys trust.
+        - Not fighting for scope cuts - "we just had to
+          deliver everything".
+        - No recovery plan after - sets up attrition.
+        - Stories where the team shipped but quit in the
+          quarter after.
+      tradeoffs: |
+        Amazon LPs: Deliver Results, Earn Trust (named
+        the situation honestly), Hire and Develop (protected
+        recovery), Have Backbone (pushed scope cuts).
+        Stripe: "sustainable pace".
+      related_concepts: [crunch-management, scope-negotiation, recovery-time, burnout-prevention]
+    follow_ups:
+      - What if you'd missed the deadline?
+      - How did you handle the engineer who hit the wall?
+      - What if your manager had blocked recovery time?
+      - Have you ever led a crunch that ended badly?
+
+  - slug: led-postmortem
+    title: Tell me about a time you led a postmortem.
+    difficulty: medium
+    frequency: medium
+    tags: [leadership, incident, postmortem, senior-ic]
+    companies: [amazon, stripe, datadog]
+    source_repo: post-mortems
+    source_url: https://github.com/danluu/post-mortems
+    source_section: "danluu/post-mortems - public incident retros"
+    body: |
+      Tests whether you can run a blameless retro that produces
+      durable change, not just a doc nobody reads.
+    answer:
+      hint: STAR. Show the structure (timeline, contributing factors not root cause, action items with owners and dates), and the follow-through.
+      brief: |
+        Situation: We had a six-hour partial outage of our
+        webhook delivery service - about 12% of webhooks
+        delayed by more than an hour, affecting ~300
+        customer integrations.
+
+        Task: I was on-call when it happened and was asked
+        to lead the postmortem.
+
+        Action: I scheduled the meeting for 48 hours after
+        resolution - long enough for everyone to sleep,
+        short enough that memory was fresh. I sent a
+        pre-read with the timeline pulled from chat logs
+        and our incident bridge transcript so the meeting
+        wasn't about reconstructing facts. I framed the
+        meeting around contributing factors, not a single
+        root cause - in a complex system there's never just
+        one. We identified four: an unexpected downstream
+        retry storm, a config that hadn't been load-tested
+        at recent traffic levels, a missing alert on queue
+        depth, and a runbook that assumed a different topology
+        than we'd deployed. For each, I asked for an owner
+        and a date in the meeting, not as a follow-up. I
+        also explicitly named what went RIGHT - we mitigated
+        in under 15 minutes once the right person joined -
+        because postmortems that only catalog failures
+        teach the wrong lesson. I wrote the doc within
+        24 hours and tracked the action items in our
+        team's ticket system, reviewing in standup weekly.
+
+        Result: All four action items shipped within six
+        weeks. We had a near-miss of the same class four
+        months later that the new alert caught early. The
+        postmortem doc is referenced in our team's
+        onboarding.
+
+        Learning: Naming what went right is what makes
+        people willing to do another postmortem next time.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "What if someone wanted to assign blame?" -> I
+          would have redirected in the moment - 'let's
+          focus on the system that allowed this rather
+          than who pushed the button'. Most postmortems
+          go off the rails in the first five minutes;
+          the chair has to actively shape tone.
+
+        - "What if the action items had stalled?" -> They
+          almost did - one item slipped by three weeks
+          because the owner got pulled to a different
+          fire. I escalated to her manager calmly with
+          the postmortem doc - 'this is the commitment,
+          how do we land it?' It shipped two weeks later.
+
+        - "How did you handle the engineer whose change
+          contributed?" -> I talked to her privately
+          before the meeting and told her the postmortem
+          would not name her. She was anxious; that
+          conversation freed her to participate honestly.
+          The system that let her change cause an outage
+          was the topic, not her.
+      common_mistakes: |
+        - Naming a single root cause - real incidents
+          have contributing factors.
+        - Assigning blame to a person.
+        - Action items with no owner or date - they don't
+          ship.
+        - No follow-up tracking - postmortem becomes
+          theater.
+        - Skipping the "what went right" section - kills
+          team appetite for future postmortems.
+      tradeoffs: |
+        Amazon LPs: Ownership (drove follow-through),
+        Earn Trust (blameless framing), Insist on Highest
+        Standards (action items shipped), Dive Deep
+        (contributing factors not surface). Stripe: "rigor".
+        Datadog: "incident learning culture".
+      related_concepts: [blameless-postmortem, contributing-factors, action-item-tracking, incident-learning]
+    follow_ups:
+      - What if someone tried to assign blame?
+      - What if the action items stalled?
+      - How did you handle the engineer whose change contributed?
+      - Have you ever run a postmortem that didn't lead to change?
+
+  - slug: persuaded-leadership-to-invest
+    title: Tell me about a time you persuaded leadership to invest in something they were reluctant to fund.
+    difficulty: hard
+    frequency: medium
+    tags: [leadership, influence, senior-ic, business-case]
+    companies: [amazon, meta, stripe]
+    source_repo: pragmatic-engineer
+    source_url: https://blog.pragmaticengineer.com/
+    source_section: "The Pragmatic Engineer - making the case for tech investment"
+    body: |
+      Senior+. They want to see that you can make a business
+      case for engineering work and get the org to fund it.
+    answer:
+      hint: STAR. Quantify the cost of NOT doing it (incidents, velocity, attrition, revenue), propose a phased ask, name what you'd defer.
+      brief: |
+        Situation: Our test suite took 47 minutes to run.
+        Engineers were merging without waiting for it, which
+        caused two production incidents in a quarter.
+        Leadership had repeatedly deprioritized the rewrite
+        because "it's not feature work".
+
+        Task: I wanted three engineer-months for a focused
+        rewrite to bring it under 8 minutes.
+
+        Action: I built the business case in numbers, not
+        adjectives. I counted: engineers waiting on CI
+        across the team (~150 engineer-hours per month
+        lost), incidents traceable to skipped CI (two,
+        with rough customer-hours of impact), and recent
+        engineer-survey feedback citing CI as a top
+        frustration. I projected the savings at the new
+        target: ~120 engineer-hours per month recovered,
+        plus the incident-class eliminated. I presented
+        three options: full rewrite (3 months, full
+        benefit), parallel test runner (1 month, ~60% of
+        benefit), or accept status quo. I named what I
+        would defer to make space - one piece of
+        feature work moving back a quarter. I sent the
+        memo a week before the discussion so leadership
+        could read.
+
+        Result: They funded the parallel test runner first,
+        with the rewrite as a follow-on if the data held.
+        It did - we ran the full rewrite the next quarter
+        with explicit support. Suite is now 7 minutes.
+
+        Learning: Phased asks with measurable checkpoints
+        beat all-or-nothing requests when the audience is
+        skeptical.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "What if they had said no?" -> I had a smaller
+          fallback - one engineer for one month on the
+          worst offenders. Not the rewrite but enough to
+          claw back a meaningful share. Total-no asks
+          rarely happen if you've made a real case;
+          partial-yes is the more common outcome to
+          plan for.
+
+        - "How did you avoid framing this as a complaint
+          about leadership?" -> I made the framing
+          'here's a number we're losing every month' and
+          'here's an option to recover it'. The implicit
+          'why didn't we do this sooner' was for them to
+          ask themselves. Pointing it out would have made
+          the meeting about defensiveness.
+
+        - "What if your numbers had been wrong?" -> Two
+          of my numbers were conservative on purpose -
+          the engineer-hours-lost figure I rounded down.
+          If anything I expected to be pleasantly
+          surprised, not caught out. Conservative
+          estimates build credibility for next time.
+      common_mistakes: |
+        - Asking for the investment without quantifying
+          the cost of not doing it.
+        - All-or-nothing pitch with no phased fallback.
+        - Adjectives ("our CI is terrible") instead of
+          numbers.
+        - Not naming what you'd defer to make space -
+          looks like infinite-resource thinking.
+        - Framing as complaint about prior leadership
+          decisions.
+      tradeoffs: |
+        Amazon LPs: Think Big (long-term investment),
+        Frugality (phased ask), Are Right A Lot
+        (quantified case), Deliver Results. Stripe:
+        "rigor in writing".
+      related_concepts: [business-case, phased-investment, opportunity-cost, written-proposal]
+    follow_ups:
+      - What if leadership had said no?
+      - How did you avoid framing this as a complaint?
+      - What if your numbers had been wrong?
+      - Have you ever made a business case that didn't land?
+
+  - slug: took-responsibility-when-leading
+    title: Tell me about a time something on a project you led went wrong and you had to take responsibility.
+    difficulty: hard
+    frequency: high
+    tags: [leadership, accountability, ownership, senior-ic]
+    companies: [amazon, meta, stripe, google]
+    source_repo: amazon-lp
+    source_url: https://www.amazon.jobs/content/en/our-workplace/leadership-principles
+    source_section: "Amazon Leadership Principles - Ownership, Earn Trust"
+    body: |
+      The interviewer wants to see senior accountability - you
+      take responsibility publicly even when you could have
+      deflected, and the consequences land on you, not the team.
+    answer:
+      hint: STAR. Show the failure, your public acknowledgment, the protection of the team, and the structural change you drove.
+      brief: |
+        Situation: I led a six-month project to migrate our
+        payment ledger to a new schema. Two weeks after
+        launch we discovered an off-by-one in the migration
+        script had double-counted about 0.3% of historical
+        transactions, leading to overstated revenue in our
+        internal dashboards. No external impact, but finance
+        had used those numbers in a board readout.
+
+        Task: I had a choice - the engineer who wrote the
+        script could have taken the heat, or I could.
+
+        Action: I sent the incident comms with my own name
+        on it. The first line was 'I led this migration
+        and I missed this in review'. I did not name the
+        engineer who wrote the script - she'd flagged
+        uncertainty about that exact code path in a PR
+        comment that I'd waved through. I talked to her
+        privately first and told her I was taking the
+        public ownership; she should not feel exposed.
+        I wrote the postmortem the same week. The
+        contributing factors included: insufficient
+        validation of the migration against finance's
+        independent reconciliation, no canary for a 0.3%
+        class of records, and my own failure to dig into
+        the flagged code path. Action items: I personally
+        owned three of the five, including the
+        reconciliation harness that would have caught
+        this. I briefed finance leadership directly and
+        offered to present at their next ops review.
+
+        Result: The reconciliation harness has caught two
+        smaller issues since. The engineer who wrote the
+        script was promoted six months later - she told
+        me she'd been worried the incident would
+        permanently mark her, and the public framing
+        protected that. Finance trust held; they used
+        our numbers for the next board readout.
+
+        Learning: Public ownership at the leader level
+        protects the people you lead and lets the system
+        be the thing that gets fixed.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "Wasn't it her fault though?" -> She wrote code
+          that I reviewed and approved, on a project I
+          designed and led. In any system where one
+          engineer's mistake can ship to prod, the lead
+          owns the system that allowed it. Pointing at
+          the IC would have been technically defensible
+          and culturally toxic.
+
+        - "What if your manager had pushed for blame?" ->
+          I would have pushed back in writing with the
+          contributing-factors framing. Most managers
+          actually appreciate when a lead takes ownership
+          - it makes their job easier. If mine had
+          insisted on naming the IC I'd have stood by
+          the public framing and accepted any cost to
+          myself.
+
+        - "How did you avoid this becoming a martyr
+          story?" -> By focusing the postmortem and
+          comms on the system fixes, not on me. 'I
+          missed it' was one sentence. The next five
+          paragraphs were 'here's what we're changing'.
+          Self-flagellation reads as performance;
+          structural change reads as ownership.
+      common_mistakes: |
+        - Subtly shifting blame ("the engineer didn't
+          flag it" - actually she did).
+        - Performative self-blame with no structural
+          fix.
+        - Taking blame in public but trash-talking the
+          IC in private.
+        - No action items, just an apology.
+        - Stories where the IC paid the political cost
+          while the leader 'took responsibility' in
+          words only.
+      tradeoffs: |
+        Amazon LPs: Ownership (clearest possible signal),
+        Earn Trust (protected the team), Insist on
+        Highest Standards (structural fixes), Have
+        Backbone. Meta: "engineering excellence".
+      related_concepts: [public-ownership, blame-absorption, structural-fixes, leader-accountability]
+    follow_ups:
+      - Wasn't it actually her fault?
+      - What if your manager had pushed for blame?
+      - How did you avoid making this a martyr story?
+      - Have you ever taken responsibility for something you didn't actually own?

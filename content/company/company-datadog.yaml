@@ -1,0 +1,421 @@
+section: company
+topic:
+  slug: company-datadog
+  name: Datadog - Observability, Infra, Performance
+  description: Datadog's product-engineering craft loop, the take-home / pair-coding style, and the technical themes (time-series storage, agent-side collection, sampling, ingestion at scale) that recur in their backend interviews.
+  sort_order: 60
+
+resources:
+  - title: Datadog Engineering Blog
+    url: https://www.datadoghq.com/blog/engineering/
+    description: Datadog's engineering blog. Deep posts on time-series storage, agent architecture, querying Husky/Husky+, distributed tracing, and Kafka at scale.
+  - title: Datadog Interview Process
+    url: https://www.datadoghq.com/careers/interview-process/
+    description: Datadog's own description of the interview process for engineering roles.
+  - title: Datadog Blog (general)
+    url: https://www.datadoghq.com/blog/
+    description: General Datadog blog including product-engineering deep dives and customer stories.
+
+questions:
+  - slug: datadog-interview-style-overview
+    title: What's distinctive about Datadog interviews?
+    difficulty: medium
+    frequency: high
+    tags: [datadog, interview-style]
+    source_repo: datadog-blog
+    source_url: https://www.datadoghq.com/careers/interview-process/
+    source_section: Interview process
+    body: |
+      Datadog leans on pair-programming and extending
+      real code rather than abstract whiteboard
+      algorithms. What does their loop look like?
+    answer:
+      hint: Take-home or pair-coding on a small CLI/service; live coding to extend a real codebase; observability-flavored system design; ownership-heavy behavioral.
+      brief: |
+        Typical Datadog backend loop:
+
+        - Recruiter screen.
+        - Take-home OR pair-programming - build a small
+          CLI or service against a spec (e.g. parse a log
+          file, expose a metrics endpoint). Tests
+          real-world engineering: clean code, error
+          handling, tests, README.
+        - Live coding - extend a small existing codebase.
+          NOT pure LeetCode; tests reading-code skill
+          and incremental change discipline.
+        - System design - heavy on observability themes:
+          time-series storage, ingestion at scale,
+          sampling, querying.
+        - Behavioral - ownership, communication, how you
+          collaborate.
+
+        Language flexibility - they let you use the
+        language you'd use on the job (Go and Python are
+        common at Datadog).
+      common_mistakes: |
+        - Skipping tests/README on the take-home.
+        - Treating live coding like a whiteboard LeetCode
+          - they want production-style increments.
+        - Reaching for FAANG-style algorithm patterns when
+          observability domain knowledge matters more.
+      related_concepts: [take-home, pair-coding, codebase-extension, product-engineering]
+    follow_ups:
+      - Take-home or pair-coding - which is more common?
+      - How is the take-home actually graded?
+
+  - slug: datadog-engineering-culture
+    title: What is Datadog's engineering culture and what do interviewers reward?
+    difficulty: easy
+    frequency: high
+    tags: [datadog, culture]
+    source_repo: datadog-blog
+    source_url: https://www.datadoghq.com/blog/engineering/
+    source_section: Engineering culture themes
+    body: |
+      Datadog runs one of the highest-volume telemetry
+      pipelines in the industry but presents itself as a
+      product-engineering company. What cultural themes
+      come through and what should you signal?
+    answer:
+      hint: Product craftsmanship, real-world ops, polyglot stacks (Go/Python/Rust), deep observability domain knowledge.
+      brief: |
+        Recurring cultural themes from Datadog's
+        engineering blog and job posts:
+
+        - Product craftsmanship - small teams owning
+          features end-to-end (design, code, on-call).
+          The CLI/service take-home directly probes this.
+        - Operational rigor at extreme scale - they ingest
+          trillions of points/day; reliability under load
+          is daily life.
+        - Polyglot pragmatism - Go for high-throughput
+          services, Python for tooling and ML, Rust for
+          critical hot paths in the agent, Java/Scala in
+          legacy Kafka pipelines. They reward language
+          fluency over language loyalty.
+        - Domain depth - knowing how observability
+          actually works (metrics, traces, logs, profiles)
+          is a real differentiator.
+        - "Use Datadog" - engineers monitor their own
+          services with the product. Dogfooding is core
+          to the culture.
+
+        Interview signal: candidates who have actually
+        used Datadog (or Prometheus/Grafana/OpenTelemetry)
+        and can speak in concrete terms about cardinality,
+        retention, alerting, dashboards.
+      common_mistakes: |
+        - Treating observability as "logs and a dashboard"
+          without distinguishing metrics/traces/logs/profiles.
+        - Not knowing what cardinality means in this
+          context.
+        - No opinion on tradeoffs (sampling vs full data).
+      related_concepts: [product-engineering, dogfooding, polyglot, observability-domain]
+    follow_ups:
+      - Do they prefer Go or Python?
+      - How much does observability domain knowledge matter for the loop?
+
+  - slug: datadog-tech-time-series-storage
+    title: "Datadog system design - how would you build a time-series database for trillions of points per day?"
+    difficulty: hard
+    frequency: high
+    tags: [datadog, tech, system-design, tsdb]
+    source_repo: datadog-blog
+    source_url: https://www.datadoghq.com/blog/engineering/
+    source_section: Time-series storage architecture
+    related_to: ["system-design/database-sharding/sharding-strategies"]
+    body: |
+      Datadog stores petabytes of metrics. Walk through
+      the architecture of a TSDB: write path, read path,
+      compression, retention, sharding.
+    answer:
+      hint: Time-sharded LSM/columnar storage; per-(series-id, time-bucket) chunks; aggressive compression (Gorilla-style XOR + delta-of-delta); downsampling for retention.
+      brief: |
+        High-level shape:
+
+        - Series identity = (metric_name + tag_set) hashed
+          to a stable series_id. Cardinality (the count
+          of unique series) is the dominant cost driver.
+        - Write path: incoming points go through an
+          ingestion layer that resolves series_id, then
+          appended to a per-series, per-time-window chunk.
+        - Storage: chunks are written in columnar /
+          time-sharded form. Recent data lives in hot
+          storage; older data is rolled up (downsampled)
+          and moved to cheaper warm/cold storage.
+        - Compression: timestamps via delta-of-delta;
+          values via XOR (Gorilla-style). 10x+ compression
+          ratios are typical for well-behaved metrics.
+        - Read path: query specifies (metric, tag filter,
+          time range, aggregation). Planner picks the
+          right chunks per shard, runs the aggregation
+          in parallel, merges.
+        - Retention tiers: full resolution for N days,
+          5-minute rollups for M weeks, hourly for
+          archival.
+
+        Cardinality is the failure mode Datadog
+        interviewers will probe: one customer adding a
+        random uuid as a tag explodes series count and
+        costs orders of magnitude more.
+      common_mistakes: |
+        - Reaching for general-purpose OLTP (Postgres,
+          Cassandra) without addressing why time series
+          needs specialized storage.
+        - Ignoring cardinality.
+        - Forgetting downsampling / retention tiers.
+      tradeoffs: |
+        Hot/cold tiering trades read latency for cost.
+        Rolling up early loses fidelity but is necessary
+        at petabyte scale.
+      related_concepts: [tsdb, gorilla-compression, cardinality, downsampling, columnar]
+    follow_ups:
+      - What's the worst thing a customer can do to your write path?
+      - How does query latency scale with time range?
+
+  - slug: datadog-tech-agent-architecture
+    title: How is the Datadog agent architected and why does it matter for the interview?
+    difficulty: medium
+    frequency: medium
+    tags: [datadog, tech, agent]
+    source_repo: datadog-blog
+    source_url: https://www.datadoghq.com/blog/engineering/
+    source_section: Agent architecture
+    body: |
+      The Datadog agent runs on every customer host,
+      collects metrics/logs/traces, and ships them
+      home. Interviewers want to see that you understand
+      the constraints on agent-side software.
+    answer:
+      hint: Tiny footprint, never block the customer's app, batch + buffer + drop intelligently, secure by default.
+      brief: |
+        Constraints unique to agent-side software:
+
+        - Resource budget - the agent runs on customer
+          servers; CPU and memory overhead must be tiny
+          (single-digit % CPU, ~hundreds of MB RAM at
+          most). Big GC pauses are unacceptable.
+        - Never harm the host - if Datadog's backend is
+          down or slow, the agent must not OOM, fill disk,
+          or block the customer's actual workload. Bounded
+          buffers with drop policies.
+        - Batched + compressed shipping - many small
+          points become big batches over short intervals.
+        - Multi-language instrumentation - libraries in
+          Python/Go/Java/Ruby/Node/.NET/etc., each with
+          its own quirks.
+        - Security - the agent reads sensitive host data
+          and ships it cross-network; must verify TLS,
+          rotate keys, scrub secrets.
+        - Self-healing - the agent must update itself
+          without taking down the host's monitoring.
+
+        Datadog ships much of the hot path of the agent
+        in Rust now for performance and memory-safety.
+
+        Interview signal: candidates who think about
+        what happens when the backend is unreachable
+        (do points get dropped? buffered? for how long?
+        which policy is correct?).
+      common_mistakes: |
+        - Assuming infinite buffering ("just queue them").
+        - Not thinking about the agent's effect on the
+          host's other processes.
+      related_concepts: [agent, bounded-buffers, drop-policy, dogstatsd, rust]
+    follow_ups:
+      - What does the agent do when the backend is unreachable?
+      - How does the agent self-update without losing data?
+
+  - slug: datadog-tech-sampling
+    title: How do you design a trace sampling strategy for a high-volume distributed-tracing system?
+    difficulty: medium
+    frequency: medium
+    tags: [datadog, tech, tracing, sampling]
+    source_repo: datadog-blog
+    source_url: https://www.datadoghq.com/blog/engineering/
+    source_section: Distributed tracing and sampling
+    body: |
+      Datadog cannot store every trace from every request
+      across its customer base; storage and cost would
+      explode. How do you sample without losing the
+      important traces (errors, slow requests, rare paths)?
+    answer:
+      hint: Head-based sampling for predictable cost; tail-based sampling for "keep the interesting ones"; per-service rates; force-keep on errors/slow spans.
+      brief: |
+        Sampling design choices:
+
+        - Head-based sampling - the first service in the
+          trace decides keep/drop with a probability;
+          decision propagates via trace context. Pros:
+          cheap, predictable cost. Cons: you cannot make
+          the keep decision based on whether the trace
+          ended up being interesting.
+        - Tail-based sampling - buffer all spans of a
+          trace until it completes, THEN decide based on
+          features (had an error? exceeded a latency
+          threshold? hit a rare endpoint?). Pros: keeps
+          the interesting traces. Cons: needs buffering
+          memory proportional to in-flight traces and
+          slow-trace tolerance.
+        - Hybrid: head-based at very low rate for
+          baseline + tail-based force-keep for errors and
+          high-latency traces.
+        - Per-service / per-endpoint rates - higher rate
+          on rare or critical paths.
+        - Adaptive sampling - reduce rate when ingest
+          backs up; raise when there's headroom.
+
+        The signal Datadog wants: you understand the
+        tradeoff between "keep the boring 99%" and
+        "make sure you have the rare important trace."
+      tradeoffs: |
+        Tail-based gives better trace quality at the cost
+        of more memory and added latency before the
+        decision. Head-based is cheaper but blind to
+        outcomes.
+      related_concepts: [head-sampling, tail-sampling, adaptive-sampling, trace-context]
+    follow_ups:
+      - Where would you do tail-based sampling - agent, collector or backend?
+      - How do you guarantee you never drop an error trace?
+
+  - slug: datadog-behavioral-ownership
+    title: "Datadog behavioral - tell me about a service you owned end-to-end."
+    difficulty: medium
+    frequency: high
+    tags: [datadog, behavioral, ownership]
+    source_repo: datadog-blog
+    source_url: https://www.datadoghq.com/careers/interview-process/
+    source_section: Behavioral signals
+    body: |
+      Datadog's small-team culture means engineers own
+      services through design, code, deploy and on-call.
+      They probe this directly in behavioral.
+    answer:
+      hint: A real service you owned - design through prod incidents - with specific operational details.
+      brief: |
+        Strong STAR:
+
+        - S: a specific service you owned (not "I worked
+          on the platform team").
+        - T: your role - did you design it? Build it from
+          scratch? Inherit it and stabilize it?
+        - A: the operational details - SLOs you set,
+          on-call you carried, dashboards/alerts you
+          built, incidents you ran.
+        - R: measurable outcome (uptime, latency,
+          incident reduction, cost) AND what you
+          structurally improved.
+
+        Datadog particularly likes:
+        - You instrumented your own service with metrics,
+          traces, logs (and yes, dogfooded if relevant).
+        - You ran your own on-call.
+        - You did blameless postmortems and changed
+          something structural after each.
+      common_mistakes: |
+        - "We had an SRE team" - shows you didn't own
+          operations.
+        - No incident stories.
+        - No metrics.
+      related_concepts: [ownership, on-call, slos, postmortems, instrumentation]
+    follow_ups:
+      - What was your most painful incident on this service?
+      - How did you decide what to alert on?
+
+  - slug: datadog-behavioral-communication
+    title: "Datadog behavioral - tell me about a time you had to explain a complex technical issue to a non-engineer."
+    difficulty: medium
+    frequency: medium
+    tags: [datadog, behavioral, communication]
+    source_repo: datadog-blog
+    source_url: https://www.datadoghq.com/careers/interview-process/
+    source_section: Communication signals
+    body: |
+      Datadog engineers regularly talk to customers,
+      sales, and executives about incidents and feature
+      decisions. Communication clarity is a real
+      hiring signal.
+    answer:
+      hint: Real situation, the audience constraint, the analogy/framing you chose, the outcome.
+      brief: |
+        Pattern:
+
+        - The audience - customer, exec, sales engineer.
+        - The technical thing - a real complex issue
+          (cardinality blow-up, regional outage,
+          performance regression).
+        - The translation - the framing/analogy you used.
+        - The check - how you knew they actually
+          understood.
+        - The outcome - the decision they made or
+          action they took.
+
+        Signal Datadog wants: you can compress a
+        technical story without losing the load-bearing
+        details, and you check for understanding rather
+        than monologuing.
+      common_mistakes: |
+        - "I just simplified it" - too vague.
+        - Bad analogies that you keep insisting on.
+      related_concepts: [executive-communication, analogies, audience-awareness]
+    follow_ups:
+      - How did you know they understood?
+      - Did the explanation change the outcome?
+
+  - slug: datadog-curveball-cardinality-explosion
+    title: "Datadog curveball - a customer just deployed a change and our ingest is on fire. What do you do?"
+    difficulty: hard
+    frequency: medium
+    tags: [datadog, tech, surprise, incident]
+    source_repo: datadog-blog
+    source_url: https://www.datadoghq.com/blog/engineering/
+    source_section: Cardinality and tenant isolation
+    body: |
+      A signature Datadog-style scenario. One customer's
+      mistake (often a high-cardinality tag) can blow
+      up shared infrastructure. They want to see how you
+      reason about multi-tenant ops.
+    answer:
+      hint: Identify the source, isolate the tenant FAST, then root cause; multi-tenant systems need per-tenant quotas and a kill switch by design.
+      brief: |
+        Immediate playbook:
+
+        1. Confirm the symptom - ingest queue lag,
+           shard CPU, write rejection rate? Look at the
+           per-tenant breakdown to find the source
+           (cardinality dashboards exist for this reason).
+        2. Mitigate - throttle the offending tenant
+           (per-tenant rate limit), drop the offending
+           series (per-series circuit breaker), or
+           reject ingest from that customer entirely if
+           the system is about to fail for everyone
+           else.
+        3. Communicate - reach out to the customer with
+           specifics: "the tag X has Y unique values
+           today vs Z yesterday; here's the limit; here's
+           how to fix."
+        4. Root cause - was it a code change that added
+           a uuid as a tag? A misconfigured library?
+        5. Structural fix - lower the per-tenant limit?
+           Add alerting on cardinality growth rate? Make
+           the dashboard self-serve so customers see
+           this themselves?
+
+        Datadog interviewers reward candidates who say:
+        - You isolate the noisy tenant before fully
+          understanding the cause - protect the other
+          customers first.
+        - Multi-tenant systems must have per-tenant
+          quotas, kill switches and customer-visible
+          dashboards from day one.
+        - Postmortem includes a customer-facing
+          communication, not just an internal one.
+      common_mistakes: |
+        - Trying to root-cause before isolating - other
+          customers keep suffering.
+        - No per-tenant levers - can only shut down the
+          whole pipeline.
+      related_concepts: [multi-tenancy, per-tenant-quota, cardinality, circuit-breaker, customer-comms]
+    follow_ups:
+      - How would you build per-tenant quotas in?
+      - How do you avoid this in the first place?

@@ -1,0 +1,600 @@
+section: system-design
+topic:
+  slug: idempotency
+  name: Idempotency in Distributed Systems
+  description: How to make API operations safe to retry. Stripe and AWS patterns, atomic storage with side effects, token format, retention, common failure modes.
+  sort_order: 90
+
+resources:
+  - title: "Stripe API - Idempotent Requests"
+    url: https://docs.stripe.com/api/idempotent_requests
+    description: Stripe's Idempotency-Key header, retention, validation behavior
+  - title: "AWS Builders Library - Making retries safe with idempotent APIs"
+    url: https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/
+    description: AWS's pattern for atomic storage + side effects, parameter validation, late-arriving requests
+
+questions:
+  - slug: stripe-idempotency-key-header
+    title: How does the Stripe Idempotency-Key header work?
+    difficulty: medium
+    frequency: high
+    tags: [idempotency, stripe, api-design]
+    source_repo: stripe-docs
+    source_url: https://docs.stripe.com/api/idempotent_requests
+    source_section: "Idempotent Requests - Stripe API documentation"
+    body: |
+      Stripe's Idempotency-Key is the canonical example of API
+      idempotency. Walk through how it works on the wire, what the
+      client and server each do, and what it protects against.
+    answer:
+      hint: Client sends a UUID per logical operation. Server stores result against that key for 24h. Retries return the stored result.
+      brief: |
+        Per Stripe's docs: "Stripe's idempotency works by saving
+        the resulting status code and body of the first request
+        made for any given idempotency key, regardless of whether
+        it succeeds or fails. Subsequent requests with the same
+        key return the same result, including 500 errors."
+
+        On the wire:
+        - Client sends `Idempotency-Key: <unique-string>` HTTP
+          header on any POST request.
+        - Server processes the request, records (key -> response).
+        - On a retry with the same key, server returns the
+          recorded response without re-executing.
+
+        Lifecycle:
+        - Keys are retained "at least 24 hours" before automatic
+          cleanup.
+        - After cleanup, the same key triggers a NEW request.
+        - "All POST requests accept idempotency keys."
+        - GETs and DELETEs are idempotent by HTTP semantics
+          already; sending the header has no effect.
+
+        Format: Stripe recommends "V4 UUIDs, or another random
+        string with enough entropy to avoid collisions." Up to
+        255 characters. Don't use email or PII as the key.
+      deep: |
+        Why store the response (not just "seen this key"):
+
+        A retry happens when the client is unsure whether the
+        first request succeeded. The retry needs the SAME
+        response the original would have given - 200 with the
+        same charge ID, or 400 with the same validation error,
+        or 500 with the same failure. Anything else and the
+        client's retry logic is broken.
+
+        Why keep the key for 24h+:
+        - Retries can happen far after the original (mobile
+          client offline, queued request, redrive job).
+        - Less than 24h risks a "successful charge looks new on
+          retry" double-charge bug.
+
+        Subtle: Stripe says results are saved "only after the
+        execution of an endpoint begins. If incoming parameters
+        fail validation, or the request conflicts with another
+        request that's executing concurrently, we don't save the
+        idempotent result." So validation-failed requests can
+        be retried with the same key and succeed if the client
+        fixes the input.
+
+        Practical client design:
+        - Generate ONE idempotency key per LOGICAL OPERATION
+          (not per HTTP request). Reuse across retries of the
+          same logical operation.
+        - Persist the key in your local DB before the first
+          attempt so retries from a different process can find
+          it.
+        - Set a reasonable backoff between retries.
+      common_mistakes: |
+        Stripe-specific mistakes:
+        - Generating a fresh key on every retry - defeats the
+          point.
+        - Putting the user's email as the key - sensitive data,
+          and if a different user calls the same op the keys
+          collide.
+        - Trying to use the key for GET requests - ignored.
+        - Reusing a key beyond 24h - falls through to a new
+          execution.
+      tradeoffs: |
+        Stripe's choice to store the EXACT response means even
+        500 errors are sticky for 24h. Tradeoff:
+        - Good: retries are deterministic, no double-charge.
+        - Surprising: if the original 500 was transient (e.g.,
+          downstream blip), the retry STILL returns 500 because
+          that's the stored response. Workaround: wait for the
+          24h window, or use a fresh key for a new attempt
+          (but then you risk re-executing).
+      related_concepts: [idempotency-key, retry, exponential-backoff, http-semantics]
+    follow_ups:
+      - What happens if I send the same key with different parameters?
+      - Why store the response even for failures?
+      - What's the right retry strategy on the client side?
+
+  - slug: stripe-same-key-different-body
+    title: What does Stripe do if you reuse an Idempotency-Key with a DIFFERENT request body?
+    difficulty: medium
+    frequency: medium
+    tags: [idempotency, validation, stripe]
+    source_repo: stripe-docs
+    source_url: https://docs.stripe.com/api/idempotent_requests
+    source_section: "Idempotent Requests - parameter validation"
+    body: |
+      Stripe stores the original request alongside the response
+      for each idempotency key. What happens if you reuse a key
+      with different parameters?
+    answer:
+      hint: They error to protect you from accidental misuse.
+      brief: |
+        Per Stripe's docs: "The idempotency layer compares
+        incoming parameters to those of the original request and
+        errors if they're not the same to prevent accidental
+        misuse."
+
+        Concretely: if you POST a charge with key K and amount
+        $100, then later POST with key K and amount $200, the
+        second call fails with an idempotency error rather than
+        creating a $200 charge or returning the cached $100
+        response.
+
+        This is a safety guarantee, not a feature. Without it,
+        a client bug that reused keys could silently
+        double-charge in one direction and silently no-op in
+        the other.
+      deep: |
+        AWS makes the same choice per their builders-library
+        article: "it is safest to assume that the customer
+        intended a different outcome... we return a validation
+        error indicating a parameter mismatch between idempotent
+        requests."
+
+        Why this is the right default:
+
+        - If the client INTENDED the same operation: they
+          should have sent the same body. A mismatch is a bug.
+        - If the client INTENDED a different operation: they
+          should have used a different key. Returning the
+          cached response would be wrong.
+
+        Either way, erroring out fast surfaces the bug
+        immediately. Silent success or silent caching both
+        produce subtle bugs that show up later as customer
+        complaints.
+
+        Implementation: the service stores either the request
+        body or a hash of the request alongside the
+        idempotency record. On retry, compare. If different,
+        return a clear error like 409 Conflict with a body
+        explaining the parameter mismatch.
+
+        Client coping strategies:
+        - Don't reuse keys for genuinely different operations.
+        - If you need to "update" semantics, use PUT (which
+          has its own idempotency semantics) or use a new key.
+        - Log the request body alongside the key in your
+          client so you can diagnose mismatches.
+      common_mistakes: |
+        Mistakes that trigger the mismatch error:
+        - Persistent key but a parameter the client recalculated
+          (e.g., `amount` rounded differently on retry).
+        - Floating-point amounts not bit-exact between retries.
+        - Key reused across a code refactor that changed which
+          fields are sent.
+      tradeoffs: |
+        Strict matching vs lenient matching:
+        - Strict (Stripe / AWS): any mismatch errors. Safer.
+        - Lenient (some services): match on a subset of fields.
+          Risk: client bug not surfaced.
+
+        Default to strict unless you have a specific reason.
+      related_concepts: [request-hash, conflict, parameter-validation]
+    follow_ups:
+      - What HTTP status code should the mismatch return?
+      - Should the comparison be on raw body or normalized?
+      - What if the client legitimately needs to retry with corrected parameters?
+
+  - slug: aws-atomic-storage-pattern
+    title: AWS recommends storing the idempotency token "atomically with the mutating operation". What does that mean and why?
+    difficulty: hard
+    frequency: high
+    tags: [idempotency, aws, atomic, transaction]
+    source_repo: aws-builders-library
+    source_url: https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/
+    source_section: "Making retries safe with idempotent APIs - atomic storage"
+    body: |
+      AWS's idempotency article emphasizes that the idempotency
+      token must be persisted ATOMICALLY with the side effect.
+      What does this mean? Why is it the critical correctness
+      property?
+    answer:
+      hint: "Two failure cases to prevent: token stored but side effect didn't run (false 'already done'), and side effect ran but token didn't store (next retry double-charges)."
+      brief: |
+        AWS's article states: "the process that combines
+        recording the idempotent token and all mutating
+        operations related to servicing the request must meet
+        the properties for an atomic, consistent, isolated, and
+        durable (ACID) operation."
+
+        The two failure modes to prevent:
+
+        1. **Token saved, work not done**: a retry sees the
+           token and returns "already done" - but it wasn't.
+           Customer charged 0 times for an op they think
+           succeeded.
+
+        2. **Work done, token not saved**: a retry doesn't see
+           the token and DOES the work again. Customer charged
+           twice.
+
+        Both are catastrophic in different ways. ACID atomicity
+        between (a) recording the token and (b) doing the work
+        prevents both.
+
+        Implementation: a single DB transaction that both
+        INSERTs the idempotency record (with UNIQUE constraint
+        on the token) and commits the business state change.
+        If either fails, both roll back.
+      deep: |
+        How to achieve atomicity when the side effect is OUTSIDE
+        your DB:
+
+        Hard case - side effect is calling a payment processor:
+
+        1. **Pre-claim pattern**: BEGIN TX, INSERT idempotency
+           record with status='pending', COMMIT. Then call
+           processor with the idempotency key (so the
+           PROCESSOR also dedups). Then BEGIN TX, UPDATE
+           record with status='succeeded' + response, COMMIT.
+
+        2. The CRITICAL trick: the processor's idempotency
+           contract bridges the atomicity gap. Even if your
+           UPDATE fails after the charge succeeds, a retry
+           calls the processor with the same key, which
+           returns the SAME charge ID without double-charging.
+
+        3. Recovery: a reconciliation job finds 'pending'
+           records older than some threshold and queries the
+           processor to determine actual state, then updates.
+
+        Without processor idempotency: you're stuck. You can't
+        truly achieve cross-system atomicity without
+        cooperation from both sides.
+
+        For pure-DB side effects (no external call): a single
+        transaction with the INSERT and the UPDATE is enough.
+
+        For Kafka publish + DB write: use the transactional
+        outbox pattern - the DB transaction also inserts a
+        row into an "outbox" table, and a separate process
+        publishes from that table to Kafka. The publish is
+        idempotent (won't republish the same outbox row).
+      common_mistakes: |
+        Anti-patterns that violate atomicity:
+
+        - Check-then-act: "if not seen, do work, then save
+          token". Race condition: two concurrent retries both
+          see "not seen", both do the work.
+
+        - Save token after side effect succeeds: between the
+          side effect and the save, a crash leaves the token
+          unsaved. Retry double-charges.
+
+        - Save token before side effect: a crash between save
+          and side effect leaves the token saying "done" when
+          the work never happened. Customer SLA bug.
+
+        - Using a non-ACID store for tokens (e.g., Redis
+          without persistence): Redis crash loses recent
+          tokens, retries replay.
+      tradeoffs: |
+        For systems that can't afford true atomicity, the
+        pragmatic fallback is:
+        - Best-effort token storage.
+        - Idempotent downstream (processor, etc.) as the
+          ultimate safety net.
+        - Reconciliation job to catch and fix divergences.
+
+        Real payment systems usually have all three.
+      related_concepts: [acid, transactional-outbox, reconciliation, exactly-once]
+    follow_ups:
+      - How does the transactional outbox pattern relate?
+      - What's a reconciliation job and when is it required?
+      - Why can't you achieve true atomicity across two systems?
+
+  - slug: idempotency-token-format
+    title: How should you generate idempotency tokens? Why not derive them from request content?
+    difficulty: medium
+    frequency: medium
+    tags: [idempotency, token, uuid]
+    source_repo: aws-builders-library
+    source_url: https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/
+    source_section: "Caller-provided client request identifier"
+    body: |
+      Both Stripe and AWS recommend client-generated random tokens
+      (UUIDv4). Why not derive the token from the request body
+      (hash)?
+    answer:
+      hint: Identical requests aren't always duplicate intent. A user might genuinely want to charge $10 twice in a row.
+      brief: |
+        AWS's article rejects derived tokens: "At Amazon, our
+        preferred approach is to incorporate a unique
+        caller-provided client request identifier into our API
+        contract." They specifically warn that derived tokens
+        fail "for legitimate multi-creation scenarios."
+
+        Why a random token is better than a content hash:
+
+        - **Content hash assumes "same request = duplicate"**.
+          But a user might genuinely want to send "$10 to Alice"
+          TWICE. With a content hash, the second send silently
+          no-ops. Bug.
+
+        - **Random token = explicit intent marker**. The CLIENT
+          says "this is the same logical op as before" by
+          reusing the token, or "this is a new op" by
+          generating a fresh one. The decision is in the
+          client's hands where it belongs.
+
+        Stripe's recommendation: "V4 UUIDs, or another random
+        string with enough entropy to avoid collisions."
+        Up to 255 chars. Don't put PII in the token (it ends
+        up in logs and access controls).
+      deep: |
+        Where to generate the token in the client stack:
+
+        - **At the boundary of the logical operation**, not at
+          the HTTP layer. If the user clicks "Submit Payment",
+          generate the token there. Every HTTP retry from any
+          layer uses that same token.
+
+        - **Persist before the first attempt** so that crashes
+          / process restarts can recover with the same token.
+          A token in memory only is lost on crash.
+
+        - **Include in the operation's audit trail** so support
+          can correlate retries to the same logical op.
+
+        Token entropy:
+        - UUIDv4 has 122 bits of randomness. Collision
+          probability is negligible.
+        - 32 random alphanumeric characters (~190 bits): also
+          fine.
+        - Sequential IDs from a counter: works only if the
+          counter is GLOBAL (across all clients) which is
+          hard to coordinate.
+
+        What NOT to use:
+        - Timestamps alone (collision risk if two ops in
+          same millisecond).
+        - User ID + operation type (collision when the same
+          user does the same op twice).
+        - Email (PII + collision).
+
+        Length and storage:
+        - Stripe accepts up to 255 chars; most systems do
+          something similar.
+        - Server-side storage: token + response + timestamp,
+          indexed on token. UUIDs serialize to 36-char
+          strings or 16-byte binary.
+      common_mistakes: |
+        Token generation mistakes:
+        - Generating in the HTTP retry loop (each retry gets
+          a NEW token, defeats the point).
+        - Using the same token across DIFFERENT operations
+          (now the second op silently no-ops with the first's
+          response).
+        - Storing the token only in memory (lost on crash).
+        - Hashing the request body and calling it
+          idempotency (the AWS-warned-against pattern).
+      tradeoffs: |
+        Derived (hash-based) tokens are tempting because
+        clients don't need to track state. But they only work
+        if "same request = same intent" is ALWAYS true, which
+        is rarely true for mutations.
+
+        Random + persisted is the safe default.
+      related_concepts: [uuid, request-id, audit-trail]
+    follow_ups:
+      - What if the client can't persist the token (true stateless client)?
+      - How do you generate tokens across multiple devices for the same user?
+      - What's the right length / entropy for tokens?
+
+  - slug: idempotency-retention-period
+    title: How long should you keep idempotency records?
+    difficulty: medium
+    frequency: medium
+    tags: [idempotency, retention, ttl]
+    source_repo: stripe-docs
+    source_url: https://docs.stripe.com/api/idempotent_requests
+    source_section: "Idempotency-Key retention"
+    body: |
+      You don't keep idempotency records forever. What's the right
+      retention period and what tradeoffs does it represent?
+    answer:
+      hint: At least as long as a client might reasonably retry. Stripe says 24h+; AWS varies by resource type.
+      brief: |
+        Per Stripe: "You can remove keys from the system
+        automatically after they're at least 24 hours old."
+        After cleanup, a reused key triggers a new request.
+
+        Per AWS: "it works to limit the time period to the
+        lifetime of the resource, plus an interval after which
+        it is reasonable to assume that any late arriving
+        requests would either have arrived or would no longer
+        be valid."
+
+        Tradeoff:
+        - **Too short**: legitimate slow retries (offline
+          mobile, queued jobs) miss the window and trigger
+          new executions. Possible duplicates.
+        - **Too long**: storage cost grows. Records pile up
+          for tokens that will never retry.
+
+        Practical defaults:
+        - Synchronous APIs (Stripe-style): 24-48h.
+        - Async / batch systems: 7-30 days.
+        - Long-running workflows: lifetime of the workflow +
+          buffer.
+      deep: |
+        Why 24h is the typical floor:
+
+        - A user starting an operation on mobile that loses
+          connectivity might retry hours later from a different
+          network.
+        - A scheduled job that crashed and is restarted next
+          run could retry up to its full schedule interval
+          (often hourly or daily).
+        - 24h covers most realistic retry windows for
+          interactive APIs.
+
+        Why short retention is risky:
+
+        - Token cleanup before retry = retry doesn't dedup =
+          duplicate side effect.
+        - At payment scale, even a 0.01% double-charge rate is
+          a real money loss + customer trust hit.
+
+        Storage implications:
+
+        - 1M requests/day × 30 days × ~500 bytes per record
+          = ~15GB. Cheap for any modern DB.
+        - Index on (token, expiry) for both lookup and cleanup.
+        - Background job deletes expired records.
+
+        Late arrivals beyond retention:
+
+        - Best-effort: the retry triggers a new execution.
+          IF the original side effect was naturally idempotent
+          (e.g., overwriting state with the same value), no
+          harm.
+        - For unnatural-idempotent ops (money movement): this
+          is the duplicate-charge bug. Mitigated by passing the
+          token to the downstream processor, which has its own
+          idempotency window.
+      common_mistakes: |
+        Retention mistakes:
+        - 1-hour retention with overnight retries -> dupes.
+        - No retention limit -> unbounded growth.
+        - Cleanup that doesn't actually delete (just marks
+          inactive) -> storage cost without dedup benefit.
+        - Different retention across replicas/regions ->
+          subtle dedup gaps when failover.
+      tradeoffs: |
+        Multi-layer defense:
+        - Your service: 24h+ idempotency window.
+        - Downstream processor (Stripe, AWS): another 24h
+          window with the SAME token passed through.
+        - Reconciliation job: catches any divergences across
+          longer windows.
+
+        This belt-and-suspenders model is standard for
+        payment-class workloads.
+      related_concepts: [ttl, retention, cleanup, reconciliation]
+    follow_ups:
+      - What if a retry arrives 25 hours after the original?
+      - How would you size storage for idempotency records?
+      - When would you need longer retention than 24h?
+
+  - slug: idempotency-common-failure-modes
+    title: What are common failure modes when implementing idempotency wrong?
+    difficulty: hard
+    frequency: medium
+    tags: [idempotency, failure-modes, debugging]
+    source_repo: aws-builders-library
+    source_url: https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/
+    source_section: "Common failure modes - non-semantic responses, late-arriving requests, derived tokens"
+    body: |
+      List the common bugs that come from naive idempotency
+      implementations, per the AWS Builders Library article.
+    answer:
+      hint: Non-semantic responses, late-arriving requests confusing retries, derived tokens, missing atomicity.
+      brief: |
+        AWS calls out these specific failure modes:
+
+        1. **Non-semantic responses**: returning a generic
+           "ResourceAlreadyExists" instead of the ORIGINAL
+           response on retry. Client can't tell if the retry
+           dedup worked or if it was a different operation.
+           Always return the SAME response as the first call.
+
+        2. **Late-arriving requests beyond retention**: a
+           retry after the token expired re-executes the
+           work. The article notes that for some resources,
+           you need historical knowledge that outlives the
+           token retention.
+
+        3. **Derived (hash-based) tokens**: incorrectly
+           assumes "identical parameters = duplicate intent".
+           Fails for legitimate multi-creation use cases.
+
+        4. **Non-atomic token/work storage**: see the
+           atomicity question above - the bug class that
+           causes either silent no-ops or double-execution.
+      deep: |
+        Additional failure modes seen in practice (beyond the
+        AWS article):
+
+        - **Token never passed downstream**: your service
+          dedups but the processor doesn't, so a retry of your
+          internal call re-fires the external side effect.
+
+        - **Token storage inconsistent with side-effect
+          storage**: token in Redis, side effect in Postgres,
+          and they can diverge.
+
+        - **Per-instance token cache without distributed
+          coordination**: two instances of your service
+          process the same retry as new requests.
+
+        - **Token visibility doesn't span retries from
+          different clients**: e.g., mobile client retries
+          from a different IP after token TTL on a per-IP
+          cache.
+
+        - **Response cached but request side effect changed
+          underneath**: the cached response no longer matches
+          current state. Client thinks "I created order
+          #123" but order #123 has since been canceled.
+
+        - **Race on first execution**: two concurrent requests
+          with the same token both see "no record" and both
+          start executing.
+
+        Detection:
+        - Monitor "duplicate detected" rate. Healthy systems
+          have a small constant rate from real client retries.
+          Sudden spikes indicate client bugs.
+        - Monitor "token mismatch" rate. Indicates clients
+          reusing tokens incorrectly.
+        - Reconciliation jobs that compare your records to
+          downstream records.
+      common_mistakes: |
+        Top sources of idempotency bugs in production:
+
+        - Skipping the atomicity discipline because "we use a
+          Redis lock" - Redis isn't durable enough for
+          payment-class systems.
+
+        - Storing only "saw token" without the response - on
+          retry, can't return the right body.
+
+        - Mixing "operation idempotency" (this op once) with
+          "API idempotency" (this HTTP call once) - they're
+          different scopes.
+
+        - Forgetting to test the retry path. Most idempotency
+          bugs hide because retries are rare.
+      tradeoffs: |
+        Building strong idempotency requires:
+        - Token storage with ACID guarantees.
+        - Atomic save with side effect.
+        - Token propagation downstream.
+        - Reconciliation as a safety net.
+        - Monitoring for anomalies.
+
+        Half-measures are worse than none - they create false
+        confidence.
+      related_concepts: [transactional-outbox, reconciliation, monitoring, postmortem]
+    follow_ups:
+      - How would you test idempotency in CI?
+      - What metrics would you monitor for idempotency health?
+      - How do you handle "the token retention expired" gracefully?

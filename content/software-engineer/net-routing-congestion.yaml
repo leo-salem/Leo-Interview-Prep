@@ -1,0 +1,337 @@
+section: software-engineer
+topic:
+  slug: net-routing-congestion
+  name: Networks - Routing & Congestion
+  description: BGP, NAT, TCP congestion control (slow start, CUBIC, BBR), MTU and fragmentation.
+  sort_order: 80
+
+resources:
+  - title: "Border Gateway Protocol - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Border_Gateway_Protocol
+    description: Path-vector inter-AS routing, eBGP/iBGP, route advertisements, security.
+  - title: "Network Address Translation - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Network_address_translation
+    description: NAT types, port translation, peer-to-peer limitations, traversal.
+  - title: "TCP Congestion Control - Wikipedia"
+    url: https://en.wikipedia.org/wiki/TCP_congestion_control
+    description: Slow start, congestion avoidance, fast retransmit, CUBIC, BBR.
+  - title: "Maximum Transmission Unit - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Maximum_transmission_unit
+    description: MTU, fragmentation, Path MTU Discovery.
+
+questions:
+  - slug: bgp-basics
+    title: What is BGP and what role does it play on the internet?
+    difficulty: medium
+    frequency: medium
+    tags: [bgp, routing, internet]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Border_Gateway_Protocol
+    source_section: "Overview"
+    body: |
+      News headlines mention "a BGP misconfiguration took down Facebook."
+      Explain what BGP is, who runs it, and why a misconfiguration can
+      affect millions of users.
+    answer:
+      hint: Path-vector protocol that propagates routes between autonomous systems; the glue of the internet's backbone.
+      brief: |
+        BGP is the protocol that exchanges routing information between
+        autonomous systems (ASes) — the large networks run by ISPs,
+        cloud providers, and major enterprises, each identified by an
+        AS number. It is a path-vector protocol: each advertisement
+        carries the full sequence of ASes a route traverses, which lets
+        routers detect loops and apply policy.
+
+        Every router that needs to send packets toward an external
+        network learns from BGP which neighbors advertise paths to the
+        destination prefix, then picks one based on policy (preferring
+        shorter AS-paths, contractual cost, etc.).
+
+        **eBGP** runs between routers in different ASes; **iBGP** runs
+        between routers inside one AS to share externally learned
+        routes. BGP runs over TCP port 179.
+
+        Misconfigurations propagate fast: if an AS withdraws its
+        prefixes from BGP, peers worldwide stop announcing routes to
+        it and the network becomes unreachable, even though the
+        servers themselves are healthy.
+      tradeoffs: |
+        BGP is policy-rich and loop-free but slow to converge after
+        major topology changes, and historically not cryptographically
+        authenticated.
+      related_concepts: [as-number, ibgp, route-leak]
+    follow_ups:
+      - What is RPKI and what does it protect against?
+
+  - slug: bgp-route-hijack
+    title: What is a BGP route hijack or route leak?
+    difficulty: hard
+    frequency: low
+    tags: [bgp, security, hijack]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Border_Gateway_Protocol
+    source_section: "Security"
+    body: |
+      Explain BGP route hijacks and route leaks at a high level — how
+      they happen and what mitigations exist.
+    answer:
+      hint: BGP accepts advertisements from peers by default; a malicious or buggy AS can announce prefixes it does not own and traffic follows.
+      brief: |
+        BGP, by design, accepts route advertisements from neighbors
+        with no built-in cryptographic check that the announcer is
+        authorized to originate that prefix. Two main failure modes:
+
+        - **Hijack** — an AS announces a prefix it does not own. Peers
+          accept the route, and traffic destined for the real owner
+          gets pulled to the hijacker, where it can be dropped,
+          inspected, or relayed.
+        - **Route leak** — an AS that learned a route from one
+          provider re-advertises it to another, violating the implicit
+          customer/peer/transit policy. Often a misconfiguration; can
+          redirect huge volumes of traffic and overwhelm the leaker.
+
+        Mitigations: **RPKI** (Resource Public Key Infrastructure)
+        cryptographically associates prefixes with origin ASes;
+        routers can drop or de-prefer invalid origins. **BGPsec** adds
+        path signatures (less deployed). Operational defenses include
+        prefix filtering on customer sessions and monitoring services
+        that alert on anomalous announcements.
+      related_concepts: [rpki, prefix-filter, asn]
+    follow_ups:
+      - Why is RPKI only a partial defense (it covers origin, not path)?
+
+  - slug: nat-basics
+    title: What is NAT and how does it let many devices share one public IP?
+    difficulty: easy
+    frequency: high
+    tags: [nat, ipv4, networking]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Network_address_translation
+    source_section: "Basic NAT / PAT"
+    body: |
+      A home router gives every device a 192.168.x.y address but somehow
+      all of them reach the internet through one public IP. Walk through
+      what NAT (specifically PAT) is doing.
+    answer:
+      hint: The router rewrites source IP and port on outbound packets and maintains a table to reverse it on the return path.
+      brief: |
+        Most home routers run Port Address Translation (PAT), often
+        called NAPT or "NAT overload" — a many-to-one variant of NAT.
+
+        When an internal device sends a packet to the internet, the
+        router replaces the source `(192.168.x.y, srcPort)` with
+        `(publicIP, newPort)` and stores the mapping. When a reply
+        arrives at `(publicIP, newPort)`, the router looks it up and
+        rewrites the destination back to `(192.168.x.y, srcPort)`.
+
+        Each internal device effectively borrows a port from the
+        router's public IP. Tens of thousands of internal flows can
+        share one public IP this way. NAT was born to stretch IPv4 and
+        also incidentally hides internal topology.
+      related_concepts: [pat, ipv4-exhaustion, port-mapping]
+    follow_ups:
+      - How does NAT differ in IPv6, where addresses are abundant?
+
+  - slug: nat-limitations
+    title: What problems does NAT cause for peer-to-peer applications?
+    difficulty: medium
+    frequency: medium
+    tags: [nat, p2p, traversal]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Network_address_translation
+    source_section: "Limitations and traversal"
+    body: |
+      You are building a video-call app and discover that two clients
+      cannot directly connect when both sit behind NATs. Explain why,
+      and the standard tools that mitigate it.
+    answer:
+      hint: NAT only forwards return traffic for connections it saw initiated outbound; an unsolicited inbound connection has no mapping to follow.
+      brief: |
+        NAT's mapping table is built from outbound traffic. A packet
+        arriving at the public IP for an unsolicited inbound port has
+        no entry to translate against and is dropped. That breaks the
+        end-to-end principle: a peer cannot directly initiate a
+        connection to a host behind NAT.
+
+        Two NATted peers cannot reach each other directly without help.
+        Standard techniques:
+
+        - **STUN** — the client asks a public STUN server "what public
+          IP and port am I appearing from?" and shares the answer
+          with its peer. Both then "hole punch" by sending packets to
+          each other simultaneously, creating NAT mappings.
+        - **TURN** — when STUN fails (symmetric NATs that change port
+          per destination), traffic is relayed through a public TURN
+          server. Reliable but costly because all media flows through
+          the relay.
+        - **ICE** — frameworks like WebRTC try direct, then STUN-aided,
+          then TURN, picking the best that works.
+
+        Protocols that embed addresses in payloads (SIP, FTP) also
+        break under NAT unless an ALG rewrites them.
+      tradeoffs: |
+        IPv6 dispenses with NAT entirely for routable hosts, which is
+        one reason real-time and P2P apps push for IPv6 adoption.
+      related_concepts: [stun, turn, hole-punching]
+    follow_ups:
+      - What is a "symmetric NAT" and why does it defeat hole punching?
+
+  - slug: tcp-slow-start
+    title: Explain TCP slow start.
+    difficulty: medium
+    frequency: medium
+    tags: [tcp, congestion-control, slow-start]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/TCP_congestion_control
+    source_section: "Slow start"
+    body: |
+      You open a new TCP connection and it does not immediately use your
+      gigabit link. Walk through TCP slow start and why it ramps up
+      gradually.
+    answer:
+      hint: Start with a small congestion window and double it each RTT until you hit ssthresh or loss.
+      brief: |
+        TCP has no idea how much bandwidth the path can carry, so it
+        probes carefully. Slow start initializes the congestion window
+        (CWND) to a small value (historically 1 MSS, modernly often
+        10 MSS) and doubles it every round-trip time. Sending grows
+        exponentially while everything looks fine.
+
+        Slow start ends when either (a) CWND reaches the slow-start
+        threshold (`ssthresh`), at which point TCP switches to
+        congestion-avoidance mode and grows the window linearly, or
+        (b) the sender detects loss, treating it as a signal that the
+        network is full.
+
+        Despite the name, slow start is the most aggressive phase of
+        TCP — it is "slow" relative to "blast at line rate", not in
+        absolute terms. The phase is dominant on short connections,
+        which is why HTTP/2's single long-lived connection helps:
+        you only pay slow-start once.
+      related_concepts: [cwnd, ssthresh, mss]
+    follow_ups:
+      - Why did the initial CWND get raised from 1 to 10 MSS in modern stacks?
+
+  - slug: congestion-avoidance-and-aimd
+    title: After slow start, how does TCP avoid congestion? Explain AIMD.
+    difficulty: medium
+    frequency: medium
+    tags: [tcp, aimd, congestion-avoidance]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/TCP_congestion_control
+    source_section: "Congestion avoidance / AIMD"
+    body: |
+      Once slow start ends, TCP uses Additive Increase / Multiplicative
+      Decrease. Explain what AIMD does, why the asymmetry, and how
+      modern algorithms like CUBIC and BBR differ.
+    answer:
+      hint: Grow window linearly each RTT; halve (or more) on loss. CUBIC ramps faster; BBR models bandwidth instead.
+      brief: |
+        After ssthresh, classical TCP (Reno) enters congestion
+        avoidance: increase CWND by roughly one MSS per RTT. On packet
+        loss it cuts CWND in half (multiplicative decrease) and
+        continues. The asymmetry — slow linear growth, abrupt cut — is
+        what gives competing TCP flows roughly fair shares over time.
+
+        **CUBIC**, the Linux default since 2.6.19, replaces the linear
+        growth with a cubic function of time since the last loss. It
+        grows aggressively when far from the previous peak, slows near
+        it, then probes past — better at filling high bandwidth-delay
+        links than Reno.
+
+        **BBR** (Google, 2016) discards the "loss equals congestion"
+        assumption. It actively measures the bottleneck bandwidth and
+        round-trip propagation time, and paces sending to match the
+        bandwidth-delay product. Performs well on links with random
+        loss (wireless), but its fairness against loss-based flows
+        like CUBIC is debated.
+      tradeoffs: |
+        Loss-based algorithms tolerate random loss poorly but coexist
+        fairly with each other; BBR tolerates random loss but can
+        starve loss-based flows on some links.
+      related_concepts: [cubic, bbr, bdp]
+    follow_ups:
+      - Why does BBR sometimes monopolize a link against CUBIC?
+
+  - slug: packet-loss-interpretation
+    title: What does a TCP sender infer from packet loss?
+    difficulty: medium
+    frequency: low
+    tags: [tcp, loss, congestion]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/TCP_congestion_control
+    source_section: "Congestion signals"
+    body: |
+      Classic TCP treats packet loss as congestion. Discuss why that
+      assumption made sense historically and where it breaks down today.
+    answer:
+      hint: Loss-based algorithms assume routers drop when their queues fill; on wireless and lossy links that assumption is wrong.
+      brief: |
+        On wired networks, packet drops mostly happen because a router
+        queue fills up — a direct congestion signal. Reacting by
+        shrinking the window relieves the congestion. This assumption
+        underpins Reno, NewReno, and CUBIC.
+
+        On modern paths the assumption breaks:
+
+        - **Wireless links** drop packets for radio reasons unrelated
+          to congestion. A loss-based sender unnecessarily backs off,
+          underusing the link.
+        - **Very fast links with small buffers** may drop before the
+          sender notices any queueing delay.
+        - **Bufferbloat** — overly large router queues delay packets
+          for hundreds of milliseconds without dropping, so the sender
+          never sees the loss signal and keeps inflating CWND.
+
+        BBR responds to this by sensing bandwidth and RTT directly
+        rather than waiting for loss. ECN (Explicit Congestion
+        Notification) lets routers mark packets instead of dropping,
+        giving senders an earlier, less destructive signal.
+      related_concepts: [bufferbloat, ecn, bbr]
+    follow_ups:
+      - What is ECN and why is it underdeployed?
+
+  - slug: mtu-and-fragmentation
+    title: What is MTU and what happens when a packet exceeds it?
+    difficulty: medium
+    frequency: medium
+    tags: [mtu, fragmentation, pmtud]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Maximum_transmission_unit
+    source_section: "Path MTU Discovery"
+    body: |
+      A user reports that small HTTP requests work but large POSTs hang
+      forever. The culprit might be MTU mismatch and a black-holed
+      PMTUD. Walk through MTU, fragmentation, and PMTUD.
+    answer:
+      hint: MTU is the largest packet a link will carry. Oversized packets get fragmented (or dropped if "don't fragment" is set); PMTUD discovers the smallest MTU along the path.
+      brief: |
+        Each link has a maximum transmission unit — the largest packet
+        it will carry without fragmentation. Ethernet's standard MTU
+        is 1500 bytes. If a packet larger than the MTU needs to traverse
+        a link, IPv4 routers may fragment it; IPv6 forbids in-flight
+        fragmentation entirely.
+
+        **Path MTU Discovery (PMTUD)** finds the smallest MTU along the
+        end-to-end path. The sender marks packets "don't fragment"; any
+        router that cannot forward it replies with an ICMP "fragmentation
+        needed" message specifying the MTU. The sender shrinks future
+        packets.
+
+        Problem: many networks blanket-block ICMP for "security". The
+        ICMP response never reaches the sender, who keeps sending
+        oversize packets that silently disappear — a **PMTUD black
+        hole**. Small packets work, large ones hang. Workarounds:
+        TCP MSS clamping at the router, lowering MTU manually, or
+        Packetization Layer PMTUD (PLPMTUD) which probes by retrying
+        with smaller sizes.
+
+        Jumbo frames (9000+ MTU) improve throughput on links where
+        every device supports them — common inside data centers, rare
+        on the public internet.
+      common_mistakes: |
+        Blindly blocking all ICMP at firewalls. ICMP "fragmentation
+        needed" is operationally essential.
+      related_concepts: [pmtud, mss-clamping, jumbo-frames]
+    follow_ups:
+      - How does TCP MSS clamping work and why is it a common workaround?

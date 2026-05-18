@@ -1,0 +1,144 @@
+section: backend-engineer
+topic:
+  slug: rest-apis
+  name: REST APIs
+  description: REST principles, versioning, pagination, idempotency, error handling.
+  sort_order: 10
+
+questions:
+  - slug: rest-principles
+    title: What does REST actually require?
+    difficulty: easy
+    tags: [cross-reference]
+    related_to: ["system-design/apis-overview/six-rest-architectural-constraints"]
+    answer:
+      brief: |
+        This topic is covered in depth in the linked canonical question.
+
+  - slug: idempotency
+    title: How do you make a POST idempotent?
+    difficulty: easy
+    tags: [cross-reference]
+    related_to: ["system-design/idempotency/stripe-idempotency-key-header"]
+    answer:
+      brief: |
+        This topic is covered in depth in the linked canonical question.
+
+  - slug: api-versioning
+    title: How do you version a REST API?
+    difficulty: easy
+    tags: [cross-reference]
+    related_to: ["backend-engineer/api-design-versioning/url-vs-header-versioning"]
+    answer:
+      brief: |
+        This topic is covered in depth in the linked canonical question.
+
+  - slug: pagination
+    title: Offset-based vs cursor-based pagination?
+    difficulty: easy
+    tags: [cross-reference]
+    related_to: ["backend-engineer/api-design-versioning/cursor-vs-offset-pagination"]
+    answer:
+      brief: |
+        This topic is covered in depth in the linked canonical question.
+
+  - slug: error-format
+    title: How would you design a consistent error response format?
+    difficulty: easy
+    tags: [errors, rest]
+    answer:
+      brief: |
+        Steal RFC 7807 (Problem Details for HTTP APIs):
+      code_snippets:
+        - language: json
+          caption: Sample error response
+          code: |
+            {
+              "type": "https://api.example.com/errors/insufficient-funds",
+              "title": "Insufficient funds",
+              "status": 402,
+              "detail": "Available balance $5.00, requested $20.00",
+              "instance": "/transactions/abc123",
+              "trace_id": "x-request-id-here"
+            }
+      deep: |
+        Key principles: machine-readable `type` (a URL identifying the
+        error class), human-readable `title` and `detail`, the original
+        HTTP `status`, and a trace id for log correlation. Don't leak
+        internals (stack traces) to the client.
+
+  - slug: idempotency-vs-safety
+    title: Why does HTTP method idempotency matter for retries?
+    difficulty: easy
+    tags: [cross-reference]
+    related_to: ["system-design/apis-overview/http-methods-idempotency-safety"]
+    answer:
+      brief: |
+        This topic is covered in depth in the linked canonical question.
+
+  - slug: rate-limiting-strategies
+    title: What are the common rate-limiting algorithms?
+    difficulty: easy
+    tags: [cross-reference]
+    related_to: ["backend-engineer/rate-limiting-throttling/token-bucket-algorithm"]
+    answer:
+      brief: |
+        This topic is covered in depth in the linked canonical question.
+
+  - slug: bulk-vs-batch
+    title: How do you design a bulk endpoint?
+    difficulty: medium
+    tags: [bulk, design]
+    answer:
+      brief: |
+        Decide upfront:
+
+        - **All-or-nothing transaction** — `POST /users/bulk` either
+          fully succeeds or fails. Use a DB transaction; report which
+          item caused the failure.
+        - **Best-effort partial success** — return per-item status
+          codes in an array; HTTP status 207 Multi-Status (or 200 + a
+          well-defined response body).
+
+        Always cap batch size to prevent unbounded memory / timeout.
+        Stripe's bulk API maxes out at 100 items, for example.
+
+  - slug: http-caching
+    title: How does HTTP caching work (ETag, Cache-Control)?
+    difficulty: medium
+    tags: [caching, http]
+    answer:
+      brief: |
+        - **Cache-Control** — directives controlling cacheability:
+          `public`, `private`, `max-age=3600`, `no-cache`, `no-store`,
+          `must-revalidate`.
+        - **ETag** — opaque per-resource version tag. Server returns it
+          in the response; client sends `If-None-Match: <etag>` on next
+          request. Server can respond `304 Not Modified` with empty body.
+        - **Last-Modified** / `If-Modified-Since` — older mechanism,
+          same idea with timestamps.
+
+        Use private + short max-age for user-specific data, public +
+        long max-age for static assets (with cache-busting query strings
+        or hashed filenames).
+
+  - slug: api-security-checklist
+    title: Top security concerns for a public REST API?
+    difficulty: hard
+    tags: [security, rest]
+    companies: [stripe, cloudflare]
+    answer:
+      brief: |
+        - **Authentication** — strong (JWT / OAuth) with rotation.
+        - **Authorization** — check at every endpoint, never trust the
+          client to filter resources by ownership.
+        - **TLS everywhere** — no plain HTTP.
+        - **Rate limiting** per user AND per IP.
+        - **Input validation** — schema-validate every request body.
+        - **Output filtering** — don't return PII fields the caller
+          doesn't own.
+        - **CORS** — explicit allowlist, not `*`.
+        - **CSRF** — for cookie-auth APIs (token-based APIs are immune).
+        - **Audit logs** — who did what when, with request id.
+        - **Secrets** — environment variables / vault, never in code.
+        - **Dependency scanning** — Snyk / Dependabot.

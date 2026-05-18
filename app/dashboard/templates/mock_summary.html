@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Mock summary #{{ session.id }}{% endblock %}
+
+{% block crumbs %}
+<a href="/">Home</a><span class="sep">/</span>
+<a href="/mock">Mock interview</a><span class="sep">/</span>
+<strong>Session #{{ session.id }} summary</strong>
+{% endblock %}
+
+{% block main_class %}narrow{% endblock %}
+
+{% block content %}
+<h1>Session #{{ session.id }} summary</h1>
+
+<div class="progress-panel">
+  <div>
+    <div class="label">Mode</div>
+    <strong>{{ session.mode.value }}</strong>
+  </div>
+  <div>
+    <div class="label">Attempted</div>
+    <strong>{{ attempts|length }} / {{ session.target_count }}</strong>
+  </div>
+  <div>
+    <div class="label">Correct</div>
+    <strong style="color:var(--green);">{{ counts['correct'] or 0 }}</strong>
+  </div>
+  <div>
+    <div class="label">Partial</div>
+    <strong style="color:var(--warn);">{{ counts['partial'] or 0 }}</strong>
+  </div>
+  <div>
+    <div class="label">Wrong</div>
+    <strong style="color:var(--red);">{{ counts['wrong'] or 0 }}</strong>
+  </div>
+  <div>
+    <div class="label">Skipped</div>
+    <strong class="muted">{{ counts['skipped'] or 0 }}</strong>
+  </div>
+  {% if session.finished_at %}
+  <div style="margin-left:auto;">
+    <div class="label">Finished</div>
+    <strong>{{ session.finished_at.strftime('%Y-%m-%d %H:%M') }}</strong>
+  </div>
+  {% endif %}
+</div>
+
+<h2 style="margin-top:24px;">Attempts</h2>
+<div class="qlist">
+  {% for a in attempts %}
+  <a class="qlist-row" href="/section/{{ a.question.topic.section.slug }}/{{ a.question.topic.slug }}/{{ a.question.slug }}">
+    <span class="qtitle">
+      {{ a.question.title }}
+      <div class="muted small">{{ a.question.topic.section.name }} / {{ a.question.topic.name }}</div>
+    </span>
+    <span class="qmeta">
+      {% if a.self_rating %}
+        {% set r = a.self_rating.value %}
+        <span class="stat-pill {% if r == 'correct' %}green{% elif r == 'partial' %}warn{% elif r == 'wrong' %}{% endif %}">{{ r }}</span>
+      {% else %}
+        <span class="stat-pill muted">no rating</span>
+      {% endif %}
+      <span class="diff diff-{{ a.question.difficulty.value }}">{{ a.question.difficulty.value }}</span>
+    </span>
+  </a>
+  {% endfor %}
+</div>
+
+<div style="margin-top:24px;">
+  <a class="btn btn-primary" href="/mock">Start a new session</a>
+  <a class="btn" href="/progress">View overall progress</a>
+</div>
+{% endblock %}

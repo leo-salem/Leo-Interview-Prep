@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+{% block title %}{{ question.title }}{% endblock %}
+{% block main_class %}narrow{% endblock %}
+
+{% block crumbs %}
+<a href="/">Home</a><span class="sep">/</span>
+<a href="/section/{{ section.slug }}">{{ section.name }}</a><span class="sep">/</span>
+<a href="/section/{{ section.slug }}/{{ topic.slug }}">{{ topic.name }}</a>
+{% endblock %}
+
+{% block content %}
+<div class="qheader">
+  <h1>{{ question.title }}</h1>
+  <span class="diff diff-{{ question.difficulty.value }}">{{ question.difficulty.value }}</span>
+  {% if question.frequency %}
+  <span class="diff" style="background:rgba(110,168,255,0.18);color:var(--accent);">
+    freq: {{ question.frequency.value }}
+  </span>
+  {% endif %}
+  <button class="btn btn-ghost"
+          hx-post="/q/{{ question.id }}/bookmark"
+          hx-target="#bookmark-btn"
+          hx-swap="outerHTML"
+          id="bookmark-btn">
+    {% if question.bookmark %}* Bookmarked{% else %}+ Bookmark{% endif %}
+  </button>
+</div>
+
+{% if question.tags or question.companies %}
+<div class="tags">
+  {% for t in question.tags %}<span class="tag">{{ t }}</span>{% endfor %}
+  {% for c in question.companies %}<span class="tag">@ {{ c }}</span>{% endfor %}
+</div>
+{% endif %}
+
+{% if question.body %}
+<div class="qbody">
+  {{ body_html | safe }}
+</div>
+{% endif %}
+
+<!-- ===== REVEAL CONTROLS (progressive) ===== -->
+<div id="reveal-controls" class="reveal-row">
+  {% if answer and answer.hint %}
+  <button class="btn"
+          hx-post="/q/{{ question.id }}/reveal/hint"
+          hx-target="#hint-out" hx-swap="innerHTML">
+    Reveal Hint
+  </button>
+  {% endif %}
+  {% if answer %}
+  <button class="btn btn-primary"
+          hx-post="/q/{{ question.id }}/reveal/answer"
+          hx-target="#answer-out" hx-swap="innerHTML"
+          hx-on::after-request="document.getElementById('answer-out').scrollIntoView({behavior:'smooth', block:'start'})">
+    Reveal Answer
+  </button>
+  {% endif %}
+  {% if answer and answer.deep %}
+  <button class="btn"
+          hx-post="/q/{{ question.id }}/reveal/deep"
+          hx-target="#deep-out" hx-swap="innerHTML">
+    Reveal Deep Explanation
+  </button>
+  {% endif %}
+  {% if answer and answer.common_mistakes %}
+  <button class="btn"
+          hx-post="/q/{{ question.id }}/reveal/mistakes"
+          hx-target="#mistakes-out" hx-swap="innerHTML">
+    Reveal Common Mistakes
+  </button>
+  {% endif %}
+  {% if answer and answer.real_world_examples %}
+  <button class="btn"
+          hx-post="/q/{{ question.id }}/reveal/realworld"
+          hx-target="#realworld-out" hx-swap="innerHTML">
+    Reveal Real-world
+  </button>
+  {% endif %}
+  {% if answer and answer.tradeoffs %}
+  <button class="btn"
+          hx-post="/q/{{ question.id }}/reveal/tradeoffs"
+          hx-target="#tradeoffs-out" hx-swap="innerHTML">
+    Reveal Tradeoffs
+  </button>
+  {% endif %}
+  {% if not answer %}
+  <span class="muted">(No answer recorded for this question yet.)</span>
+  {% endif %}
+</div>
+
+<div id="hint-out"></div>
+<div id="answer-out"></div>
+<div id="deep-out"></div>
+<div id="mistakes-out"></div>
+<div id="realworld-out"></div>
+<div id="tradeoffs-out"></div>
+
+{% if question.follow_ups %}
+<div class="follow-ups">
+  <h4>Common follow-ups</h4>
+  <ul>
+    {% for f in question.follow_ups %}<li>{{ f }}</li>{% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+{% if answer and answer.related_concepts %}
+<div class="follow-ups">
+  <h4>Related concepts</h4>
+  <div class="tags">
+    {% for c in answer.related_concepts %}<span class="tag">{{ c }}</span>{% endfor %}
+  </div>
+</div>
+{% endif %}
+
+{% include 'partials/related_panel.html' %}
+
+<!-- ===== PROGRESS PANEL ===== -->
+<div class="progress-panel" id="progress-panel">
+  {% include 'partials/progress_panel.html' %}
+</div>
+
+<!-- ===== NOTES ===== -->
+<div class="notes-card">
+  <h4>Your notes <span id="notes-saved" class="notes-saved" style="display:none;">saved</span></h4>
+  <form hx-post="/q/{{ question.id }}/notes"
+        hx-target="#notes-saved"
+        hx-swap="outerHTML"
+        hx-trigger="submit, keyup changed delay:800ms from:#notes-textarea">
+    <textarea id="notes-textarea" name="content"
+              placeholder="Type your own notes here. Markdown allowed (saved automatically as you type)."
+    >{{ note.content if note else '' }}</textarea>
+  </form>
+</div>
+
+<!-- ===== NAVIGATION ===== -->
+<div class="reveal-row" style="justify-content: space-between;">
+  {% if prev_q %}
+  <a class="btn" href="/section/{{ section.slug }}/{{ topic.slug }}/{{ prev_q.slug }}">&larr; Previous</a>
+  {% else %}<span></span>{% endif %}
+  <a class="btn" href="/section/{{ section.slug }}/{{ topic.slug }}">Back to topic</a>
+  {% if next_q %}
+  <a class="btn btn-primary" href="/section/{{ section.slug }}/{{ topic.slug }}/{{ next_q.slug }}">Next &rarr;</a>
+  {% else %}<span></span>{% endif %}
+</div>
+{% endblock %}

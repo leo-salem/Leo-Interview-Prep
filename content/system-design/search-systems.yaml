@@ -1,0 +1,1098 @@
+section: system-design
+topic:
+  slug: search-systems
+  name: Search Systems (Inverted Index, Ranking, Relevance)
+  description: Inverted indexes, posting lists, tf-idf and BM25 scoring, query analysis, faceted search, autocomplete, latency budgets.
+  sort_order: 220
+
+resources:
+  - title: "Wikipedia - Inverted index"
+    url: https://en.wikipedia.org/wiki/Inverted_index
+    description: Definition, posting lists, record-level vs word-level indexes, history.
+  - title: "Wikipedia - tf-idf"
+    url: https://en.wikipedia.org/wiki/Tf%E2%80%93idf
+    description: Term frequency / inverse document frequency, the classical relevance score.
+  - title: "Wikipedia - Okapi BM25"
+    url: https://en.wikipedia.org/wiki/Okapi_BM25
+    description: Probabilistic improvement on tf-idf used by Lucene/Elasticsearch as the default scorer.
+  - title: "Wikipedia - Apache Lucene"
+    url: https://en.wikipedia.org/wiki/Apache_Lucene
+    description: The Java search library powering Elasticsearch and Solr; describes the segment-based index architecture.
+  - title: "Elasticsearch Reference"
+    url: https://www.elastic.co/guide/en/elasticsearch/reference/current/index.html
+    description: Production search engine docs; covers analyzers, mapping, scoring, sharding.
+
+questions:
+  - slug: inverted-index-structure
+    title: What is an inverted index and how does it differ from a forward index?
+    difficulty: medium
+    frequency: high
+    tags: [inverted-index, search, fundamentals]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Inverted_index
+    source_section: "Inverted index - Description"
+    body: |
+      The inverted index is the fundamental data structure
+      behind almost every search engine. Define it, contrast
+      with a forward index, and explain why "inverted" is the
+      right word.
+    answer:
+      hint: A forward index maps document to terms. An inverted index maps term to documents. Lookup goes from query word to matching documents in constant time.
+      brief: |
+        A forward index is the natural representation:
+        document -> list of terms it contains. Easy to build
+        (just read the document), but useless for search
+        because answering "which documents contain word X"
+        requires scanning every document.
+
+        An inverted index flips that: term -> list of
+        documents containing the term. Each entry in the
+        per-term list is called a "posting" and the list is
+        called a "posting list." Looking up "elasticsearch"
+        returns the posting list in O(1) (it is a dictionary
+        lookup); intersecting two posting lists answers
+        "documents containing both X and Y" in time roughly
+        proportional to the smaller list.
+
+        Per Wikipedia: "In computer science, an inverted index
+        (also referred to as a postings list, postings file,
+        or inverted file) is a database index storing a
+        mapping from content, such as words or numbers, to
+        its locations in a table, or in a document or a set
+        of documents."
+
+        Two main flavors:
+        - Record-level inverted index: term -> set of
+          document IDs. Knows which documents contain the
+          term.
+        - Word-level inverted index: term -> set of (doc_id,
+          position) pairs. Also knows WHERE the term appears
+          in each document, enabling phrase queries and
+          proximity scoring.
+      deep: |
+        Construction:
+        1. Tokenize each document into terms.
+        2. For each (term, doc_id) pair, append to that
+           term's posting list.
+        3. Sort posting lists by doc_id (enables fast
+           intersection).
+        4. Compress posting lists (delta encoding,
+           variable-byte, Roaring bitmaps) because they are
+           the bulk of the index size.
+
+        Query execution for "cat AND dog":
+        1. Look up posting list for "cat" -> [3, 7, 9, 21].
+        2. Look up posting list for "dog" -> [7, 21, 99].
+        3. Intersect (merge join, both lists sorted) ->
+           [7, 21].
+        4. Score and return.
+
+        Phrase query "black cat":
+        - Need word positions, not just doc IDs.
+        - Find docs containing both "black" and "cat".
+        - For each such doc, check if position(cat) =
+          position(black) + 1.
+
+        Storage layout: Lucene stores the term dictionary in
+        memory (or memory-mapped) and the posting lists on
+        disk in compressed segment files. New documents are
+        added to a new segment; segments are periodically
+        merged in the background.
+      common_mistakes: |
+        - Conflating inverted index with full-text search
+          engine. The index is one part; analysis, scoring,
+          and merging are separate concerns.
+        - Assuming inserts are cheap. Adding a document
+          touches every term it contains; high-write
+          workloads need batching or segment-based designs.
+        - Trying to update postings in place. Standard
+          designs are append-and-merge (Lucene-style).
+      tradeoffs: |
+        Inverted indexes are read-optimized. Updates are
+        more expensive than in a B-tree because a single
+        document touches many posting lists. Search engines
+        accept this and amortize updates via background
+        merges.
+      related_concepts: [posting-list, lucene, tokenization, segment]
+    follow_ups:
+      - How is a word-level inverted index used for phrase queries?
+      - What is a Lucene segment and why do segments merge?
+      - How do you delete a document from an inverted index?
+
+  - slug: posting-list-compression
+    title: Why are posting lists compressed, and how?
+    difficulty: hard
+    frequency: medium
+    tags: [posting-list, compression, search, performance]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Inverted_index
+    source_section: "Inverted index - Compression"
+    body: |
+      Posting lists are the bulk of a search index. They are
+      always compressed. Explain why compression matters, what
+      delta encoding is, and what modern compression schemes
+      look like.
+    answer:
+      hint: Posting lists are huge and read sequentially. Compression turns I/O-bound work into CPU-bound work, which is a win because I/O is the bottleneck. Deltas are tiny so they compress beautifully.
+      brief: |
+        Three reasons posting lists are compressed:
+
+        - Size. A common word ("the") appears in nearly
+          every document. Its posting list can have tens or
+          hundreds of millions of entries. Uncompressed,
+          this is gigabytes per common term.
+        - I/O dominance. Reading the index from disk is
+          slower than decompressing on CPU. Smaller on-disk
+          size = faster query.
+        - Cache locality. A compressed list fits in fewer
+          cache lines; decompression is fast.
+
+        Delta encoding (gap encoding): instead of storing
+        document IDs [1003, 1007, 1009, 1021], store the
+        first ID and then differences [1003, 4, 2, 12]. The
+        deltas are small integers (often 1-2 bytes),
+        compressing well.
+
+        Combined with variable-byte encoding (small integers
+        use fewer bytes) or Simple9/PFOR-Delta or Roaring
+        bitmaps, posting lists shrink to a tiny fraction of
+        their raw size while still supporting fast
+        sequential scans.
+      deep: |
+        Why delta encoding works: posting lists are SORTED
+        by document ID. Adjacent doc IDs are close to each
+        other (especially for common terms in a large
+        corpus). Deltas concentrate the entropy in small
+        numbers.
+
+        Specific schemes:
+
+        - Variable-byte (VByte): each delta uses 1-5 bytes,
+          with a continuation bit. Simple, fast, decent
+          compression. Used in older Lucene.
+
+        - Frame-of-Reference (FOR): pack groups of N
+          integers using just enough bits for the largest in
+          the group. Combined with patched-FOR (PFOR), small
+          outliers are stored separately.
+
+        - Simple9 / Simple16: pack as many small integers
+          into a 32-bit word as possible.
+
+        - Roaring bitmaps: hybrid of bitset and array
+          depending on density. Used in modern Lucene
+          (since ~4.x) for filter caches and dense posting
+          lists.
+
+        Random-access tradeoff: pure delta encoding requires
+        sequential decoding from the start of the list.
+        Modern formats add "skip lists" - periodic
+        checkpoints with absolute doc IDs, so a query can
+        jump near the target without decoding from the
+        beginning. Crucial for AND queries with one common
+        and one rare term.
+
+        For more than just doc IDs (positions, term
+        frequencies), separate parallel streams are
+        compressed independently. A query that only needs
+        doc IDs does not pay for decompressing positions.
+      common_mistakes: |
+        - Storing posting lists as JSON or other
+          self-describing formats. 10-100x bloat.
+        - Random-access reads on a pure delta-encoded list.
+          You decode from the start every time.
+        - Compressing each posting list independently with
+          gzip. Misses the structure of integer sequences.
+      related_concepts: [delta-encoding, vbyte, pfor, roaring-bitmap, skip-list]
+    follow_ups:
+      - What is a skip list and why does Lucene use one over a posting list?
+      - When does a Roaring bitmap beat a delta-encoded posting list?
+      - How are term positions stored alongside doc IDs?
+
+  - slug: tfidf-scoring
+    title: How does tf-idf compute a relevance score?
+    difficulty: medium
+    frequency: high
+    tags: [tfidf, scoring, relevance, search]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Tf%E2%80%93idf
+    source_section: "tf-idf - Term frequency and inverse document frequency"
+    body: |
+      tf-idf is the classical scoring function for ranking
+      documents against a query. Walk through what tf and idf
+      each capture and why their product is a useful score.
+    answer:
+      hint: tf says "appears a lot in this doc"; idf says "rare across the corpus." Their product rewards rare-but-frequent terms.
+      brief: |
+        tf-idf is the product of two terms.
+
+        Term frequency (tf): how often does the query term
+        appear in this document? More occurrences = more
+        likely to be about the term. Raw count works;
+        log-scaled (1 + log(count)) damps "Zipf-y"
+        documents that just repeat one word.
+
+        Inverse document frequency (idf): how rare is this
+        term across the whole corpus? Common words ("the",
+        "and") appear in nearly every document and convey
+        little about topic. Rare words ("eigenvalue") are
+        much more informative.
+
+        Per Wikipedia: "tf-idf is intended to reflect how
+        important a word is to a document in a collection
+        or corpus."
+
+        Standard formula: idf(t) = log(N / df(t)), where N
+        is total documents and df(t) is documents
+        containing term t. Score(doc, query) = sum over
+        query terms of (tf(t, doc) * idf(t)).
+
+        Why the product:
+        - tf alone over-rewards stuffed pages full of one
+          word.
+        - idf alone ignores how much the document is about
+          the term.
+        - Together they reward documents where the rare
+          query term appears frequently. That is what
+          "relevant" usually means.
+      deep: |
+        Edge cases:
+
+        - df(t) = 0 (unseen term): division by zero. Add 1
+          smoothing: log((N+1) / (df(t)+1)) + 1.
+        - tf damping: a document mentioning a term 100
+          times is not 100x more relevant than one
+          mentioning it once. Variants: raw, log(1+tf),
+          sqrt(tf).
+        - Document length: longer documents naturally have
+          higher tf for every term. Length normalization
+          (divide by document length, or by a tunable
+          function of it) is needed.
+
+        Vector space interpretation: each document is a
+        vector in term space, with tf-idf weights as
+        components. Query is also a vector. Cosine
+        similarity ranks documents.
+
+        Why tf-idf was eventually replaced by BM25 in
+        production search engines: tf-idf has no
+        principled handling of document length, and the
+        linear tf component over-rewards repetition. BM25
+        is a derived improvement that addresses both.
+
+        tf-idf is still useful: it is the basis of many
+        embedding pre-trainers, text classification
+        baselines, and feature extraction pipelines.
+      common_mistakes: |
+        - Using raw tf without damping; one stuffed page
+          dominates.
+        - Forgetting length normalization; long documents
+          always win.
+        - Computing idf per-document instead of globally
+          (idf is a corpus-level statistic).
+        - Treating tf-idf as a "relevance truth" rather
+          than a baseline score that often needs
+          augmentation.
+      tradeoffs: |
+        tf-idf is simple, interpretable, and fast. Modern
+        search uses BM25 by default (better at the
+        edges), but tf-idf remains a reasonable baseline
+        and is universally taught.
+      related_concepts: [bm25, vector-space, cosine-similarity, idf, term-frequency]
+    follow_ups:
+      - How does idf change when a new document is added?
+      - Why does log scaling help on tf?
+      - When does tf-idf fail (and BM25 succeed)?
+
+  - slug: bm25-improvements
+    title: How does BM25 improve on tf-idf?
+    difficulty: hard
+    frequency: high
+    tags: [bm25, scoring, relevance, search]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Okapi_BM25
+    source_section: "Okapi BM25 - The ranking function"
+    body: |
+      BM25 ("Best Matching 25") is the default scoring function
+      in Lucene/Elasticsearch and most modern search engines.
+      Describe what it changes vs tf-idf and why those changes
+      matter.
+    answer:
+      hint: Saturating tf curve (k1) and document length normalization (b). Both are tunable parameters.
+      brief: |
+        BM25 keeps tf-idf's intuition (rare-and-frequent =
+        relevant) but fixes two weaknesses.
+
+        1. Saturating term frequency. In tf-idf, tf grows
+           linearly; doubling occurrences doubles the
+           contribution. BM25 uses tf / (tf + k1), which
+           saturates - the 5th occurrence is much more
+           significant than the 50th, which is barely more
+           than the 49th. Parameter k1 (typically 1.2-2.0)
+           controls how fast tf saturates.
+
+        2. Document length normalization with a tunable
+           knob. Long documents naturally contain more of
+           every term; raw tf unfairly favors them. BM25
+           normalizes by document length relative to the
+           average length, with a tunable parameter b
+           (typically 0.75) controlling how aggressive the
+           normalization is. b=0 means no length
+           normalization; b=1 means full normalization.
+
+        Full BM25 formula per Wikipedia:
+
+        score(D, Q) = sum_t in Q of idf(t) *
+          (tf(t, D) * (k1 + 1)) /
+          (tf(t, D) + k1 * (1 - b + b * (|D| / avgdl)))
+
+        Where avgdl is average document length in the
+        corpus, |D| is this document's length.
+
+        In production: BM25 is the default in Lucene,
+        Elasticsearch, OpenSearch, Solr. tf-idf is no
+        longer the default in any major engine.
+      deep: |
+        Why saturation matters:
+
+        Consider a 10000-word document that mentions
+        "elasticsearch" 100 times. Is it 100x more
+        relevant than a tight 200-word document that
+        mentions it 5 times? Almost certainly not. tf-idf
+        says yes. BM25 says "after the first few
+        occurrences, additional mentions add little." This
+        matches human judgment of relevance.
+
+        Why length normalization matters:
+
+        A 50000-word document trivially has more
+        occurrences of every term. Without normalization,
+        Wikipedia would dominate every query because long
+        articles win. BM25 normalizes against average
+        length so a 50000-word doc with 50 occurrences
+        of a term scores similarly to a 5000-word doc
+        with 5 occurrences.
+
+        Tuning:
+        - k1 = 1.2 is Lucene's default. Higher means tf
+          contributes more linearly (closer to tf-idf);
+          lower means saturation kicks in sooner.
+        - b = 0.75 is Lucene's default. Higher means
+          length is more heavily penalized; lower means
+          length matters less.
+        - For specific corpora (e.g., short product
+          titles vs long articles), retuning b is the
+          first lever to pull.
+
+        BM25F: variant for documents with multiple fields
+        (title, body, tags) weighted differently. Default
+        in modern Elasticsearch for multi-field queries.
+
+        Limitations BM25 does NOT fix:
+        - Semantic similarity. "car" and "automobile" are
+          unrelated in BM25; embedding-based search
+          (dense retrieval) handles this.
+        - Query intent. BM25 has no notion of "the user
+          is shopping" vs "the user is learning."
+        - Personalization. All users get the same score.
+
+        Modern search stacks combine BM25 (fast,
+        explainable) with neural reranking (slow, captures
+        semantics) - hybrid retrieval.
+      common_mistakes: |
+        - Tuning k1 and b without a validation set. Easy to
+          overfit to the queries you happened to test.
+        - Comparing BM25 scores across queries. The scores
+          are NOT calibrated; "BM25 = 4.2" means nothing in
+          isolation, only ranked order matters.
+        - Using BM25 on very short fields (single-word
+          tags) where length normalization is meaningless.
+      tradeoffs: |
+        BM25 is the best simple baseline. Neural rerankers
+        improve relevance further but at 10-100x latency
+        cost. Two-stage retrieval (BM25 to get top-K, then
+        neural rerank) is the current default for systems
+        that need both quality and speed.
+      related_concepts: [tf-idf, saturation, length-normalization, hybrid-retrieval, bm25f]
+    follow_ups:
+      - How would you tune k1 and b for short product titles?
+      - What is BM25F and when is it useful?
+      - How does a hybrid BM25 + neural reranker pipeline work?
+
+  - slug: query-analysis-tokenization
+    title: What happens during query analysis (tokenization, stemming, stopwords)?
+    difficulty: medium
+    frequency: high
+    tags: [analyzer, tokenization, stemming, search]
+    source_repo: elasticsearch-docs
+    source_url: https://www.elastic.co/guide/en/elasticsearch/reference/current/analysis.html
+    source_section: "Elasticsearch - Text analysis - Anatomy of an analyzer"
+    body: |
+      Both documents (at index time) and queries (at search
+      time) go through "analysis" to convert raw text into
+      indexable terms. Walk through the standard pipeline
+      and the choices at each stage.
+    answer:
+      hint: Character filters -> tokenizer -> token filters (lowercase, stopwords, stemmer, synonyms). Index-time and query-time analysis must match.
+      brief: |
+        Per Elasticsearch's analyzer documentation, an
+        analyzer is a pipeline:
+
+        1. Character filters. Pre-tokenization
+           transformations on raw characters: strip HTML
+           tags, replace patterns, normalize Unicode.
+
+        2. Tokenizer. Splits text into tokens. Standard
+           tokenizer splits on whitespace and punctuation;
+           others exist for CJK languages, n-grams, edge
+           n-grams for autocomplete, etc.
+
+        3. Token filters. Operate on the token stream:
+           - lowercase (so "Cat" and "cat" match)
+           - stopwords (remove "the", "a", "of"; debated)
+           - stemming (reduce "running", "runs", "ran" to
+             "run")
+           - synonyms ("car" -> "car, auto, automobile")
+           - ASCII folding ("naive" -> "naive")
+           - n-grams (for partial-match / autocomplete)
+
+        Critical rule: documents and queries must use
+        compatible analyzers. If "Running" is indexed as
+        "run" but the query "running" is searched as
+        "running" without stemming, no match.
+
+        Per-field analyzer: in Elasticsearch, each field
+        can have its own analyzer. Common pattern: store
+        product titles with a "title.standard" subfield
+        for general search and a "title.keyword" subfield
+        for exact match / faceting.
+      deep: |
+        Tradeoffs in each step:
+
+        Stopwords: removing them shrinks the index and
+        speeds queries. But "to be or not to be" becomes
+        empty if all stopwords are removed. Modern engines
+        either keep stopwords (relying on BM25's idf to
+        discount them) or use "common terms query" that
+        treats them specially.
+
+        Stemming: aggressive stemmers (Porter, Snowball)
+        sometimes over-stem ("university" and "universe"
+        collide). Less aggressive lemmatizers use
+        dictionaries to map to canonical forms.
+
+        Synonyms: query-time expansion (search "car"
+        becomes search "car OR auto OR automobile") is
+        flexible but slows query. Index-time expansion is
+        faster but bakes the synonym list into the
+        index; updates require reindex.
+
+        Language-specific analyzers:
+        - English: lowercase, English stopwords, Porter
+          stemmer.
+        - Chinese/Japanese: word segmentation is hard
+          (no spaces between words); ICU or kuromoji.
+        - Arabic: handles right-to-left, optional
+          diacritics.
+        - Multi-language documents: detect language
+          per-doc and pick analyzer.
+
+        Edge n-grams for autocomplete: index "apple" as
+        ["a", "ap", "app", "appl", "apple"]. Now a prefix
+        query "app" matches via standard term lookup.
+        Trades index size for query speed.
+
+        Analyzer testing: Elasticsearch provides an
+        _analyze API to debug how a piece of text would
+        be tokenized. Critical when relevance
+        unexpectedly fails.
+      common_mistakes: |
+        - Mismatched index-time and query-time analyzers.
+          No matches, hard to debug.
+        - Stemming and then doing exact match. Exact
+          match was destroyed by stemming.
+        - Stopwords removed before phrase query. "to be
+          or not to be" matches everything or nothing.
+        - Custom analyzer per language with no language
+          detection. Wrong stemmer for the actual content.
+      tradeoffs: |
+        Heavy analysis (stemming + synonyms + edge n-grams)
+        improves recall but adds index size and can hurt
+        precision (over-matching). Tuning per use case is
+        normal; an e-commerce product search and a code
+        search engine need very different analyzers.
+      related_concepts: [tokenizer, stemming, stopwords, synonym, edge-ngram, language-analyzer]
+    follow_ups:
+      - Why must index-time and query-time analyzers match?
+      - When should stopwords be removed and when should they be kept?
+      - How would you build autocomplete with edge n-grams?
+
+  - slug: relevance-vs-recall-tradeoff
+    title: What is the precision/recall tradeoff in search and how do you tune it?
+    difficulty: medium
+    frequency: medium
+    tags: [precision, recall, relevance, search]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Precision_and_recall
+    source_section: "Precision and recall - Definitions in information retrieval"
+    body: |
+      Search engines balance precision (returned results are
+      relevant) against recall (all relevant results are
+      returned). Define both and describe the levers that
+      shift the balance.
+    answer:
+      hint: Precision = of what you returned, what fraction was relevant. Recall = of all relevant things, what fraction did you return. They trade off.
+      brief: |
+        Precision = relevant_retrieved / retrieved. If you
+        return 10 results and 7 are relevant, precision =
+        0.7.
+
+        Recall = relevant_retrieved / relevant_total. If 100
+        relevant documents exist and you return 7 of them,
+        recall = 0.07.
+
+        Tradeoff: returning more results raises recall
+        (more chances to catch relevant items) and lowers
+        precision (more chances to include junk). Returning
+        fewer raises precision and lowers recall.
+
+        For a search UI, precision matters more for the
+        top of the page (users only look at the first
+        page); recall matters for "I know there is a
+        relevant doc, why is it not findable."
+
+        Levers that shift the balance:
+
+        - Stricter query (more AND, exact phrases) =
+          higher precision, lower recall.
+        - Looser query (more OR, fuzzy, synonyms,
+          stemming) = higher recall, lower precision.
+        - Stricter relevance threshold = higher precision.
+        - More aggressive synonyms / stemming = higher
+          recall.
+        - Better ranking (BM25 + reranker) = better
+          precision at top of results without losing
+          recall.
+
+        F1 score combines both as their harmonic mean.
+        Usually a starting point; production systems
+        optimize precision@k or NDCG which weight top
+        results more.
+      deep: |
+        How to measure in practice:
+
+        - Build a labeled judgment set: for each of a few
+          hundred sample queries, have humans label
+          documents as relevant or not.
+        - Compute precision@10, precision@1, recall@100.
+        - Optionally NDCG (discounts results by position;
+          a relevant result at rank 1 is worth more than
+          at rank 10).
+
+        Why precision@k matters most for user-facing
+        search:
+
+        - Users rarely look past page 1. Recall beyond
+          page 1 is invisible.
+        - One bad result at the top is more memorable
+          than one missing result on page 2.
+
+        Why recall matters for some applications:
+
+        - Legal discovery: every relevant document MUST
+          be found. Recall is paramount; precision can
+          be sorted out by lawyers reading.
+        - Compliance / fraud detection: missing a hit
+          has high cost. Tune for high recall and accept
+          more reviewer load.
+
+        Modern hybrid ranking:
+        - BM25 retrieves top-1000 (high recall, fast).
+        - Neural reranker scores those 1000 and returns
+          top-10 (improves precision at the top).
+        - User-facing experience: high precision at top,
+          high recall under the hood.
+      common_mistakes: |
+        - Reporting only one number (precision or recall)
+          without the other.
+        - Tuning for F1 when the application clearly
+          weights one over the other.
+        - Not building a judgment set; flying blind on
+          relevance changes.
+        - Conflating "ranking quality" with
+          "precision/recall" - ranking quality is about
+          order, P/R is about set membership.
+      tradeoffs: |
+        Aggressive stemming and synonyms boost recall but
+        cost precision. The right balance depends on
+        whether the application is "I want to find any
+        document about X" (favor recall) or "the top
+        result must be exactly what I asked for" (favor
+        precision).
+      related_concepts: [precision, recall, f1, ndcg, judgment-set]
+    follow_ups:
+      - What is NDCG and when does it beat precision@k?
+      - How do you build a judgment set without bias?
+      - "When should an application favor recall over precision?"
+
+  - slug: faceted-search
+    title: How does faceted search work and what data structures support it?
+    difficulty: medium
+    frequency: medium
+    tags: [faceted-search, aggregation, search]
+    source_repo: elasticsearch-docs
+    source_url: https://www.elastic.co/guide/en/elasticsearch/reference/current/search-aggregations.html
+    source_section: "Elasticsearch - Aggregations - Bucket aggregations for faceting"
+    body: |
+      Faceted search is the "narrow your results by category,
+      brand, price range, rating" UI on every e-commerce site.
+      Describe what is happening on the backend and what data
+      structures make it fast.
+    answer:
+      hint: For each filterable field, compute counts per value over the current result set. Implemented with column-store-style "doc values" and bitmap intersections.
+      brief: |
+        Faceted search has two parts.
+
+        Part 1: filter the results by user's chosen facet
+        values. "Show me only Nike + size 10 + under $100"
+        translates to a boolean query that intersects
+        posting lists or bitmap filters.
+
+        Part 2: for each facetable field, compute
+        per-value counts over the filtered result set, so
+        the UI can show "Brand: Nike (47), Adidas (32),
+        Puma (12)." These are aggregations.
+
+        The data structure: doc values - a column-store-
+        style representation of "for each document, what
+        value does it have for field F." This is the
+        transpose of an inverted index. Inverted index
+        answers "what docs have term T"; doc values
+        answer "what value does doc D have for field F."
+
+        Both are needed because:
+        - Search uses the inverted index (term -> docs).
+        - Faceting/aggregation uses doc values (doc ->
+          value).
+        - Sorting also uses doc values.
+
+        In Lucene/Elasticsearch, doc values are stored as
+        a separate column-oriented file per field, with
+        efficient access patterns for the
+        "given this set of doc IDs, what are their
+        values" operation.
+      deep: |
+        Aggregation pipeline:
+
+        1. Run the user's filter query. Get a bitmap of
+           matching doc IDs.
+        2. For each facet field (brand, size, etc.):
+           - Iterate the matching doc IDs.
+           - For each, look up the doc value (the brand
+             this doc has).
+           - Increment a counter for that brand.
+        3. Return top N counts per facet to the UI.
+
+        Why this is fast:
+        - Doc values are stored compactly in column
+          format; sequential reads are cache-friendly.
+        - For low-cardinality fields (brand: 100 values),
+          the counter table fits in CPU cache.
+        - For high-cardinality fields (e.g., user_id),
+          aggregation needs probabilistic structures
+          (HyperLogLog for distinct counts).
+
+        Tricky case: "should this facet show the count
+        AFTER applying the user's other facet choices?"
+
+        - Yes for most facets: "If I also pick size 10,
+          how many Nike+10 are there?"
+        - No for the facet currently being filtered: the
+          UI usually shows ALL brand counts even when
+          "Nike" is selected, so the user can switch.
+          This requires running the aggregation with all
+          OTHER filters but excluding the brand filter.
+          Elasticsearch supports this via post_filter.
+
+        Range facets (price): bucketed (under $50, $50-100,
+        ...) computed with histogram aggregation. Date
+        facets work the same way.
+      common_mistakes: |
+        - Computing facet counts on the full collection
+          rather than the filtered result set.
+          User-confusing.
+        - Including the current facet's own filter when
+          computing its counts. Always shows 100%
+          selected.
+        - Doing aggregation in app code over millions of
+          docs returned from the search. Always push
+          aggregation to the search engine.
+        - High-cardinality facets (e.g., zip code) with
+          exact counts. Use HLL for approximate.
+      tradeoffs: |
+        Faceting adds index size (doc values are extra
+        storage) and query CPU. For low-traffic search,
+        the overhead is invisible; for high-traffic, you
+        want to cache common facet aggregations or
+        precompute them for the common queries.
+      related_concepts: [doc-values, aggregation, bitmap, hyperloglog, post-filter]
+    follow_ups:
+      - What is the difference between a filter query and a query for facets?
+      - When do you need HyperLogLog for facet counts?
+      - How do you handle facets in a search engine that does not have native aggregation?
+
+  - slug: autocomplete-typeahead-design
+    title: Design a typeahead/autocomplete service. What data structures and latency budget?
+    difficulty: hard
+    frequency: high
+    tags: [autocomplete, typeahead, trie, search, latency]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Autocomplete
+    source_section: "Autocomplete - Implementation - prefix tree (trie)"
+    body: |
+      Typeahead suggests completions as the user types. The
+      latency budget is tight - <100ms per keystroke or it
+      feels broken. Walk through the design.
+    answer:
+      hint: Prefix tree (trie) or edge n-grams over the suggestion corpus. Score by popularity. Latency budget often 50-100ms end-to-end including network.
+      brief: |
+        Core design:
+
+        - Corpus: a list of suggestion strings with a
+          popularity score (search frequency, click
+          rate, business priority).
+        - Index: a prefix tree (trie) keyed by the
+          characters of each suggestion, with each node
+          storing the top-K most popular completions
+          beneath it.
+        - Query: walk down the trie following the user's
+          typed prefix. The current node's top-K is the
+          answer.
+
+        Alternatives:
+
+        - DAWG (directed acyclic word graph): trie with
+          common suffixes merged. Smaller memory
+          footprint, same lookup time.
+        - Edge n-grams in an inverted index
+          (Elasticsearch's completion suggester or
+          search_as_you_type field type): index "apple"
+          as ["a", "ap", "app", "appl", "apple"]; query
+          "app" returns suggestions containing that
+          prefix.
+
+        Latency budget breakdown for <100ms total:
+        - Network round-trip: 10-30ms.
+        - Server processing: 20-50ms.
+        - Client render: 10-20ms.
+
+        Tricks to hit the budget:
+        - Pre-compute top-K completions per node so
+          queries do no sorting at runtime.
+        - In-memory data structure; never hit disk on the
+          hot path.
+        - Cache popular prefixes (single-char, two-char)
+          at the edge or CDN.
+      deep: |
+        Production design considerations:
+
+        Fuzzy matching: users mistype. Edit-distance-1
+        suggestions help. Implemented via a BK-tree or via
+        precomputed misspelling -> correction lookups.
+        Elasticsearch has built-in fuzziness in its
+        completion suggester.
+
+        Context: a search engine's autocomplete might want
+        suggestions filtered by category, location, or
+        user. Either a separate trie per context (high
+        memory) or a single trie with context filters
+        applied at query time.
+
+        Ranking signals:
+        - Global popularity (most-searched-overall).
+        - Personalized (user's history).
+        - Recency (trending queries).
+        - Business rules (promoted suggestions).
+
+        Update frequency:
+        - User-facing search: rebuild daily or hourly.
+          Real-time updates are usually overkill.
+        - Trending: a separate fast-updating trie for
+          recent breakouts, merged with the slow one at
+          query time.
+
+        Multi-tenant scaling:
+        - One trie per tenant if tenants are small.
+        - Shared trie with tenant ID as a filter for
+          larger systems.
+
+        Mobile autocomplete: server-side latency is
+        unforgiving over mobile networks. Some apps ship a
+        small local trie of the top 10K suggestions for
+        instant local response, fall back to server for
+        longer prefixes.
+
+        Why a custom trie rather than Elasticsearch?
+        Elasticsearch's completion suggester is convenient
+        but adds 20-50ms even for cached queries due to
+        the full HTTP/JSON path. Latency-critical
+        autocomplete often justifies a purpose-built
+        service in Go or Rust serving from in-memory
+        tries, with the hot prefixes (1-3 chars) cached
+        at a CDN.
+      common_mistakes: |
+        - Using a full-text query for autocomplete. Way
+          too slow.
+        - No top-K precomputation; ranking at query time.
+          Latency blows up for popular prefixes.
+        - No caching for short prefixes. The most common
+          query path is also the highest QPS.
+        - Synchronous DB lookup per keystroke. Hot path
+          should never touch a DB.
+      tradeoffs: |
+        Trie in-memory is fast but limited to data that
+        fits in RAM. For very large suggestion corpora
+        (multi-language, billions of suggestions), sharded
+        tries or hybrid disk+memory designs (with the top
+        levels in RAM) are needed.
+      related_concepts: [trie, dawg, edge-ngram, fuzzy-matching, latency-budget]
+    follow_ups:
+      - How would you implement fuzzy autocomplete tolerant of one typo?
+      - How do you personalize autocomplete per user without exploding memory?
+      - Why are short prefixes the hardest to cache?
+
+  - slug: lucene-segment-architecture
+    title: Why does Lucene use segments, and what does merging do?
+    difficulty: hard
+    frequency: medium
+    tags: [lucene, segment, merging, search]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Apache_Lucene
+    source_section: "Apache Lucene - Index architecture"
+    body: |
+      Lucene (and therefore Elasticsearch, Solr) organizes its
+      index into immutable "segments" that are periodically
+      merged. Explain the design and what tradeoffs it
+      represents.
+    answer:
+      hint: Append-only segments give cheap writes and fast searches; merging consolidates segments in the background to keep search cost bounded.
+      brief: |
+        A Lucene index is a collection of segments. Each
+        segment is itself a complete, self-contained
+        mini-index (term dictionary + posting lists + doc
+        values + stored fields).
+
+        Key properties:
+
+        - Segments are IMMUTABLE once written. A new
+          document creates a new segment (or appends to
+          an in-memory buffer that flushes to a new
+          segment).
+        - Searches query ALL segments and merge results.
+          A 10-segment index does ~10x the lookups of a
+          1-segment index.
+        - Deletes are tombstones: the document is marked
+          deleted in a per-segment bitmap, but the
+          posting list entries remain until the segment
+          is merged.
+        - Background merges combine smaller segments into
+          larger ones, removing deleted documents and
+          rewriting in one optimized pass.
+
+        Why this design:
+
+        - Writes are cheap (append to a new tiny segment,
+          no need to update giant existing files).
+        - Concurrent reads and writes work cleanly
+          (readers see a consistent snapshot of segments;
+          new segments are added atomically).
+        - Crash safety is simple (each segment is
+          atomically committed or not).
+        - The merge process amortizes the cost of
+          keeping the index compact.
+      deep: |
+        Merge policy:
+        - Tiered merge policy (Lucene default): merge
+          segments of similar size; older segments grow
+          larger.
+        - Log-merge policy: simpler, less tunable.
+        - Force-merge ("optimize"): merge down to a small
+          number of segments. Expensive; usually only
+          done before a snapshot or on read-only indexes.
+
+        Cost model:
+        - Many small segments: cheap writes, expensive
+          search (more lists to traverse and merge).
+        - Few large segments: fast search, expensive
+          merges.
+        - The merge scheduler balances by capping
+          concurrent merges and segment count.
+
+        Deletion semantics:
+        - Delete by ID: mark the doc tombstoned in the
+          segment's deletion bitmap. Disk space not
+          reclaimed until merge.
+        - Updates: implemented as delete + insert. Old
+          version tombstoned in its segment; new version
+          appended to a new segment.
+
+        Refresh vs flush vs commit:
+        - Refresh (Elasticsearch default 1s): in-memory
+          buffer becomes a searchable segment but is not
+          yet on disk durably.
+        - Flush: in-memory segment is written to disk.
+        - Commit: full durability point; safe across
+          crashes.
+
+        This separation is why Elasticsearch is
+        "near-real-time" - new docs are searchable within
+        ~1 second but durability is on a longer interval.
+
+        Cross-link to write amplification: a doc written
+        once will be re-written many times as it migrates
+        from small segments to larger merged segments.
+        This is acceptable because it is amortized
+        background work.
+      common_mistakes: |
+        - Updating documents one-at-a-time. Each update
+          creates a tombstone and a new doc; segments
+          fragment fast. Bulk update or reindex.
+        - Disabling background merges to "improve write
+          speed." Search cost explodes within hours.
+        - force_merge in production. Locks up disk I/O
+          for hours on large indexes.
+        - Treating segments as forever; they get
+          consolidated, so do not encode anything
+          segment-specific.
+      tradeoffs: |
+        The segment+merge design trades write
+        amplification (writing each document many times
+        over its lifetime) for read efficiency
+        (consolidated indexes). For read-heavy workloads
+        (the typical search case) this is a great trade.
+        For write-heavy workloads (logs, time-series), a
+        different design like LSM trees or time-series
+        databases is often better.
+      related_concepts: [lsm, write-amplification, immutability, refresh, flush]
+    follow_ups:
+      - How is a Lucene segment similar to an SSTable in LSM trees?
+      - Why is a force_merge expensive?
+      - What is the difference between refresh, flush, and commit in Elasticsearch?
+
+  - slug: search-latency-budget-design
+    title: How would you design a search service with a 100ms p99 latency budget?
+    difficulty: hard
+    frequency: medium
+    tags: [latency, search, design, performance]
+    source_repo: elasticsearch-docs
+    source_url: https://www.elastic.co/guide/en/elasticsearch/reference/current/tune-for-search-speed.html
+    source_section: "Elasticsearch - Tune for search speed"
+    body: |
+      User-facing search has a tight latency budget. A 100ms
+      p99 budget end-to-end is realistic for a typical web
+      product. Walk through where the latency comes from and
+      the techniques to hit the budget.
+    answer:
+      hint: Network, query parsing, scoring, network back. Optimize with filter cache, query cache, top-K only, shard sizing, replica reads, and pre-aggregation.
+      brief: |
+        Latency breakdown for a typical search:
+
+        - Client to load balancer: 5-20ms (network).
+        - LB to search node: 1-5ms.
+        - Query parsing and planning: 1-5ms.
+        - Scatter to shards (parallel): 10-50ms scoring.
+        - Gather and merge results: 5-10ms.
+        - Response back to client: 5-20ms.
+
+        At 100ms p99, every step has to be tight.
+
+        Optimizations that consistently help:
+
+        - Use filter context (cached, no scoring) for
+          anything that does not affect relevance.
+          Filters are reusable across queries; scoring
+          queries are not.
+        - Request only top K results, not all matches.
+          Set "size: 20" not "size: 10000".
+        - Right-size shards. Too many small shards =
+          coordinator overhead; too few large shards =
+          slow per-shard query. Elasticsearch
+          recommendation is 20-40GB per shard for typical
+          use cases.
+        - Use replica reads to spread load.
+        - Avoid deep pagination ("from: 10000"). Use
+          search_after instead.
+        - Don't compute aggregations you do not need.
+          Aggregations are expensive.
+        - Warm the OS page cache: a cold index can
+          easily be 10x slower than a warm one.
+      deep: |
+        Specific gotchas at scale:
+
+        Fan-out cost: a query hits all relevant shards in
+        parallel. The query's latency is the SLOWEST
+        shard's latency. With many shards, the p99 of
+        each shard contributes to a higher p99 overall.
+
+        Coordinator node: the node that received the
+        query merges results from all shards. For very
+        large requests this becomes the bottleneck.
+        Dedicated coordinating-only nodes are common at
+        scale.
+
+        Query cache vs filter cache vs request cache:
+        - Filter cache: caches bitmaps for filter
+          clauses. Hits for "category=electronics" across
+          all queries.
+        - Query cache (shard request cache): caches
+          entire query results. Hits for repeated
+          identical queries.
+        - The right caches plus a well-warmed page cache
+          can take a query from 50ms to 5ms.
+
+        Reranking pattern: if you need a neural reranker,
+        retrieve top-100 with BM25 (fast), then rerank
+        top-100 (slow but only on 100 docs, not
+        millions). Keeps the total budget reasonable.
+
+        Geographic distribution: for global services,
+        regional replicas serve users from the nearest
+        region. Cross-region writes are slow; reads are
+        fast.
+
+        Monitoring: you need percentile latency from the
+        client side. Server-side metrics miss network and
+        client-render time. Use real-user monitoring
+        (RUM) for the true number.
+
+        When the budget is impossible at the current
+        architecture:
+        - Reduce result set with smarter filters
+          (e.g., enforce location).
+        - Pre-compute and cache popular queries.
+        - Sharding strategy that co-locates likely-co-
+          queried docs.
+        - Two-stage retrieval (cheap stage 1, expensive
+          stage 2 on a small set).
+      common_mistakes: |
+        - Measuring latency at the search engine, not the
+          user. Network adds significant time.
+        - Using "from + size" for deep pagination. Cost
+          grows linearly with "from."
+        - Returning the full document when only the ID is
+          needed.
+        - Running aggregations on every query "just in
+          case." They are expensive.
+        - Cold cache after a deploy. Warm queries before
+          taking traffic.
+      tradeoffs: |
+        Tight latency budgets push the architecture
+        toward more shards, more replicas, more caching,
+        and more pre-computation. All of these cost
+        money. The right SLO balances user experience
+        cost against infrastructure cost.
+      related_concepts: [filter-cache, request-cache, shard-sizing, search-after, p99, two-stage-retrieval]
+    follow_ups:
+      - Why does deep pagination get slow and what is search_after?
+      - When is a dedicated coordinator node justified?
+      - "How do you warm the cache after a deploy?"

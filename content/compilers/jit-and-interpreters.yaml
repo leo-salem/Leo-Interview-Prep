@@ -1,0 +1,417 @@
+section: compilers
+topic:
+  slug: jit-and-interpreters
+  name: JIT Compilation and Interpreters
+  description: Tree-walking vs bytecode VMs, JIT lifecycle, tiered compilation, inline caching, OSR, AOT vs JIT tradeoffs.
+  sort_order: 90
+
+resources:
+  - title: "Wikipedia: Just-in-time compilation"
+    url: https://en.wikipedia.org/wiki/Just-in-time_compilation
+    description: JIT lifecycle, tiered compilation, warm-up cost, AOT vs JIT tradeoffs.
+  - title: "Wikipedia: Interpreter (computing)"
+    url: https://en.wikipedia.org/wiki/Interpreter_(computing)
+    description: AST/tree-walking, bytecode, threaded code, template interpreters; strengths and weaknesses.
+  - title: "Wikipedia: Bytecode"
+    url: https://en.wikipedia.org/wiki/Bytecode
+    description: Compact opcode-based IR designed for a software VM; Java, Python, .NET examples.
+
+questions:
+  - slug: tree-walking-vs-bytecode-vm
+    title: Why do production interpreters compile to bytecode instead of walking the AST?
+    difficulty: medium
+    frequency: high
+    tags: [interpreter, ast, bytecode, vm]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Interpreter_(computing)
+    source_section: "Types of Interpreters"
+    body: |
+      A toy language you wrote evaluates programs by recursively walking
+      the AST. It works but feels slow. Explain the difference between
+      tree-walking and bytecode interpreters and why most production
+      languages use the latter.
+    answer:
+      hint: Bytecode is a compact linear instruction stream; tree-walking pays for pointer chasing on every node.
+      brief: |
+        A tree-walking (AST) interpreter recursively dispatches on each
+        AST node type and evaluates children. The Wikipedia interpreter
+        article notes that AST interpreters preserve program structure
+        but "create more overhead than bytecode approaches" - every
+        node visit chases pointers, virtual-dispatches on node type,
+        and pays cache-unfriendly access patterns.
+
+        A bytecode interpreter first compiles the AST to a linear
+        sequence of compact opcodes (Wikipedia describes bytecode as
+        "compact numeric codes, constants, and references"). At
+        runtime a single fetch-decode-dispatch loop reads opcodes from
+        a contiguous array, which is cache-friendly and amenable to
+        threaded-code dispatch tricks. The bytecode article notes that
+        the two-phase model can be combined with JIT to boost
+        performance "by around an order of magnitude (10x)" over
+        direct source interpretation.
+      tradeoffs: |
+        Tree-walking is simpler to implement and debug, and good
+        enough for prototypes. Bytecode adds a compile step but
+        delivers an order of magnitude in steady-state throughput and
+        is the foundation for any later JIT.
+      related_concepts: [ast, opcodes, dispatch-loop, jit]
+    follow_ups:
+      - What is threaded-code dispatch and why is it faster than a switch?
+      - Where does template interpretation (HotSpot, V8 Ignition) fit in?
+
+  - slug: bytecode-vm-execution-loop
+    title: How does a bytecode VM execute instructions?
+    difficulty: medium
+    frequency: medium
+    tags: [bytecode, vm, dispatch, interpreter]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Bytecode
+    source_section: "How It Works"
+    body: |
+      Sketch what the inner loop of a stack-based bytecode VM looks
+      like at the level of fetch, decode, and dispatch. Reference what
+      the bytecode and interpreter Wikipedia articles say about how
+      these systems are structured.
+    answer:
+      hint: An infinite loop reading an opcode, switching on it, and updating an instruction pointer.
+      brief: |
+        A bytecode VM holds an instruction pointer (IP) into a byte
+        array. The inner loop fetches the byte at IP, advances IP, and
+        dispatches based on the opcode. The article describes bytecode
+        as featuring "one-byte opcodes followed by optional parameters"
+        - the handler for each opcode reads any operands that follow,
+        does the work, and falls back to the dispatch.
+
+        In a stack-based VM (Java, Python, Lua) the operands of
+        arithmetic come from a value stack: ADD pops two, pushes the
+        sum. In a register-based VM (Dalvik, V8 Ignition, Lua 5+)
+        operands are register indices encoded in the instruction.
+        Register VMs need fewer instructions per operation (one ADD
+        r1 r2 r3 vs PUSH PUSH ADD STORE) at the cost of larger
+        instruction encoding.
+      deep: |
+        The interpreter article calls out "template interpreters" used
+        in Java's HotSpot and Google's V8: instead of a switch
+        statement, each opcode is mapped to a precompiled native
+        instruction template, eliminating the dispatch branch entirely.
+        This is essentially a hand-rolled JIT for the dispatch loop.
+      related_concepts: [stack-vm, register-vm, template-interpreter, threaded-code]
+    follow_ups:
+      - What is the cost of the dispatch branch and how does direct threading reduce it?
+      - Why did Lua move from stack-based to register-based bytecode?
+
+  - slug: jit-compilation-lifecycle
+    title: Walk through the lifecycle of a JIT-compiled method.
+    difficulty: medium
+    frequency: high
+    tags: [jit, profiling, deoptimization, lifecycle]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Just-in-time_compilation
+    source_section: "Lifecycle: Interpret-Profile-Compile-Deoptimize"
+    body: |
+      Describe what happens to a single hot method in a modern managed
+      runtime from the moment it is first called until it is running
+      as optimized machine code, including what happens when an
+      assumption the JIT made turns out to be wrong.
+    answer:
+      hint: Interpret, profile, compile, possibly deoptimize back to the interpreter.
+      brief: |
+        The Wikipedia JIT article describes a four-step pattern.
+        Interpret: the method runs in the interpreter from the first
+        call, paying for fast startup. Profile: the runtime counts
+        invocations, branch directions, and observed types. Compile:
+        once a hotness threshold is crossed, the JIT compiles the
+        method to machine code using the profile to guide inlining,
+        type specialization, and speculative optimizations. Deoptimize:
+        if a speculative assumption fails at runtime (a method gets
+        overridden, a class gets loaded that violates a CHA-based
+        inlining, an operand turns out to be a different type), the
+        JIT discards or invalidates the compiled code and the method
+        falls back to the interpreter.
+
+        The article emphasizes this combines "the speed of compiled
+        code with the flexibility of interpretation" - the compiler
+        gets to make assumptions a static compiler could not, because
+        it can always undo them.
+      common_mistakes: |
+        - Benchmarking before warm-up. Microbenchmark frameworks like
+          JMH exist precisely to avoid measuring the interpreted /
+          compiling phases.
+      related_concepts: [profiling, deoptimization, speculation, osr]
+    follow_ups:
+      - What kinds of speculation can trigger deoptimization?
+      - How does HotSpot's class hierarchy analysis enable speculative inlining?
+
+  - slug: tiered-compilation
+    title: What is tiered compilation and why does it exist?
+    difficulty: medium
+    frequency: high
+    tags: [tiered-compilation, jit, baseline, optimizing]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Just-in-time_compilation
+    source_section: "Tiered Compilation"
+    body: |
+      The HotSpot JVM has -XX:+TieredCompilation enabled by default
+      and runs C1 then C2 on hot methods. Explain the motivation for
+      this multi-tier design.
+    answer:
+      hint: Different tiers trade compilation speed for code quality so you get both fast startup and high throughput.
+      brief: |
+        Tiered compilation runs methods through multiple compilers of
+        increasing optimization power. A typical pipeline is
+        interpreter -> baseline JIT -> optimizing JIT. HotSpot
+        exemplifies this with "client mode" (C1, minimal compilation
+        for fast startup) and "server mode" (C2, aggressive
+        optimization for sustained performance), and the article
+        notes the two are combined in tiered mode.
+
+        The interpreter starts the method instantly but runs slowly,
+        gathering profile data. The baseline JIT (C1) compiles
+        quickly with few optimizations once a method is moderately
+        warm, producing decent code without long pauses. Once a method
+        is truly hot the optimizing JIT (C2) uses the accumulated
+        profile to produce highly optimized code, with longer
+        compilation latency that pays off because the method will run
+        many more times. V8 uses the same idea with Ignition and
+        TurboFan / Maglev.
+      tradeoffs: |
+        Compilation latency vs steady-state throughput. A pure
+        optimizing JIT delays the first run; a pure baseline JIT
+        leaves throughput on the table. Tiered gets both.
+      related_concepts: [c1-c2, ignition-turbofan, profile-guided, warm-up]
+    follow_ups:
+      - Why might you disable tiered compilation in a long-running batch job?
+      - How does the JIT decide when to promote a method to a higher tier?
+
+  - slug: inline-caching
+    title: What is inline caching and why is it essential for dynamic languages?
+    difficulty: hard
+    frequency: medium
+    tags: [inline-caching, ic, dynamic-dispatch, polymorphism]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Just-in-time_compilation
+    source_section: "Design / Performance"
+    body: |
+      A JavaScript expression like obj.x has no static type for the
+      compiler to bind to. Explain how inline caching lets a JIT make
+      this fast at runtime.
+    answer:
+      hint: Remember at the call site which shape you just dispatched on and short-circuit the lookup if the next object matches.
+      brief: |
+        Dynamic-language property access (obj.x in JS, attribute lookup
+        in Python) is in principle a hash-table lookup on the object's
+        class / shape. Inline caching speeds this up by storing the
+        result of the last lookup at the call site itself. The first
+        time a site executes, it does the full lookup and records
+        (shape, slot) at the site. The next time, the site checks "is
+        this object the same shape I saw last time?" If yes, it
+        directly reads the slot - one comparison and one load.
+
+        Monomorphic inline caches handle a single shape; polymorphic
+        inline caches (PICs) handle a small number; if shapes blow up,
+        the site becomes "megamorphic" and falls back to the full
+        lookup. The JIT also uses the recorded shape to guide
+        speculative optimizations - if a call site is monomorphic on
+        Shape A, the optimizer can inline the field access as a
+        constant offset, guarded by a shape check.
+      deep: |
+        Inline caching is what makes V8 fast on real JS. Type feedback
+        gathered by the inline caches in Ignition is precisely what
+        the optimizing tier (TurboFan / Maglev) uses to specialize.
+      related_concepts: [hidden-class, shape, polymorphism, deoptimization]
+    follow_ups:
+      - What is a "hidden class" or "shape" in a JS engine?
+      - What causes a call site to become megamorphic and how do you avoid it?
+
+  - slug: hot-loop-detection-and-osr
+    title: What is on-stack replacement (OSR) and when does it kick in?
+    difficulty: hard
+    frequency: medium
+    tags: [osr, hot-loop, jit, deoptimization]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Just-in-time_compilation
+    source_section: "Design"
+    body: |
+      A program enters main and runs a single 10-million iteration
+      loop that never returns. A normal JIT compiles methods on call
+      boundaries - but this loop is already running. Explain how OSR
+      solves this.
+    answer:
+      hint: Swap the still-running interpreted frame for a compiled one mid-execution.
+      brief: |
+        Method-entry JITs compile a method the next time it is called.
+        That works for short methods but not for long-running loops
+        inside a method that never returns: by the time the next call
+        happens, the program is done. On-stack replacement lets the
+        runtime detect a hot loop (typically by counting back-edges
+        and crossing a threshold), compile the method, and transfer
+        execution from the interpreted frame to the freshly compiled
+        frame at the loop header.
+
+        Doing this safely requires reconstructing the compiled frame's
+        state from the interpreted frame: locals, operand stack,
+        program counter. The compiler must therefore generate OSR
+        entry points and stackmaps that describe how to map one frame
+        layout to the other. Deoptimization is the reverse - transfer
+        from a compiled frame back to an interpreted one when a
+        speculation fails.
+      related_concepts: [back-edge-counter, deoptimization, stackmap, hot-loop]
+    follow_ups:
+      - How is OSR related to deoptimization?
+      - Why does back-edge counting need to be cheap?
+
+  - slug: why-js-engines-profile-types
+    title: Why do JavaScript engines profile types if JavaScript has no static types?
+    difficulty: medium
+    frequency: medium
+    tags: [js, type-profiling, inline-caching, speculation]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Just-in-time_compilation
+    source_section: "Lifecycle / Design"
+    body: |
+      Static languages have types up front - the compiler knows what
+      add does. Dynamic languages don't. Explain how a JIT gets close
+      to static performance by profiling types at runtime.
+    answer:
+      hint: Most call sites are monomorphic in practice; speculate on that and recover via deoptimization if you are wrong.
+      brief: |
+        At a JS source-level + operator, the engine cannot statically
+        know whether it is integer addition, float addition, string
+        concatenation, or something with valueOf side effects. A
+        compiler that emitted code handling every case would be slow.
+        Instead, the runtime profiles: each + site records what kinds
+        of operands it has actually seen.
+
+        Empirically most sites are monomorphic - they always see the
+        same kind. The JIT specializes the compiled code for that
+        case: emit an integer add with a type guard at the top. If the
+        guard ever fires, deoptimize back to the interpreter. The
+        result is near-static performance on the common path with
+        correct fallback for the rare path. This is the same idea
+        behind inline caching, applied to operator dispatch.
+      common_mistakes: |
+        - Writing code that mixes types in a hot path, forcing the JIT
+          to deoptimize and recompile in a loop.
+      related_concepts: [speculation, inline-caching, deoptimization, monomorphism]
+    follow_ups:
+      - What does it mean for a call site to be "megamorphic"?
+      - How does TypeScript at the source level help or not help the JIT?
+
+  - slug: aot-vs-jit-tradeoffs
+    title: What are the tradeoffs between AOT and JIT compilation?
+    difficulty: medium
+    frequency: high
+    tags: [aot, jit, startup, throughput]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Just-in-time_compilation
+    source_section: "AOT vs. JIT Trade-offs"
+    body: |
+      A team is choosing between GraalVM native-image (AOT) and the
+      standard HotSpot JVM (JIT) for a microservice. Walk through the
+      tradeoffs they should consider.
+    answer:
+      hint: AOT wins startup and predictability; JIT wins peak throughput and adaptivity.
+      brief: |
+        Wikipedia frames the contrast directly. AOT (pre-compiling
+        before execution) gives "faster startup but less adaptive"
+        behavior - all the work is done before the program runs, so
+        the first request is as fast as the thousandth. JIT compiles
+        at runtime, paying a "startup time delay or warm-up time"
+        while the interpreter runs and the optimizer warms up, but it
+        gets to optimize based on actual execution patterns and
+        hardware capabilities it observes.
+
+        The practical tradeoffs: AOT binaries start in milliseconds
+        and have predictable memory, making them a fit for serverless
+        and short-lived processes; they cannot benefit from runtime
+        profile data and miss some optimization opportunities. JIT
+        runtimes have multi-second warm-up and unpredictable pauses
+        (GC, compilation) but reach higher peak throughput for
+        long-lived workloads and adapt to actual call patterns.
+      tradeoffs: |
+        Startup and memory predictability (AOT) vs peak throughput and
+        adaptivity (JIT). Serverless functions: AOT. Long-lived web
+        servers and analytics: JIT, usually.
+      related_concepts: [warm-up, profile-guided, graalvm, deoptimization]
+    follow_ups:
+      - How does profile-guided AOT narrow the gap?
+      - Why is JIT warm-up sometimes never reached in practice?
+
+  - slug: when-interpreters-beat-jits
+    title: When does a plain interpreter beat a JIT?
+    difficulty: medium
+    frequency: low
+    tags: [interpreter, jit, startup, memory]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Interpreter_(computing)
+    source_section: "Efficiency / Use cases"
+    body: |
+      Conventional wisdom says "JIT is always faster than an
+      interpreter." Give the cases where a plain bytecode interpreter
+      actually wins, with reference to the Wikipedia discussion.
+    answer:
+      hint: When code is cold, memory is tight, or compilation latency hurts the metric you care about.
+      brief: |
+        The interpreter article frames the strengths of interpretation:
+        cross-platform compatibility, faster development cycles, and
+        support for self-modifying code. These translate to concrete
+        wins in several scenarios.
+
+        First, cold code: a JIT pays compilation cost on first call,
+        which is wasted if the method runs only once. Scripts, build
+        tools, and one-shot CLIs often finish before the JIT would
+        have broken even. Second, memory-constrained environments
+        (small embedded devices, sandboxed Lua in games): an
+        interpreter has no JIT memory overhead, no machine-code heap.
+        Third, environments where executable memory is forbidden
+        (iOS, some kernels, some WASM hosts) - JIT is simply
+        unavailable. Fourth, when compilation latency itself is the
+        metric (debuggers stepping through code, REPLs evaluating
+        snippets).
+      tradeoffs: |
+        Interpretation gives up steady-state throughput and gains
+        startup speed, low memory footprint, and portability.
+      related_concepts: [aot, warm-up, embedded, sandboxing]
+    follow_ups:
+      - Why is JIT forbidden on iOS apps?
+      - How does CPython's interpreter perform vs PyPy's tracing JIT on short scripts?
+
+  - slug: stack-vs-register-vm
+    title: What is the difference between a stack-based and a register-based VM?
+    difficulty: medium
+    frequency: medium
+    tags: [stack-vm, register-vm, bytecode, dispatch]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Bytecode
+    source_section: "How It Works"
+    body: |
+      The JVM is stack-based, Dalvik (and the Lua 5 VM) is register-
+      based. Compare the two designs for bytecode VMs and explain why
+      each has supporters.
+    answer:
+      hint: Stack VMs have small simple opcodes; register VMs use fewer instructions per operation.
+      brief: |
+        A stack VM evaluates expressions on an implicit operand stack.
+        Each opcode has no explicit operands (or only constants);
+        operands come from and results go to the stack. ADD pops two
+        and pushes one. The encoding is compact and the implementation
+        is simple, which is why the JVM, CPython, and many embedded
+        VMs use it.
+
+        A register VM names a set of virtual registers in each
+        instruction. ADD r1, r2, r3 reads r2 and r3 and writes r1.
+        This needs fewer instructions per operation (no separate PUSH
+        / POP), so the dispatch loop runs fewer times - a meaningful
+        speedup for an interpreter, where dispatch is a large fraction
+        of cost. The instructions are larger (operand fields take
+        space), but the total bytecode size is often comparable
+        because there are fewer instructions overall.
+      tradeoffs: |
+        Stack: smaller opcodes, simpler compiler, simpler verifier
+        (the JVM verifier reasons about stack state). Register: fewer
+        dispatched instructions, often faster interpretation, and a
+        better starting point for register-allocating JITs.
+      related_concepts: [bytecode, dispatch-loop, dalvik, lua-vm]
+    follow_ups:
+      - Why did Android's Dalvik choose register-based bytecode?
+      - How does the JVM verifier's job differ on a register-based VM?

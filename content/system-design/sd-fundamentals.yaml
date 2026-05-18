@@ -1,0 +1,94 @@
+section: system-design
+topic:
+  slug: sd-fundamentals
+  name: System Design - Fundamentals (Primer)
+  description: Scalability, load balancing, caching, replication, sharding, CAP.
+  sort_order: 10
+
+questions:
+  - slug: load-balancer
+    title: What does a load balancer do and what are the main algorithms?
+    difficulty: medium
+    tags: [load-balancing, scaling]
+    answer:
+      brief: |
+        Distributes incoming requests across backend instances. Layers:
+
+        - **L4 (TCP)** — routes by IP/port, blazing fast (HAProxy, AWS NLB).
+        - **L7 (HTTP)** — sees URL, headers, cookies; can route by path,
+          stick sessions, do TLS termination (NGINX, Envoy, AWS ALB).
+
+        Algorithms: round-robin, least-connections, weighted, IP hash,
+        consistent hash (for cache-friendly routing).
+
+        LB is also a health-check engine: it stops sending traffic to
+        instances failing `/health`.
+
+  - slug: cap-theorem
+    title: Explain CAP - and why you don't actually pick 2 of 3.
+    difficulty: hard
+    tags: [cap, distributed]
+    answer:
+      brief: |
+        Consistency, Availability, Partition tolerance. P is non-
+        negotiable in a real distributed system (the network WILL
+        partition), so the choice is **C vs A under partition**.
+
+        - **CP**: refuse to serve when a quorum is unreachable. etcd,
+          ZooKeeper, single-document MongoDB.
+        - **AP**: serve possibly-stale data. DynamoDB, Cassandra.
+
+        Tunable per-operation: Cassandra's QUORUM / ONE / ALL settings
+        let you pick consistency level per query.
+
+        PACELC extension: under partition, choose A or C; ELSE (no
+        partition), choose latency (L) or consistency (C).
+
+  - slug: cdn
+    title: What does a CDN do?
+    difficulty: easy
+    tags: [cdn, caching, latency]
+    answer:
+      brief: |
+        Cached copies of your static assets (and increasingly dynamic
+        responses) on edge servers physically close to users. Three wins:
+
+        1. **Latency** — fetch from a server 5ms away instead of 200ms.
+        2. **Throughput** — origin handles ~1% of requests after warmup.
+        3. **DDoS absorption** — edge can soak massive traffic.
+
+        Cloudflare, Fastly, CloudFront, Akamai. Modern CDNs also do TLS
+        termination, WAF, image optimization, edge compute.
+
+  - slug: design-twitter-timeline
+    title: How would you design Twitter's home timeline?
+    difficulty: hard
+    tags: [system-design, twitter]
+    companies: [meta, google, uber]
+    answer:
+      hint: Push vs pull vs hybrid for fan-out.
+      brief: |
+        Two pure approaches:
+
+        - **Fan-out on write (push)** — when a user tweets, write the
+          tweet id into every follower's timeline cache. Reading is
+          fast (one Redis LRANGE). Writing is expensive for users with
+          millions of followers.
+
+        - **Fan-out on read (pull)** — store tweets only in the
+          author's table. On read, pull recent tweets from each
+          followee and merge. Cheap writes; expensive reads, especially
+          for users following many people.
+
+        **Real-world hybrid**: push for normal users, pull for "celebrity"
+        accounts (followers > threshold). Twitter / X reportedly does
+        this. Use Redis sorted sets for the per-user timeline, with
+        background workers handling fan-out.
+      deep: |
+        Other components:
+
+        - **Tweet store** — Cassandra or sharded MySQL, partitioned by
+          user_id.
+        - **Media** — object storage (S3) + CDN.
+        - **Search** — Elasticsearch on tweet text.
+        - **Real-time push** — WebSocket / Server-Sent Events.

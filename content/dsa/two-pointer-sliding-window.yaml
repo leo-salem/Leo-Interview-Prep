@@ -1,0 +1,603 @@
+section: dsa
+topic:
+  slug: two-pointer-sliding-window
+  name: Two Pointers and Sliding Window
+  description: Convergent / divergent two-pointer techniques and fixed/variable sliding windows.
+  sort_order: 60
+
+resources: []
+
+questions:
+  - slug: two-sum-ii-sorted
+    title: Two Sum II - find two numbers in a sorted array that sum to target.
+    difficulty: medium
+    frequency: high
+    tags: [arrays, two-pointer, sorted]
+    companies: [amazon, google, meta]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/two-sum-ii-input-array-is-sorted/
+    source_section: "Two Sum II - Input Array Is Sorted"
+    body: |
+      You are given a 1-indexed array `numbers` that is already sorted
+      in non-decreasing order. Return the indices (1-indexed) of two
+      numbers that add up to `target`. There is exactly one solution
+      and you cannot use the same element twice. The solution must use
+      O(1) extra space.
+    answer:
+      hint: Two pointers from both ends; move the side that's too small or too large.
+      brief: |
+        Place `l = 0` and `r = n - 1`. Compute `sum = a[l] + a[r]`.
+        If `sum == target` return `{l+1, r+1}`. If `sum < target`
+        increment `l` (need a bigger number). If `sum > target`
+        decrement `r` (need a smaller number).
+
+        Time: O(n). Space: O(1).
+      deep: |
+        The two-pointer move is provably optimal. If `a[l] + a[r] < target`
+        then `a[l]` cannot pair with any `a[k]` for `k <= r` (those are
+        even smaller or equal to `a[r]`), so we can safely discard `l`.
+        Symmetric argument when the sum is too large.
+
+        Why a hashmap is overkill here: the array is sorted, so we
+        already have the structural information needed; we don't have
+        to pay O(n) memory for an unsorted-input technique.
+      common_mistakes: |
+        - Returning 0-based indices when the problem asks for 1-based.
+        - Using a HashMap solution and ignoring the O(1) space constraint.
+        - Off-by-one when checking `l < r` (must be strict).
+      related_concepts: [two-pointer, two-sum, sorted-arrays]
+      code_snippets:
+        - language: java
+          caption: Two-pointer scan
+          code: |
+            public int[] twoSum(int[] numbers, int target) {
+              int l = 0, r = numbers.length - 1;
+              while (l < r) {
+                int s = numbers[l] + numbers[r];
+                if (s == target) return new int[]{l + 1, r + 1};
+                if (s < target) l++; else r--;
+              }
+              throw new IllegalArgumentException("no solution");
+            }
+    follow_ups:
+      - What if duplicates are allowed and multiple pairs are valid?
+      - Extend to 3Sum on a sorted array.
+
+  - slug: move-zeroes
+    title: Move zeroes to the end of the array in place.
+    difficulty: easy
+    frequency: high
+    tags: [arrays, two-pointer, in-place]
+    companies: [meta, amazon, bloomberg]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/move-zeroes/
+    source_section: "Move Zeroes"
+    body: |
+      Given an integer array `nums`, move all zeroes to the end while
+      keeping the relative order of the non-zero elements. The operation
+      must happen in place without allocating a second array.
+    answer:
+      hint: A write-pointer trails a read-pointer; swap when the read finds a non-zero.
+      brief: |
+        Maintain `write = 0`. Scan `read` from left to right. Whenever
+        `nums[read] != 0`, swap `nums[write]` and `nums[read]` and
+        advance `write`. At the end, indices `[write, n)` are all zero.
+
+        Time: O(n). Space: O(1).
+      deep: |
+        The swap variant beats the two-pass overwrite-then-zero variant
+        in two ways: it touches every cell at most twice (once read, once
+        swap) and it minimises writes when the array is mostly non-zero.
+
+        If you want even fewer writes (relevant when writes are
+        expensive, e.g. SSD wear), only swap when `read != write` —
+        when they coincide every non-zero would otherwise self-swap.
+      common_mistakes: |
+        - Sorting the array (changes the relative order of non-zeroes).
+        - Writing in two passes but forgetting to zero-fill the tail.
+        - Off-by-one: incrementing `write` even when `nums[read] == 0`.
+      related_concepts: [two-pointer, partition, in-place]
+      code_snippets:
+        - language: java
+          caption: Single-pass swap
+          code: |
+            public void moveZeroes(int[] nums) {
+              int write = 0;
+              for (int read = 0; read < nums.length; read++) {
+                if (nums[read] != 0) {
+                  int t = nums[write];
+                  nums[write] = nums[read];
+                  nums[read] = t;
+                  write++;
+                }
+              }
+            }
+    follow_ups:
+      - Move all instances of a given value `val` to the end.
+      - Partition by predicate (Dutch national flag).
+
+  - slug: remove-duplicates-sorted-array
+    title: Remove duplicates from a sorted array in place and return new length.
+    difficulty: easy
+    frequency: high
+    tags: [arrays, two-pointer, in-place]
+    companies: [amazon, microsoft, bloomberg]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/remove-duplicates-from-sorted-array/
+    source_section: "Remove Duplicates from Sorted Array"
+    body: |
+      Given a sorted array `nums`, remove duplicates in place so that
+      each unique element appears only once. Return the count of unique
+      elements `k`; the first `k` slots of `nums` must hold those
+      elements in their original order. The portion after `k` can hold
+      anything.
+    answer:
+      hint: Two pointers - a slow write index and a fast read index.
+      brief: |
+        Use `write = 1` and iterate `read` from 1 to n-1. Whenever
+        `nums[read] != nums[read - 1]`, copy `nums[read]` into
+        `nums[write]` and increment `write`. Return `write`.
+
+        Time: O(n). Space: O(1).
+      deep: |
+        Because the array is sorted, duplicates are adjacent — so
+        comparing with the previous element (`nums[read - 1]`) is
+        enough to detect a new unique element. The write pointer
+        always trails or equals the read pointer, so we never overwrite
+        a cell we still need to inspect.
+
+        Empty / single-element inputs return their length unchanged;
+        handle by initialising `write = 1` and starting `read` at 1,
+        plus a guard `if (nums.length == 0) return 0`.
+      common_mistakes: |
+        - Comparing `nums[read]` to `nums[write]` instead of
+          `nums[read - 1]` — wrong when duplicates appear after a
+          write skipped.
+        - Forgetting to return the new length.
+        - Using `Set` or a second array (violates in-place).
+      related_concepts: [two-pointer, in-place, sorted-arrays]
+      code_snippets:
+        - language: java
+          caption: Slow/fast pointer
+          code: |
+            public int removeDuplicates(int[] nums) {
+              if (nums.length == 0) return 0;
+              int write = 1;
+              for (int read = 1; read < nums.length; read++) {
+                if (nums[read] != nums[read - 1]) {
+                  nums[write++] = nums[read];
+                }
+              }
+              return write;
+            }
+    follow_ups:
+      - Allow each element to appear at most TWICE (Remove Duplicates II).
+      - Same problem on a sorted linked list.
+
+  - slug: sort-colors-dutch-flag
+    title: Sort Colors - in-place three-way partition (Dutch National Flag).
+    difficulty: medium
+    frequency: high
+    tags: [arrays, two-pointer, partition]
+    companies: [amazon, microsoft, meta]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/sort-colors/
+    source_section: "Sort Colors"
+    body: |
+      Given an array `nums` containing only the values 0, 1 and 2 (red,
+      white, blue), sort it in place so that all 0s come first, then 1s,
+      then 2s. You may not use a library sort. Do it in a single pass
+      with O(1) extra space.
+    answer:
+      hint: Three pointers - low, mid, high - one pass partition into three buckets.
+      brief: |
+        Three pointers:
+        - `low` — boundary of the 0s prefix.
+        - `mid` — current scanning position.
+        - `high` — boundary of the 2s suffix.
+
+        Walk `mid` until it crosses `high`. If `nums[mid] == 0`, swap
+        with `nums[low]` and advance both. If `nums[mid] == 2`, swap
+        with `nums[high]` and decrement `high` (do NOT advance `mid` —
+        the swapped-in value is unseen). If `nums[mid] == 1`, advance
+        `mid`.
+
+        Time: O(n). Space: O(1).
+      deep: |
+        Why not advance `mid` after the high-swap: the value swapped
+        in from `nums[high]` has not yet been classified, so `mid`
+        must re-examine it. By contrast, after a low-swap the value
+        swapped in is something `mid` already walked past (a 1), so
+        `mid` can safely advance.
+
+        Counting sort works in two passes (count 0s/1s/2s, then write
+        back) — also O(n) but reads the array twice. Dutch flag is the
+        single-pass variant.
+      common_mistakes: |
+        - Advancing `mid` after the high-swap, skipping an unclassified element.
+        - Using a sort library function in violation of the constraint.
+        - Off-by-one in the loop condition (`while mid <= high`, not `<`).
+      related_concepts: [partition, quicksort-partition, three-way-partition]
+      code_snippets:
+        - language: java
+          caption: Dutch National Flag
+          code: |
+            public void sortColors(int[] nums) {
+              int low = 0, mid = 0, high = nums.length - 1;
+              while (mid <= high) {
+                if (nums[mid] == 0) {
+                  int t = nums[low]; nums[low] = nums[mid]; nums[mid] = t;
+                  low++; mid++;
+                } else if (nums[mid] == 2) {
+                  int t = nums[mid]; nums[mid] = nums[high]; nums[high] = t;
+                  high--;
+                } else {
+                  mid++;
+                }
+              }
+            }
+    follow_ups:
+      - Generalise to k colors / k-way partition.
+      - Counting-sort variant - what's the trade-off?
+
+  - slug: longest-substring-k-distinct
+    title: Longest substring with at most K distinct characters.
+    difficulty: medium
+    frequency: high
+    tags: [strings, sliding-window, hashing]
+    companies: [google, amazon, facebook]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/longest-substring-with-at-most-k-distinct-characters/
+    source_section: "Longest Substring with At Most K Distinct Characters"
+    body: |
+      Given a string `s` and an integer `k`, return the length of the
+      longest substring of `s` that contains at most `k` distinct
+      characters.
+    answer:
+      hint: Variable-size sliding window; shrink while distinct count exceeds K.
+      brief: |
+        Expand the window by moving `right` and incrementing a frequency
+        counter for `s[right]`. Whenever the number of distinct chars
+        exceeds `k`, advance `left`, decrementing the counter; when a
+        counter hits zero, the distinct count drops. Track the max
+        window size during expansion.
+
+        Time: O(n). Space: O(k).
+      deep: |
+        Two natural data structures: a `HashMap<Character, Integer>` for
+        general alphabets, or `int[128]` plus a `distinct` counter for
+        ASCII. The counter trick avoids `map.size()` calls inside the
+        hot loop.
+
+        The window is always "valid up to k distinct". This guarantees
+        the shrink loop runs only when needed, giving O(n) amortized —
+        each character is visited at most twice (once by `right`, once
+        by `left`).
+      common_mistakes: |
+        - Using a `Set` to track distinct chars without counts — cannot
+          tell when to actually remove a char during shrink.
+        - Computing `map.size()` on every iteration instead of
+          maintaining a running counter.
+        - Forgetting that `k == 0` should return 0.
+      related_concepts: [sliding-window, two-pointer, fruit-into-baskets]
+      code_snippets:
+        - language: java
+          caption: Frequency-map sliding window
+          code: |
+            public int lengthOfLongestSubstringKDistinct(String s, int k) {
+              if (k == 0) return 0;
+              int[] freq = new int[128];
+              int distinct = 0, left = 0, best = 0;
+              for (int right = 0; right < s.length(); right++) {
+                if (freq[s.charAt(right)]++ == 0) distinct++;
+                while (distinct > k) {
+                  if (--freq[s.charAt(left++)] == 0) distinct--;
+                }
+                best = Math.max(best, right - left + 1);
+              }
+              return best;
+            }
+    follow_ups:
+      - At most TWO distinct characters (special case, k=2).
+      - EXACTLY k distinct characters - express as f(k) - f(k-1).
+
+  - slug: permutation-in-string
+    title: Permutation in String - does s2 contain any permutation of s1?
+    difficulty: medium
+    frequency: high
+    tags: [strings, sliding-window, hashing]
+    companies: [microsoft, amazon, google]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/permutation-in-string/
+    source_section: "Permutation in String"
+    body: |
+      Given two strings `s1` and `s2`, return true if `s2` contains a
+      substring that is a permutation of `s1`. Otherwise return false.
+      Equivalently, return true iff some window of length `|s1|` in
+      `s2` has the same character frequency as `s1`.
+    answer:
+      hint: Fixed-size sliding window of length |s1| with a frequency comparison.
+      brief: |
+        Build a frequency array `need[26]` for `s1`. Slide a window of
+        length `|s1|` across `s2`, maintaining `have[26]`. Each step,
+        add the entering char and remove the leaving char. If
+        `have == need` at any step, return true.
+
+        Time: O(|s2|) (comparing 26-element arrays is O(26) = O(1)).
+        Space: O(1).
+      deep: |
+        Comparing two int[26] arrays on every slide is technically a
+        constant-time op; for very large alphabets you would instead
+        keep a `matches` counter — increment when a position equalises,
+        decrement when it diverges, and check `matches == 26`.
+
+        Be careful with the first window: build it by iterating up to
+        `|s1|` without removing anything, then start sliding from
+        index `|s1|`.
+      common_mistakes: |
+        - Sorting both strings inside a loop (O(n * k log k)).
+        - Recreating the `have` array per window instead of incrementally
+          updating it.
+        - Off-by-one when handling the case `|s1| > |s2|` (return false early).
+      related_concepts: [sliding-window, anagram, frequency-array]
+      code_snippets:
+        - language: java
+          caption: Fixed-window frequency comparison
+          code: |
+            public boolean checkInclusion(String s1, String s2) {
+              if (s1.length() > s2.length()) return false;
+              int[] need = new int[26], have = new int[26];
+              for (int i = 0; i < s1.length(); i++) {
+                need[s1.charAt(i) - 'a']++;
+                have[s2.charAt(i) - 'a']++;
+              }
+              if (Arrays.equals(need, have)) return true;
+              for (int i = s1.length(); i < s2.length(); i++) {
+                have[s2.charAt(i) - 'a']++;
+                have[s2.charAt(i - s1.length()) - 'a']--;
+                if (Arrays.equals(need, have)) return true;
+              }
+              return false;
+            }
+    follow_ups:
+      - Find ALL starting indices of permutations of s1 in s2 (Find All Anagrams).
+      - What if the alphabet is full Unicode?
+
+  - slug: fruit-into-baskets
+    title: Fruit Into Baskets - longest subarray with at most 2 distinct values.
+    difficulty: medium
+    frequency: medium
+    tags: [arrays, sliding-window]
+    companies: [google, amazon]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/fruit-into-baskets/
+    source_section: "Fruit Into Baskets"
+    body: |
+      You walk down a row of fruit trees; `fruits[i]` is the fruit type
+      on tree `i`. You carry two baskets, each holding a single fruit
+      type but any quantity. Starting at any tree, you must pick exactly
+      one fruit per tree and stop the first time you hit a third type.
+      Return the maximum number of fruits you can collect.
+    answer:
+      hint: Sliding window with at most 2 distinct types - a special case of "K distinct".
+      brief: |
+        Identical pattern to "Longest Substring with at most K Distinct
+        Characters" with `k = 2`. Maintain a frequency map of fruit
+        types in the window; expand `right`, and while there are more
+        than 2 distinct types, advance `left` and decrement counts.
+        Track the max window size.
+
+        Time: O(n). Space: O(1) (at most 3 entries at a time).
+      deep: |
+        The "two baskets" framing hides what's really a max-window-with-
+        at-most-2-distinct problem. Spotting this disguise quickly is
+        the interview signal; the implementation is then five lines.
+
+        A common simplification when k is fixed to 2: track `last` and
+        `secondLast` as the two current fruit types plus their last
+        positions, but a HashMap is cleaner and generalises.
+      common_mistakes: |
+        - Treating it as a greedy / DP problem instead of a sliding window.
+        - Resetting the window from scratch when a new type is seen,
+          rather than just sliding `left` past the older type.
+      related_concepts: [sliding-window, longest-k-distinct]
+      code_snippets:
+        - language: java
+          caption: Sliding window k=2
+          code: |
+            public int totalFruit(int[] fruits) {
+              Map<Integer, Integer> count = new HashMap<>();
+              int left = 0, best = 0;
+              for (int right = 0; right < fruits.length; right++) {
+                count.merge(fruits[right], 1, Integer::sum);
+                while (count.size() > 2) {
+                  int f = fruits[left++];
+                  if (count.merge(f, -1, Integer::sum) == 0) count.remove(f);
+                }
+                best = Math.max(best, right - left + 1);
+              }
+              return best;
+            }
+    follow_ups:
+      - Generalise to K baskets (the K-distinct problem).
+      - What if some trees can be skipped?
+
+  - slug: subarrays-with-k-different
+    title: Count subarrays with exactly K different integers.
+    difficulty: hard
+    frequency: medium
+    tags: [arrays, sliding-window, math-trick]
+    companies: [google, amazon]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/subarrays-with-k-different-integers/
+    source_section: "Subarrays with K Different Integers"
+    body: |
+      Given an integer array `nums` and an integer `k`, return the
+      number of contiguous subarrays that contain exactly `k` distinct
+      integers.
+    answer:
+      hint: exactly(k) = atMost(k) - atMost(k - 1).
+      brief: |
+        "Exactly K distinct" is hard to count directly with a sliding
+        window because the window is not monotone. Use the identity:
+
+            exactly(k) = atMost(k) - atMost(k - 1)
+
+        Both `atMost(k)` queries are classic sliding-window problems
+        that count subarrays in O(n). Subtract to get the answer.
+
+        Time: O(n). Space: O(k).
+      deep: |
+        `atMost(k)` counts, for each `right`, the number of valid
+        subarrays ending at `right` with at most `k` distinct. That's
+        simply `right - left + 1` once the window has been shrunk to
+        be valid. Summing across positions gives the total.
+
+        Why subtract: any subarray with at most k distinct counts in
+        the first term; any with at most k-1 distinct also counts in
+        the second; the difference is "at most k but NOT at most k-1"
+        = exactly k.
+      common_mistakes: |
+        - Trying to maintain "exactly k" in a single window — the
+          window cannot shrink correctly because at most-k is monotone
+          but exactly-k is not.
+        - Off-by-one in the count formula `right - left + 1`.
+        - Recomputing the entire frequency map per window instead of
+          incremental updates.
+      related_concepts: [sliding-window, prefix-trick, two-pointer]
+      code_snippets:
+        - language: java
+          caption: atMost-difference technique
+          code: |
+            public int subarraysWithKDistinct(int[] nums, int k) {
+              return atMost(nums, k) - atMost(nums, k - 1);
+            }
+            private int atMost(int[] nums, int k) {
+              if (k < 0) return 0;
+              Map<Integer, Integer> count = new HashMap<>();
+              int left = 0, total = 0;
+              for (int right = 0; right < nums.length; right++) {
+                if (count.merge(nums[right], 1, Integer::sum) == 1) k--;
+                while (k < 0) {
+                  if (count.merge(nums[left++], -1, Integer::sum) == 0) k++;
+                }
+                total += right - left + 1;
+              }
+              return total;
+            }
+    follow_ups:
+      - Exactly K distinct sums (similar prefix-difference trick).
+      - Number of subarrays where the bitwise OR equals K.
+
+  - slug: max-consecutive-ones-iii
+    title: Max Consecutive Ones III - flip at most K zeroes to ones.
+    difficulty: medium
+    frequency: medium
+    tags: [arrays, sliding-window]
+    companies: [google, amazon]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/max-consecutive-ones-iii/
+    source_section: "Max Consecutive Ones III"
+    body: |
+      Given a binary array `nums` and an integer `k`, return the length
+      of the longest contiguous subarray containing only 1s after
+      flipping at most `k` zeros to 1.
+    answer:
+      hint: Sliding window where the constraint is "at most K zeroes inside".
+      brief: |
+        Expand `right` and count zeros inside the window. Whenever the
+        zero count exceeds `k`, advance `left` (and decrement the zero
+        count when leaving a zero). The window always satisfies
+        "at most k zeroes", so its length is a candidate answer.
+
+        Time: O(n). Space: O(1).
+      deep: |
+        Reframing trick: "max ones after flipping k zeros" = "longest
+        window with at most k zeros". This rephrasing converts an
+        otherwise vague problem into a textbook variable-size sliding
+        window.
+
+        Note we don't shrink to exactly k zeros — only to at most k.
+        Maintaining maximum-valid-window semantics is the same as
+        "longest substring satisfying a monotone predicate".
+      common_mistakes: |
+        - Trying combinatorial enumeration of which zeros to flip.
+        - Counting ones inside the window instead of zeros - works but
+          is less natural and easier to mess up.
+      related_concepts: [sliding-window, longest-k-distinct]
+      code_snippets:
+        - language: java
+          caption: Variable-window zero counter
+          code: |
+            public int longestOnes(int[] nums, int k) {
+              int left = 0, zeros = 0, best = 0;
+              for (int right = 0; right < nums.length; right++) {
+                if (nums[right] == 0) zeros++;
+                while (zeros > k) {
+                  if (nums[left++] == 0) zeros--;
+                }
+                best = Math.max(best, right - left + 1);
+              }
+              return best;
+            }
+    follow_ups:
+      - Return the actual indices to flip, not just the length.
+      - What if you also pay a cost per flip?
+
+  - slug: minimum-size-subarray-sum
+    title: Minimum size subarray with sum at least target.
+    difficulty: medium
+    frequency: high
+    tags: [arrays, sliding-window]
+    companies: [amazon, google, microsoft]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/minimum-size-subarray-sum/
+    source_section: "Minimum Size Subarray Sum"
+    body: |
+      Given an array of positive integers `nums` and a positive integer
+      `target`, return the minimal length of a contiguous subarray whose
+      sum is at least `target`. Return 0 if no such subarray exists.
+    answer:
+      hint: Grow the window while sum < target; shrink while sum >= target.
+      brief: |
+        Maintain a window sum. Expand `right` and add `nums[right]`.
+        Whenever the window sum reaches `target`, record its length and
+        shrink from the left while the sum is still at least `target`,
+        each time subtracting `nums[left]` and advancing `left`.
+
+        Time: O(n) (each index enters and leaves the window once).
+        Space: O(1).
+      deep: |
+        This sliding window only works because all elements are
+        positive — the prefix sum is monotonically increasing, so once
+        you've found a valid window you can safely keep shrinking
+        without missing a smaller valid window.
+
+        For arrays with negative values, the same problem becomes a
+        prefix-sum + monotonic deque task (Shortest Subarray with Sum
+        at Least K).
+      common_mistakes: |
+        - Using a single `if` instead of `while` when shrinking —
+          misses cases where multiple lefts can be removed.
+        - Returning Integer.MAX_VALUE instead of 0 when no window found.
+        - Forgetting the all-positive assumption when adapting to
+          negative numbers.
+      related_concepts: [sliding-window, prefix-sum, monotonic-deque]
+      code_snippets:
+        - language: java
+          caption: Shrink-while-valid window
+          code: |
+            public int minSubArrayLen(int target, int[] nums) {
+              int left = 0, sum = 0, best = Integer.MAX_VALUE;
+              for (int right = 0; right < nums.length; right++) {
+                sum += nums[right];
+                while (sum >= target) {
+                  best = Math.min(best, right - left + 1);
+                  sum -= nums[left++];
+                }
+              }
+              return best == Integer.MAX_VALUE ? 0 : best;
+            }
+    follow_ups:
+      - O(n log n) prefix-sum + binary search alternative.
+      - Handle negative numbers (Shortest Subarray with Sum at Least K).

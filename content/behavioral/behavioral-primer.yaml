@@ -1,0 +1,222 @@
+section: behavioral
+topic:
+  slug: behavioral-primer
+  name: Behavioral - STAR Format + Common Prompts (Primer)
+  description: Common behavioral questions and how to structure answers in Situation / Task / Action / Result.
+  sort_order: 10
+
+questions:
+  - slug: star-template
+    title: How do you use the STAR format?
+    difficulty: easy
+    tags: [star, fundamentals]
+    answer:
+      brief: |
+        - **S**ituation — set the scene briefly (~15 seconds): what was
+          the project, what was your role.
+        - **T**ask — what specifically was your responsibility / what
+          was the goal.
+        - **A**ction — what YOU did (not "we"). Be specific about
+          decisions and trade-offs.
+        - **R**esult — measurable outcome. Numbers if you have them,
+          honest assessment of what went wrong if it didn't all work.
+
+        Spend ~70% of airtime on Action. Most candidates over-describe
+        Situation and under-describe Action — the Action is what the
+        interviewer is evaluating.
+      deep: |
+        Pro moves:
+
+        - **End with a learning** — "What I'd do differently next time
+          is X" shows growth mindset.
+        - **Quantify** — "cut p95 from 800ms to 180ms" beats "improved
+          performance".
+        - **Own failures, share credit** — "I made the call to ship; in
+          hindsight I should have run a load test" sounds senior.
+
+  - slug: tell-me-about-yourself
+    title: "Tell me about yourself - what should I include?"
+    difficulty: easy
+    tags: [intro, opener]
+    answer:
+      brief: |
+        90 seconds, three parts:
+
+        1. **Past, briefly** — degree / current role, one sentence.
+        2. **What you've built recently** — your best 1-2 projects in
+           plain language, focus on impact.
+        3. **What you want next** — "I'm looking for a junior backend
+           role where I can ship to production and learn from senior
+           engineers" makes your motivation clear and aligns to the
+           opening.
+
+        Avoid: chronological resume read-aloud, irrelevant hobbies,
+        personal life details.
+
+  - slug: difficult-bug
+    title: Tell me about the hardest bug you debugged.
+    difficulty: medium
+    tags: [debugging, technical]
+    companies: [google, amazon]
+    answer:
+      hint: Concurrency or distributed bugs make great stories.
+      brief: |
+        Pick a bug where the symptom and cause were far apart.
+        Strong story arcs:
+
+        - **Race condition** — intermittent failure, only under load.
+        - **Distributed consistency** — works in isolation, fails in
+          production.
+        - **Memory leak** — service runs for days then OOMs.
+        - **Off-by-one in a critical path** that no test caught.
+
+        Structure: symptom → what you suspected first → how you ruled
+        it out → what you measured → moment of insight → fix → what
+        you added so it can't happen again (test / monitor / lint rule).
+
+  - slug: leadership
+    title: Tell me about a time you showed leadership without authority.
+    difficulty: medium
+    tags: [leadership]
+    companies: [amazon, google, meta]
+    answer:
+      brief: |
+        Strong examples (no manager title required):
+
+        - **Set the technical direction** — you proposed an architecture
+          and convinced peers to adopt it.
+        - **Unblocked teammates** — they were stuck on X, you spent your
+          time onboarding them.
+        - **Drove a quality bar** — you started writing tests / code
+          review standards / a style guide that others picked up.
+        - **Cross-team coordination** — you noticed two teams were
+          duplicating work and got them aligned.
+
+        Make Action concrete. "I scheduled a 30-min sync with team B,
+        showed them our schema, and we agreed on a contract" beats "I
+        worked with team B".
+
+  - slug: conflict
+    title: Tell me about a conflict with a teammate.
+    difficulty: medium
+    tags: [conflict, collaboration]
+    companies: [amazon, meta]
+    answer:
+      brief: |
+        Pick a *technical* disagreement, not an interpersonal one. The
+        interviewer wants to see how you handle differing opinions, not
+        whether you can complain.
+
+        Structure:
+
+        - **What we disagreed on** — concrete technical choice.
+        - **How I made my case** — data, prototype, listing trade-offs.
+        - **How I listened** — what I learned from their position.
+        - **How it resolved** — we picked one, or merged ideas.
+        - **What I took from it** — even if I "won", what was right
+          about their concern.
+
+        Red flag answers: "they were wrong and I proved it"; anything
+        that sounds personal.
+
+  - slug: failure-story-example
+    title: Tell me about a time you failed.
+    difficulty: medium
+    tags: [failure, growth-mindset]
+    companies: [amazon, google]
+    answer:
+      brief: |
+        Pick a real failure, not a humble-brag ("I worked too hard"). Show:
+
+        - **What you owned** — your specific contribution to the failure.
+        - **Cost** — what didn't work, who was affected.
+        - **What you learned** — the change in approach since.
+        - **Evidence of change** — concrete thing you do differently
+          now because of it.
+
+        Good failures: shipped something that broke, made the wrong
+        architectural call, missed a deadline, gave bad code review,
+        didn't speak up about a risk you saw.
+
+  - slug: ownership
+    title: Tell me about a time you took ownership.
+    difficulty: medium
+    tags: [ownership, amazon-leadership-principle]
+    companies: [amazon]
+    answer:
+      brief: |
+        Amazon especially is testing for **end-to-end accountability**:
+        you saw something needed doing, even though it wasn't strictly
+        yours, and you drove it.
+
+        Strong patterns:
+
+        - Production incident in code you didn't write — you stayed
+          late, fixed it, wrote the post-mortem.
+        - Spec was ambiguous — you wrote the design doc and got
+          stakeholders to sign off.
+        - Repeated manual task — you automated it for the team.
+
+        Don't say "it wasn't my job, but..." — say "I noticed X, so I
+        took it on because no one else would have".
+
+  - slug: time-pressure
+    title: Tell me about a time you worked under tight deadline pressure.
+    difficulty: medium
+    tags: [time-management]
+    answer:
+      brief: |
+        Show prioritization, not heroism. "I worked 80 hours that week"
+        is a red flag for sustainability. "I cut scope in agreement
+        with the PM" is a green flag.
+
+        Good structure:
+
+        - **What was at stake** — concrete deadline + cost of missing it.
+        - **How I scoped** — what I deferred, what I shipped first.
+        - **How I communicated** — kept stakeholders informed about
+          trade-offs.
+        - **Outcome** — shipped on time / accepted slip with notice.
+        - **What I'd change** — earlier risk surfacing next time.
+
+  - slug: learning-fast
+    title: Tell me about a time you learned a new technology quickly.
+    difficulty: easy
+    tags: [learning, growth]
+    answer:
+      brief: |
+        Concrete pattern:
+
+        - **Context** — needed to use X (Kafka / Kubernetes / React) for
+          a real deliverable.
+        - **How I learned** — official docs first, built a tiny toy
+          project to feel the API, then attacked the real problem with
+          frequent rollbacks.
+        - **Gotcha I hit** — pick one concrete thing that taught you the
+          gap between docs and reality.
+        - **What I shipped** — measurable outcome.
+
+        Don't list certifications or courses. Demonstrate that you can
+        learn from doing.
+
+  - slug: mentorship
+    title: Tell me about a time you mentored someone.
+    difficulty: medium
+    tags: [mentorship, communication]
+    answer:
+      brief: |
+        Even as a junior, you can mentor: onboarding a newer teammate,
+        explaining a library to a peer, running a study group, doing
+        thoughtful code reviews.
+
+        Show:
+
+        - **What they didn't know** — concrete gap.
+        - **How you taught** — not "I told them", but "I had them
+          drive while I asked questions" or "I wrote a doc they could
+          reference".
+        - **Their growth** — what they could do after that they
+          couldn't before.
+
+        Mentoring stories double as evidence of leadership and clear
+        communication.

@@ -1,0 +1,771 @@
+section: dsa
+topic:
+  slug: dynamic-programming
+  name: Dynamic Programming - Patterns and Problems
+  description: Classic DP - knapsack, LCS, LIS, coin change, edit distance, partition.
+  sort_order: 40
+
+questions:
+  - slug: climbing-stairs
+    title: Climbing stairs (DP intro)
+    difficulty: easy
+    frequency: high
+    tags: [dp, fibonacci, intro]
+    companies: [amazon, adobe]
+    source_url: https://leetcode.com/problems/climbing-stairs/
+    body: |
+      You're climbing a staircase that takes `n` steps. Each move you
+      can take 1 or 2 steps. How many distinct ways to reach the top?
+    answer:
+      hint: It's the Fibonacci recurrence.
+      brief: |
+        Let `f(n)` = ways to reach step n.
+
+        `f(n) = f(n - 1) + f(n - 2)` because the last move was either
+        a 1-step (from n-1) or a 2-step (from n-2).
+
+        Base: f(1) = 1, f(2) = 2.
+
+        Bottom-up loop: O(n) time, O(1) space (just two variables).
+      deep: |
+        This is the simplest DP example - it's also the canonical
+        teaching of:
+
+        - **Memoization** (top-down DP): write the natural recursion,
+          add a cache.
+        - **Tabulation** (bottom-up DP): fill an array iteratively.
+        - **Space-optimization**: when each state only depends on a
+          fixed number of previous states, you can drop the array
+          and keep only those few variables.
+
+        For interviewing, always articulate which of the three you're
+        doing and why. Bottom-up + O(1) space is the production
+        answer.
+
+        Extensions for 1/2/3 steps, or arbitrary `int[] steps`, are
+        just larger recurrences with the same shape.
+      common_mistakes: |
+        - Recursive without memoization - O(2^n).
+        - Confusing 0-indexed vs 1-indexed base cases.
+        - Computing `f(n)` for very large n with int -> overflow
+          (use long, or modulo per spec).
+      related_concepts: [fibonacci, memoization, tabulation, space-optimization]
+      code_snippets:
+        - language: java
+          caption: O(1) space bottom-up
+          code: |
+            public int climbStairs(int n) {
+              if (n <= 2) return n;
+              int a = 1, b = 2;
+              for (int i = 3; i <= n; i++) {
+                int c = a + b; a = b; b = c;
+              }
+              return b;
+            }
+
+  - slug: house-robber
+    title: House Robber (linear DP with constraint)
+    difficulty: medium
+    frequency: high
+    tags: [dp, linear-dp]
+    companies: [amazon, google, meta]
+    source_url: https://leetcode.com/problems/house-robber/
+    body: |
+      You're a thief. Houses in a row each contain money `nums[i]`.
+      Constraint: you can't rob two adjacent houses (silent alarm
+      triggers). What's the max money you can rob?
+    answer:
+      hint: At each house, you either skip it (take previous best) or rob it (take best from 2 ago + current).
+      brief: |
+        Let `dp[i]` = max money from houses 0..i.
+
+        `dp[i] = max(dp[i - 1], dp[i - 2] + nums[i])`
+
+        Either skip house i (inherit dp[i-1]) or take it
+        (dp[i-2] + nums[i]).
+
+        Base: dp[0] = nums[0], dp[1] = max(nums[0], nums[1]).
+
+        O(n) time, O(1) space (two rolling variables).
+      deep: |
+        This pattern - "for each position, choose to include or skip,
+        with a constraint" - generalizes to:
+
+        - **House Robber II** (circular): houses are in a circle.
+          Run the same DP twice: once excluding house 0, once
+          excluding house n-1, take the max. The circle is broken by
+          forcing one of the endpoints out.
+        - **House Robber III** (binary tree): same constraint but
+          along tree edges. DFS returning (rob_this, skip_this).
+        - **Delete and earn**: convert to "houses" by bucket sum per
+          value, then run House Robber on the buckets.
+
+        Recognize the family: any time you see "pick non-adjacent /
+        non-conflicting items maximizing sum", you're looking at this
+        DP.
+      common_mistakes: |
+        - Greedy "always rob the bigger one" - wrong (e.g.,
+          [2, 1, 1, 2]).
+        - Off-by-one with the base cases when n == 1.
+        - On House Robber II forgetting to handle n == 1 (would call
+          the inner DP on an empty range).
+      related_concepts: [linear-dp, house-robber-ii, delete-and-earn]
+      code_snippets:
+        - language: java
+          caption: O(1) space
+          code: |
+            public int rob(int[] nums) {
+              int prev = 0, curr = 0;
+              for (int x : nums) {
+                int next = Math.max(curr, prev + x);
+                prev = curr; curr = next;
+              }
+              return curr;
+            }
+
+  - slug: coin-change-min-coins
+    title: Coin Change - minimum coins to make amount
+    difficulty: medium
+    frequency: high
+    tags: [dp, unbounded-knapsack]
+    companies: [amazon, google, meta, uber]
+    source_url: https://leetcode.com/problems/coin-change/
+    body: |
+      Given coin denominations `coins[]` (infinite supply each) and
+      a target `amount`, return the minimum number of coins to make
+      `amount`. Return -1 if impossible.
+    answer:
+      hint: Unbounded knapsack DP. dp[a] = min coins to make a.
+      brief: |
+        `dp[a]` = min coins to make amount `a`.
+
+        Base: `dp[0] = 0`. Initialize all others to `amount + 1`
+        (sentinel for "impossible/infinity").
+
+        `dp[a] = min over coins c <= a of (dp[a - c] + 1)`
+
+        Answer: `dp[amount] > amount ? -1 : dp[amount]`.
+
+        O(amount * coins.length) time, O(amount) space.
+      deep: |
+        Two common DP shapes for coin problems - know which is which:
+
+        1. **MINIMUM COINS (this problem)**: outer loop over amounts,
+           inner loop over coins, take MIN. Order doesn't matter.
+
+        2. **NUMBER OF WAYS (Coin Change II)**: outer loop over COINS,
+           inner loop over amounts, ADD. Order matters - if you flip
+           them you count permutations instead of combinations.
+
+        The amount/coin loop ordering is a frequent gotcha. The rule:
+        if combinations (order doesn't matter), put coins on the
+        outer loop. If permutations, put amounts on the outer loop.
+
+        **Greedy doesn't work in general** for arbitrary coin sets
+        (e.g., [1, 3, 4], amount 6 -> greedy picks 4+1+1, DP picks
+        3+3). It DOES work for canonical sets like US coins.
+      common_mistakes: |
+        - Using `Integer.MAX_VALUE` as the "impossible" sentinel,
+          then doing `dp[a - c] + 1` -> overflow.
+        - Greedy approach - wrong for arbitrary denominations.
+        - Confusing the loop ordering with Coin Change II.
+      real_world_examples: |
+        - Cash register change-making (with greedy hacks for
+          canonical currencies).
+        - Splitting an invoice into available unit sizes.
+      related_concepts: [unbounded-knapsack, coin-change-ii, greedy]
+      code_snippets:
+        - language: java
+          caption: Bottom-up DP
+          code: |
+            public int coinChange(int[] coins, int amount) {
+              int[] dp = new int[amount + 1];
+              Arrays.fill(dp, amount + 1);
+              dp[0] = 0;
+              for (int a = 1; a <= amount; a++)
+                for (int c : coins)
+                  if (c <= a) dp[a] = Math.min(dp[a], dp[a - c] + 1);
+              return dp[amount] > amount ? -1 : dp[amount];
+            }
+    follow_ups:
+      - How many DIFFERENT WAYS to make the amount? (Coin Change II)
+      - What changes when each coin can be used at most once? (0/1 knapsack)
+
+  - slug: longest-increasing-subsequence
+    title: Longest Increasing Subsequence (LIS)
+    difficulty: medium
+    frequency: high
+    tags: [dp, lis, binary-search, patience-sort]
+    companies: [amazon, google, meta]
+    source_url: https://leetcode.com/problems/longest-increasing-subsequence/
+    body: |
+      Given an integer array `nums`, return the length of the longest
+      strictly increasing subsequence.
+    answer:
+      hint: O(n^2) is the natural DP. O(n log n) uses patience-sort / binary search.
+      brief: |
+        Two solutions:
+
+        1. **DP O(n^2)**: `dp[i]` = LIS length ending at i. For each
+           i, scan all j < i; if `nums[j] < nums[i]`, update
+           `dp[i] = max(dp[i], dp[j] + 1)`. Answer is max(dp).
+
+        2. **Patience-sort O(n log n)**: maintain a `tails[]` array
+           where `tails[k]` = smallest possible tail of an LIS of
+           length k+1. For each x, binary-search the first
+           `tails[i] >= x` and replace it (or append if none).
+           Length of `tails` = LIS length.
+      deep: |
+        **About the O(n log n) algorithm**: the contents of `tails`
+        at the end are NOT a valid LIS - they're just the smallest
+        possible tails. To reconstruct the actual subsequence you
+        need parent pointers stored separately.
+
+        **Why "smallest possible tail" is right**: a smaller tail
+        keeps more room for future elements to extend the
+        subsequence. Greedy from the future's perspective.
+
+        **Variants**:
+        - Longest non-decreasing subsequence: use `>` instead of `>=`
+          in the binary search.
+        - Number of LIS: O(n^2) DP carrying both length and count.
+        - Russian Doll Envelopes (2D LIS): sort by one dim asc,
+          tiebreak the other dim desc to forbid same-dim ties, then
+          LIS on the second dim. Classic.
+      common_mistakes: |
+        - Confusing "subsequence" (gaps allowed) with "substring"
+          (contiguous).
+        - In the binary-search version, using `Arrays.binarySearch` -
+          when the value isn't found, it returns -(insertion point)
+          - 1, which is easy to mishandle. Use a custom lower_bound.
+        - Strict vs. non-strict: getting the bound wrong gives off-by-
+          one on plateaus.
+      real_world_examples: |
+        - Stock-price max-monotone subsequence.
+        - Stacking boxes / dolls.
+        - Genome alignment / longest common subsequence-style
+          problems.
+      tradeoffs: |
+        O(n^2) DP: easy to write, easy to extend (count of LIS,
+        actual sequence). O(n log n): faster but the array contents
+        are not the answer, only the length.
+      related_concepts: [lis, lcs, binary-search, patience-sort]
+      code_snippets:
+        - language: java
+          caption: O(n log n) patience-sort
+          code: |
+            public int lengthOfLIS(int[] nums) {
+              int[] tails = new int[nums.length];
+              int size = 0;
+              for (int x : nums) {
+                int lo = 0, hi = size;
+                while (lo < hi) {
+                  int mid = (lo + hi) >>> 1;
+                  if (tails[mid] < x) lo = mid + 1;
+                  else hi = mid;
+                }
+                tails[lo] = x;
+                if (lo == size) size++;
+              }
+              return size;
+            }
+
+  - slug: longest-common-subsequence
+    title: Longest Common Subsequence (LCS)
+    difficulty: medium
+    frequency: high
+    tags: [dp, lcs, 2d-dp]
+    companies: [amazon, google, meta]
+    source_url: https://leetcode.com/problems/longest-common-subsequence/
+    body: |
+      Given two strings `text1` and `text2`, return the length of
+      their longest common subsequence.
+    answer:
+      hint: 2D DP on (i, j) where i = prefix of text1, j = prefix of text2.
+      brief: |
+        `dp[i][j]` = LCS length of text1[0..i) and text2[0..j).
+
+        Recurrence:
+        - If `text1[i-1] == text2[j-1]` -> `dp[i][j] = dp[i-1][j-1] + 1`
+        - Else -> `dp[i][j] = max(dp[i-1][j], dp[i][j-1])`
+
+        Base: dp[0][*] = dp[*][0] = 0.
+
+        O(n*m) time and space. Can be space-reduced to O(min(n, m))
+        by rolling two rows.
+      deep: |
+        Why the diagonal: when the two chars match, the LCS is
+        whatever the LCS of the two shorter prefixes was, plus this
+        char. When they don't, the LCS is the best of "drop a char
+        from text1" or "drop one from text2".
+
+        LCS is one of the most generalizable DP patterns - it
+        underlies:
+        - **Edit distance** (Levenshtein): same shape, three
+          transitions for insert/delete/replace.
+        - **Diff algorithms** (e.g., `git diff`, `diff -u`): based on
+          LCS to find the common backbone of two files.
+        - **Shortest common supersequence**: `n + m - LCS`.
+        - **Longest palindromic subsequence**: LCS of s and
+          reverse(s).
+        - **Distinct subsequences count** (Leetcode 115).
+
+        Space optimization: only the previous row is needed -> use
+        two int[] arrays (or one + a temp var) of size min(n, m) + 1.
+      common_mistakes: |
+        - 1-indexed vs 0-indexed - the +1 in `dp[i-1][j-1] + 1`
+          assumes 1-based.
+        - Confusing LCS (subsequence) with longest common SUBSTRING
+          (contiguous - different DP).
+        - Trying to add diagonal `dp[i-1][j-1]` even when chars don't
+          match (which is wrong; only matches contribute).
+      real_world_examples: |
+        - `diff` / merge tools.
+        - DNA sequence alignment.
+        - Spell-checker variants.
+      related_concepts: [edit-distance, lis, longest-palindromic-subsequence, diff]
+      code_snippets:
+        - language: java
+          caption: 2D DP
+          code: |
+            public int longestCommonSubsequence(String s, String t) {
+              int n = s.length(), m = t.length();
+              int[][] dp = new int[n + 1][m + 1];
+              for (int i = 1; i <= n; i++)
+                for (int j = 1; j <= m; j++)
+                  dp[i][j] = (s.charAt(i-1) == t.charAt(j-1))
+                    ? dp[i-1][j-1] + 1
+                    : Math.max(dp[i-1][j], dp[i][j-1]);
+              return dp[n][m];
+            }
+
+  - slug: edit-distance
+    title: Edit Distance (Levenshtein)
+    difficulty: hard
+    frequency: medium
+    tags: [dp, lcs-family, edit-distance]
+    companies: [google, microsoft, amazon]
+    source_url: https://leetcode.com/problems/edit-distance/
+    body: |
+      Given two strings `word1` and `word2`, return the minimum
+      number of operations to convert word1 into word2. Allowed
+      operations: insert a character, delete a character, replace
+      a character.
+    answer:
+      hint: 2D DP like LCS, with insert / delete / replace transitions.
+      brief: |
+        `dp[i][j]` = min ops to convert word1[0..i) to word2[0..j).
+
+        - If `word1[i-1] == word2[j-1]` -> dp[i][j] = dp[i-1][j-1]
+          (no op).
+        - Else -> 1 + min(
+            dp[i-1][j],       // delete from word1
+            dp[i][j-1],       // insert into word1
+            dp[i-1][j-1]      // replace
+          )
+
+        Base: dp[0][j] = j (insert all of word2), dp[i][0] = i
+        (delete all of word1).
+
+        O(n*m) time and space.
+      deep: |
+        Understanding which operation each transition models:
+
+        - `dp[i-1][j] + 1`: we already converted word1[0..i-1) to
+          word2[0..j); now delete word1[i-1] to handle the extra
+          char in word1.
+        - `dp[i][j-1] + 1`: we converted word1[0..i) to word2[0..j-1);
+          now insert word2[j-1] to extend.
+        - `dp[i-1][j-1] + 1`: we converted the previous prefixes; the
+          last chars differ, so REPLACE word1[i-1] with word2[j-1].
+
+        Variants:
+        - **Damerau-Levenshtein**: also allows transposition (swap
+          two adjacent chars), useful for typo correction.
+        - **One Edit Distance**: O(n + m) with early termination.
+        - **Different op costs**: weight insert/delete/replace
+          differently; same DP shape, different multipliers.
+      common_mistakes: |
+        - Forgetting one of the three transitions.
+        - Initializing the base row/column to 0 instead of `j` / `i`.
+        - Confusing "min ops to convert" with "edit distance" - same
+          thing, but verify the spec.
+      real_world_examples: |
+        - Spell-checkers (suggest words within edit distance 1-2).
+        - DNA mutation distance.
+        - Fuzzy file/string matching (rsync, fzf).
+      tradeoffs: |
+        Standard O(n*m) DP is unavoidable in the general case. For
+        large strings with small expected distance, the Ukkonen
+        algorithm runs in O(n * d) where d is the actual distance.
+      related_concepts: [lcs, levenshtein, fuzzy-matching, damerau]
+      code_snippets:
+        - language: java
+          caption: 2D DP
+          code: |
+            public int minDistance(String a, String b) {
+              int n = a.length(), m = b.length();
+              int[][] dp = new int[n + 1][m + 1];
+              for (int i = 0; i <= n; i++) dp[i][0] = i;
+              for (int j = 0; j <= m; j++) dp[0][j] = j;
+              for (int i = 1; i <= n; i++)
+                for (int j = 1; j <= m; j++)
+                  dp[i][j] = a.charAt(i-1) == b.charAt(j-1)
+                    ? dp[i-1][j-1]
+                    : 1 + Math.min(dp[i-1][j-1],
+                        Math.min(dp[i-1][j], dp[i][j-1]));
+              return dp[n][m];
+            }
+
+  - slug: 0-1-knapsack
+    title: 0/1 Knapsack
+    difficulty: medium
+    frequency: medium
+    tags: [dp, knapsack, 0-1-knapsack]
+    companies: [amazon, google]
+    body: |
+      Given N items with weights `w[i]` and values `v[i]`, and a
+      knapsack of capacity W, choose a subset (each item at most
+      once) to maximize total value subject to total weight <= W.
+    answer:
+      hint: 2D DP on (item index, remaining capacity). Each item is take-or-skip.
+      brief: |
+        `dp[i][c]` = max value using items 0..i-1 with capacity c.
+
+        - Skip item i: `dp[i][c] = dp[i-1][c]`.
+        - Take item i (if `w[i] <= c`):
+          `dp[i][c] = max(dp[i][c], dp[i-1][c - w[i]] + v[i])`.
+
+        Answer: `dp[N][W]`.
+
+        O(N*W) time. Space can be reduced to O(W) using a single
+        row, but iterate capacity **descending** to avoid using the
+        same item twice.
+      deep: |
+        Why the descending iteration in the 1D version:
+
+        - Forward iteration would let `dp[c]` use the freshly-updated
+          `dp[c - w[i]]`, which corresponds to having taken item i
+          already - that's UNBOUNDED knapsack semantics, not 0/1.
+        - Reverse iteration ensures `dp[c - w[i]]` is still from the
+          previous "row", i.e., before item i was considered.
+
+        This subtle direction-of-iteration distinction is one of the
+        most common interview gotchas - and it's literally the
+        difference between 0/1 and unbounded knapsack.
+
+        **Knapsack family**:
+        - 0/1: each item once.
+        - Unbounded: each item infinitely.
+        - Bounded: each item at most k_i times.
+        - Fractional: greedy by value/weight ratio (NOT DP).
+        - Subset sum: 0/1 knapsack with value == weight, asking
+          "is there a subset summing to W?".
+        - Partition equal subset sum: same as subset sum on total/2.
+      common_mistakes: |
+        - 1D forward iteration on 0/1 knapsack -> unbounded answer.
+        - Confusing knapsack with subset sum (which is essentially a
+          boolean knapsack).
+        - Forgetting that W must fit in an int / not overflow.
+      real_world_examples: |
+        - Project portfolio selection under budget.
+        - Resource allocation in scheduling.
+        - Cargo loading.
+      tradeoffs: |
+        DP is pseudo-polynomial (O(N*W) - polynomial in W's MAGNITUDE,
+        exponential in W's BITS). For huge W with small N, branch-
+        and-bound or meet-in-the-middle beats DP. Fractional knapsack
+        admits a clean greedy but doesn't generalize to 0/1.
+      related_concepts: [unbounded-knapsack, subset-sum, partition-equal-sum]
+      code_snippets:
+        - language: java
+          caption: 1D space-optimized 0/1 knapsack
+          code: |
+            public int knapsack(int W, int[] w, int[] v) {
+              int[] dp = new int[W + 1];
+              for (int i = 0; i < w.length; i++)
+                for (int c = W; c >= w[i]; c--)
+                  dp[c] = Math.max(dp[c], dp[c - w[i]] + v[i]);
+              return dp[W];
+            }
+
+  - slug: partition-equal-subset-sum
+    title: Partition Equal Subset Sum
+    difficulty: medium
+    frequency: medium
+    tags: [dp, subset-sum, knapsack]
+    companies: [amazon, meta]
+    source_url: https://leetcode.com/problems/partition-equal-subset-sum/
+    body: |
+      Given a non-empty array of positive integers, determine if it
+      can be partitioned into two subsets with equal sum.
+    answer:
+      hint: Equivalent to "is there a subset summing to total/2?". Boolean knapsack.
+      brief: |
+        - If `total` is odd -> impossible.
+        - Otherwise target = total / 2; ask "is there a subset
+          summing to target?".
+
+        Boolean knapsack: `dp[c]` = true if some subset sums to c.
+        Start `dp[0] = true`. For each num, iterate c from target
+        down to num: `dp[c] |= dp[c - num]`.
+
+        O(N * total) time, O(total) space.
+      deep: |
+        This is one of the cleanest reductions in DP - recognizing
+        that "partition into equal halves" reduces to "find a subset
+        summing to half the total" is the key insight.
+
+        Why we iterate descending in the 1D version: same reason as
+        0/1 knapsack - avoid using each number twice.
+
+        Bit-set optimization: maintain a single `BitSet` `dp` of size
+        target+1. For each num, `dp |= dp << num`. This is the
+        fastest practical implementation for moderate-sized inputs
+        because it processes target bits in parallel per word.
+
+        Related problem: **Target Sum** - assign +/- to each number
+        to reach a target. Reduces to subset sum by algebra:
+        if S = sum of all, P = positive subset, then 2P - S = target,
+        so P = (S + target) / 2.
+      common_mistakes: |
+        - Forgetting the odd-total fast fail.
+        - Forward iteration in the 1D loop -> bug from item reuse.
+        - Allocating dp of size total+1 instead of target+1 - wastes
+          memory.
+      related_concepts: [0-1-knapsack, subset-sum, target-sum, bitset-dp]
+      code_snippets:
+        - language: java
+          caption: 1D boolean knapsack
+          code: |
+            public boolean canPartition(int[] nums) {
+              int total = 0;
+              for (int x : nums) total += x;
+              if (total % 2 != 0) return false;
+              int target = total / 2;
+              boolean[] dp = new boolean[target + 1];
+              dp[0] = true;
+              for (int num : nums)
+                for (int c = target; c >= num; c--)
+                  dp[c] = dp[c] || dp[c - num];
+              return dp[target];
+            }
+
+  - slug: unique-paths-grid
+    title: Unique Paths in a grid
+    difficulty: medium
+    frequency: medium
+    tags: [dp, grid-dp, combinatorics]
+    companies: [amazon, meta, google]
+    source_url: https://leetcode.com/problems/unique-paths/
+    body: |
+      A robot starts at the top-left of an m x n grid. It can only
+      move right or down. How many distinct paths to the bottom-right?
+    answer:
+      hint: 2D DP - dp[i][j] = paths to (i, j) = dp[i-1][j] + dp[i][j-1].
+      brief: |
+        Each cell's path count = path count from above + from left.
+
+        Base: top row and left column = 1 (only one way each).
+
+        Recurrence: `dp[i][j] = dp[i-1][j] + dp[i][j-1]`.
+
+        Answer: `dp[m-1][n-1]`.
+
+        O(m*n) time, O(n) space with rolling rows.
+      deep: |
+        **Closed-form**: choose (m-1) down moves out of (m+n-2) total
+        moves -> C(m+n-2, m-1). O(min(m, n)) time using multiplicative
+        formula. Worth mentioning as a stretch answer.
+
+        **Unique Paths II**: same problem with obstacles - cells
+        marked 1 are blocked. Same DP, just set `dp[i][j] = 0` at
+        blocked cells. The closed-form doesn't apply.
+
+        **Unique Paths III**: visit EVERY non-obstacle cell exactly
+        once. NP-hard family (Hamiltonian-path-like) - backtracking
+        only.
+
+        This DP is also the foundation for:
+        - **Min/Max path sum**: same shape, sum instead of count.
+        - **Cherry pickup**: two simultaneous walks - 3D or 4D DP.
+      common_mistakes: |
+        - Initializing the inner cells before the boundary.
+        - Off-by-one: a 1x1 grid has exactly 1 path, not 0.
+        - Overflow on very large grids - use long if m+n > ~30.
+      related_concepts: [grid-dp, combinatorics, min-path-sum]
+      code_snippets:
+        - language: java
+          caption: O(n) space grid DP
+          code: |
+            public int uniquePaths(int m, int n) {
+              int[] dp = new int[n];
+              Arrays.fill(dp, 1);
+              for (int i = 1; i < m; i++)
+                for (int j = 1; j < n; j++)
+                  dp[j] += dp[j - 1];
+              return dp[n - 1];
+            }
+
+  - slug: word-break-dp
+    title: Word Break (DP perspective)
+    difficulty: medium
+    frequency: high
+    tags: [dp, strings, trie]
+    companies: [amazon, meta, google]
+    source_url: https://leetcode.com/problems/word-break/
+    body: |
+      Given string `s` and dictionary `wordDict`, can `s` be
+      segmented into space-separated words from the dictionary?
+      Words may be reused.
+
+      (Same as the strings-patterns question - included here under
+      the DP lens.)
+    answer:
+      hint: dp[i] = "prefix of length i is segmentable".
+      brief: |
+        `dp[i]` = true if `s[0..i)` can be segmented.
+
+        Base: `dp[0] = true`.
+
+        Transition: `dp[i] = true` if any `j < i` has `dp[j]` true
+        AND `s[j..i)` is in dictionary.
+
+        O(n^2 * avg word lookup) - or O(n * maxWordLen) with the
+        max-word-length bound.
+      deep: |
+        Why DP works: segmentability of a prefix only depends on
+        segmentability of shorter prefixes. Classic "decompose by
+        the LAST chosen item" pattern - here the last item is the
+        last dictionary word.
+
+        Trie alternative: walk the trie from each position, marking
+        future indices as you hit terminal nodes. Avoids substring
+        allocation.
+
+        **Word Break II** (return ALL segmentations): can't be done
+        in polynomial output time in general because the output is
+        exponential. Use memoized recursion returning
+        `List<String>`. Use the DP-pruning result first to fast-fail
+        if no segmentation exists.
+      related_concepts: [string-dp, trie, memoization, word-break-ii]
+
+  - slug: maximum-product-subarray
+    title: Maximum Product Subarray
+    difficulty: medium
+    frequency: medium
+    tags: [dp, array, kadane-variant]
+    companies: [amazon, linkedin]
+    source_url: https://leetcode.com/problems/maximum-product-subarray/
+    body: |
+      Given an integer array, find the contiguous subarray with the
+      largest product.
+    answer:
+      hint: Track both max AND min so far - a negative * a negative gives a large positive.
+      brief: |
+        Unlike max-sum, you can't track only max because multiplying
+        a large negative by a future negative gives a large positive.
+        So track both:
+
+        - `maxSoFar` = max product ending here.
+        - `minSoFar` = min product ending here.
+
+        For each x:
+        - candidates = {x, x * maxSoFar, x * minSoFar}
+        - new maxSoFar = max(candidates); new minSoFar = min.
+
+        Answer = max over all `maxSoFar`.
+
+        O(n) time, O(1) space.
+      deep: |
+        The reason Kadane (max-sum) doesn't directly apply is the
+        sign-flipping nature of multiplication. A negative number
+        flips max into min and vice-versa, so you must propagate
+        both.
+
+        Edge cases that bite people:
+        - Single element (answer might be negative).
+        - A zero in the array resets both maxSoFar and minSoFar to
+          handle.
+        - Floating-point: doesn't apply to this LeetCode problem
+          (ints only) but in real life with doubles you'd worry
+          about precision.
+
+        **Variant**: maximum product of THREE elements (any indices,
+        not contiguous). Greedy: sort, answer is max of
+        nums[0]*nums[1]*nums[n-1] (two big negatives + biggest
+        positive) or nums[n-1]*nums[n-2]*nums[n-3].
+      common_mistakes: |
+        - Tracking only max -> wrong on inputs like [-2, 3, -4]
+          (answer 24).
+        - Forgetting to consider just `x` itself as a candidate
+          (subarray starting fresh at x).
+        - Not swapping max/min when x is negative - functionally
+          equivalent but easy to typo.
+      related_concepts: [kadane, max-subarray-sum, dp]
+      code_snippets:
+        - language: java
+          caption: Track max and min
+          code: |
+            public int maxProduct(int[] nums) {
+              int maxSoFar = nums[0], minSoFar = nums[0], best = nums[0];
+              for (int i = 1; i < nums.length; i++) {
+                int x = nums[i];
+                int candMax = Math.max(x, Math.max(x * maxSoFar, x * minSoFar));
+                int candMin = Math.min(x, Math.min(x * maxSoFar, x * minSoFar));
+                maxSoFar = candMax;
+                minSoFar = candMin;
+                best = Math.max(best, maxSoFar);
+              }
+              return best;
+            }
+
+  - slug: decode-ways
+    title: Decode Ways
+    difficulty: medium
+    frequency: medium
+    tags: [dp, strings, climbing-stairs-variant]
+    companies: [meta, amazon, google]
+    source_url: https://leetcode.com/problems/decode-ways/
+    body: |
+      A message containing letters A-Z is encoded as numbers via
+      'A'->1, 'B'->2, ..., 'Z'->26. Given an encoded string of
+      digits, return the number of ways to decode it.
+
+      Example: "12" -> 2 ("AB" or "L").
+    answer:
+      hint: Like climbing stairs, with validity checks on 1-digit and 2-digit windows.
+      brief: |
+        `dp[i]` = number of ways to decode `s[0..i)`.
+
+        - Base: dp[0] = 1 (empty string has one decoding - empty).
+        - Transition: `dp[i]` = (if s[i-1] is a valid 1-digit
+          decode: 1-9) dp[i-1] + (if s[i-2..i] is valid 2-digit
+          decode: 10-26) dp[i-2].
+
+        O(n) time, O(1) space with two variables.
+      deep: |
+        Edge cases dominate this problem:
+
+        - `0` alone is invalid (no letter maps to 0). If s[i-1] == '0'
+          and the previous char can't form a valid 2-digit with it,
+          answer is 0.
+        - "06" is INVALID (must be "06" decoded as 6 which is invalid
+          since "0" isn't a valid letter and leading zero forbids the
+          2-digit interpretation).
+        - "10" -> 1 way ("J"). "20" -> 1 way ("T"). "30" -> 0 ways.
+
+        Generalization: this is climbing-stairs with VALIDITY
+        constraints on the last 1 or 2 steps. The same DP shape, but
+        you can take a step only if the resulting "letter" is valid.
+
+        **Decode Ways II** adds wildcard '*' which can be 1-9. Same
+        DP, but each transition multiplies by the number of values
+        the wildcard can take that satisfy the constraint - more
+        case analysis.
+      common_mistakes: |
+        - Forgetting that '0' can't stand alone.
+        - Off-by-one with the dp index relative to the string index.
+        - Treating "27" as having 2 decodings (it has 1: "BG", since
+          27 > 26).
+      related_concepts: [climbing-stairs, string-dp, decode-ways-ii]

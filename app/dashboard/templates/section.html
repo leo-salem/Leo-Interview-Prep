@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}{{ section.name }} · Interview Prep{% endblock %}
+
+{% block crumbs %}
+<a href="/">Home</a><span class="sep">/</span><strong>{{ section.name }}</strong>
+{% endblock %}
+
+{% block content %}
+<h1>{{ section.name }}</h1>
+{% if section.description %}<p class="muted">{{ section.description }}</p>{% endif %}
+
+{% if topic_groups %}
+  {% for group_name, group_topics in topic_groups.items() %}
+    {% if group_topics %}
+    <h2 class="topic-group-heading">{{ group_name }}</h2>
+    <div class="topics-list">
+      {% for t in group_topics %}
+      <a class="topic-card" href="/section/{{ section.slug }}/{{ t.slug }}">
+        <div class="topic-body">
+          <h3>{{ t.name }}</h3>
+          {% if t.description %}<p class="muted small" style="margin:0;">{{ t.description }}</p>{% endif %}
+        </div>
+        <div class="stats">
+          <span class="stat-pill">{{ topic_stats[t.id].total }} questions</span>
+          {% if topic_stats[t.id].mastered %}
+            <span class="stat-pill green">{{ topic_stats[t.id].mastered }} mastered</span>
+          {% endif %}
+          {% if topic_stats[t.id].studying %}
+            <span class="stat-pill warn">{{ topic_stats[t.id].studying }} studying</span>
+          {% endif %}
+        </div>
+      </a>
+      {% endfor %}
+    </div>
+    {% endif %}
+  {% endfor %}
+{% else %}
+<div class="topics-list">
+  {% for t in topics %}
+  <a class="topic-card" href="/section/{{ section.slug }}/{{ t.slug }}">
+    <div class="topic-body">
+      <h3>{{ t.name }}</h3>
+      {% if t.description %}<p class="muted small" style="margin:0;">{{ t.description }}</p>{% endif %}
+    </div>
+    <div class="stats">
+      <span class="stat-pill">{{ topic_stats[t.id].total }} questions</span>
+      {% if topic_stats[t.id].mastered %}
+        <span class="stat-pill green">{{ topic_stats[t.id].mastered }} mastered</span>
+      {% endif %}
+      {% if topic_stats[t.id].studying %}
+        <span class="stat-pill warn">{{ topic_stats[t.id].studying }} studying</span>
+      {% endif %}
+    </div>
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if section.resources %}
+<h2 style="margin-top:32px;">External resources</h2>
+<div class="resources">
+  {% for r in section.resources %}
+  <a class="resource" href="{{ r.url }}" target="_blank" rel="noopener">
+    <div><strong>{{ r.title }}</strong></div>
+    {% if r.description %}<div class="muted small">{{ r.description }}</div>{% endif %}
+    <div class="resource-url">{{ r.url }}</div>
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}

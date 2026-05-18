@@ -1,0 +1,372 @@
+section: java-developer
+topic:
+  slug: concurrency-primitives
+  name: Java Concurrency - Primitives
+  description: ConcurrentHashMap, HashMap resize, CompletableFuture, ForkJoinPool, thread pool tuning, memory leaks.
+  sort_order: 35
+
+questions:
+  - slug: concurrenthashmap-internals
+    title: How does ConcurrentHashMap work (Java 8+) internally?
+    difficulty: hard
+    frequency: high
+    tags: [concurrenthashmap, concurrency, hashmap]
+    companies: [amazon, google, microsoft]
+    related_to:
+      - {slug: "collections/hashmap-internals",       relation: prerequisite}
+      - {slug: "hashmap-resize",                       relation: related}
+      - {slug: "core-java/equals-and-hashcode",       relation: prerequisite}
+      - {slug: "false-sharing",                       relation: followup}
+    answer:
+      hint: Per-bucket CAS + synchronized on collision; no global lock.
+      brief: |
+        Java 7 used **segment striping** (typically 16 segments, each
+        a mini-HashMap with its own ReentrantLock). Better than
+        Hashtable but still hot-spots.
+
+        Java 8 redesigned around a single table:
+
+        - **Lock-free reads** — load happens with `volatile`
+          semantics; no lock at all on the read path.
+        - **CAS for empty-bucket inserts** — `tabAt(i) == null` then
+          `casTabAt(i, null, newNode)`. If CAS fails, retry.
+        - **synchronized on the head node for collisions** — granular
+          per-bucket locking; non-conflicting buckets proceed
+          concurrently.
+        - **Treeification** — buckets with 8+ entries become red-black
+          trees for O(log n) collision handling (matches HashMap's
+          Java 8 behavior).
+        - **Concurrent resize** — multiple writers can help transfer
+          buckets during resize; a `ForwardingNode` marks transferred
+          buckets so readers find the new table.
+      deep: |
+        Why no nulls allowed: `get(key) == null` would be ambiguous
+        between "key missing" and "key present with null value". The
+        original Java 7 design ruled out null to keep `get()`
+        wait-free; Java 8 kept it for compatibility.
+
+        Size estimation: `size()` is approximate-but-fast because
+        accurately counting across many concurrent updates would
+        require a global lock. Use `mappingCount()` for a long return.
+      common_mistakes: |
+        - Using `HashMap` in a multi-threaded context "because it
+          rarely gets modified". Even rare concurrent puts can corrupt
+          structure during resize (Java 7 infinite-loop bug).
+        - `Collections.synchronizedMap(new HashMap<>())` — single
+          coarse lock, terrible under contention. Use
+          ConcurrentHashMap.
+        - Iterating + mutating ConcurrentHashMap with the iterator —
+          works (weakly consistent) but you may not see concurrent
+          updates.
+      real_world_examples: |
+        - Almost every Java service uses CHM for caches, registries,
+          session stores.
+        - JDK's own ScheduledThreadPoolExecutor backing store.
+      tradeoffs: |
+        CHM trades memory (more overhead per bucket than HashMap) and
+        slightly slower single-threaded performance for massive
+        concurrent throughput. For thread-local maps, plain HashMap is
+        faster.
+      related_concepts: [hashmap, cas, volatile, treeification, lock-striping]
+    follow_ups:
+      - Why doesn't ConcurrentHashMap allow null keys or values?
+      - How does the resize "help" mechanism work?
+      - When would you use ConcurrentSkipListMap instead?
+
+  - slug: hashmap-resize
+    title: What happens when HashMap resizes, and why was Java 7's resize bug famous?
+    difficulty: hard
+    frequency: medium
+    tags: [hashmap, resize, concurrency]
+    answer:
+      hint: Java 7 transfer reversed the chain order under concurrent puts.
+      brief: |
+        On `put()` when `size > threshold` (capacity * loadFactor,
+        default 0.75), HashMap doubles capacity and rehashes every
+        entry into the new array.
+
+        Java 7 transfer iterated the old chain and prepended each
+        entry into the new bucket — reversing the linked list. Under
+        concurrent puts, two threads resizing simultaneously could
+        create a **cyclic linked list**, and any subsequent `get()` on
+        that bucket would loop forever, pinning a CPU at 100%.
+
+        Java 8's redesign preserves order (entries split into two
+        sublists based on the new high bit) and uses red-black trees
+        for long chains. The infinite-loop bug is gone, but using
+        HashMap concurrently is still unsafe (lost updates,
+        ConcurrentModificationException).
+      deep: |
+        Resize cost: O(n) over the existing entries. For a HashMap
+        that grows to millions of entries, this adds noticeable
+        latency on the unlucky put that triggers it. Mitigations:
+
+        - Pre-size the map: `new HashMap<>(expectedSize / 0.75 + 1)`.
+        - Use IntStream / object pools for hot-path maps you
+          re-create.
+      common_mistakes: |
+        - Assuming "HashMap is fine, we never iterate it from
+          multiple threads". Concurrent puts during resize can corrupt
+          the structure regardless of reads.
+        - Initializing with `new HashMap<>(N)` thinking it pre-sizes
+          to N — actually sets initial capacity, and N entries trigger
+          resize at N * 0.75.
+      real_world_examples: |
+        Java 7's infinite-loop bug was a notorious production cause
+        of stuck CPU threads in pre-Java-8 services. Many JVM
+        memory-thread-dumps from that era showed `HashMap.get()` at
+        the top of a hung thread.
+      related_concepts: [concurrenthashmap, treeification, load-factor]
+    follow_ups:
+      - How does Java 8's resize preserve chain order?
+      - What's the time complexity worst case after Java 8?
+
+  - slug: completablefuture-patterns
+    title: How do you compose work with CompletableFuture?
+    difficulty: medium
+    frequency: high
+    tags: [completablefuture, async, java]
+    companies: [amazon, google]
+    answer:
+      hint: thenApply / thenCompose / thenCombine / allOf — pick by signature.
+      brief: |
+        - **thenApply(fn)** — transform the result. fn returns T;
+          chain stays Future<U>.
+        - **thenCompose(fn)** — chain async work. fn returns
+          CompletableFuture<U>; flattens nested futures (like
+          flatMap).
+        - **thenCombine(other, fn)** — combine two futures' results.
+        - **allOf(...)** — wait for all to complete; result is
+          Future<Void>, you collect individual results separately.
+        - **anyOf(...)** — first to complete wins.
+        - **exceptionally(fn)** / **handle(fn)** — recover from
+          failure.
+      code_snippets:
+        - language: java
+          caption: A typical async pipeline
+          code: |
+            CompletableFuture<User> fetchUser(long id)            { ... }
+            CompletableFuture<Profile> fetchProfile(long id)      { ... }
+            CompletableFuture<List<Order>> fetchOrders(long id)   { ... }
+
+            CompletableFuture<UserView> view =
+              fetchUser(id).thenCombine(fetchProfile(id), (u, p) -> {
+                return new UserViewBuilder(u, p);
+              }).thenCompose(builder ->
+                fetchOrders(id).thenApply(builder::withOrders)
+              ).exceptionally(ex -> UserView.empty());
+      deep: |
+        Executor choice matters. Without specifying one,
+        `thenApply` runs on the ForkJoinPool.commonPool() — fine for
+        CPU work but **dangerous for blocking I/O**, since the common
+        pool has CPU-count threads and gets monopolized fast. Always
+        pass your own executor for blocking work:
+
+        ```java
+        future.thenApplyAsync(this::callBlockingApi, ioExecutor);
+        ```
+      common_mistakes: |
+        - `thenApply` returning a CompletableFuture (it should return
+          a value or you'll get `Future<Future<T>>`). Use
+          `thenCompose` instead.
+        - Blocking inside common-pool callbacks — kills throughput.
+        - Forgetting `exceptionally` — uncaught exceptions silently
+          stay in the future.
+      tradeoffs: |
+        Composition is powerful but the API is verbose; modern code
+        often prefers virtual threads (Project Loom) or a reactive
+        framework (Reactor, RxJava) for readability on complex flows.
+      related_concepts: [forkjoinpool, executor, reactor, virtual-threads]
+
+  - slug: forkjoinpool-and-work-stealing
+    title: What is ForkJoinPool and how does work-stealing work?
+    difficulty: hard
+    frequency: medium
+    tags: [forkjoinpool, work-stealing, parallel-streams]
+    answer:
+      hint: One deque per thread, idle threads steal from others' tails.
+      brief: |
+        ForkJoinPool is designed for **divide-and-conquer** workloads.
+        Each worker thread has its own double-ended queue (deque). When
+        a task forks subtasks, they go on the worker's own deque (LIFO,
+        so cache-warm). When a worker has nothing to do, it **steals
+        from the tail** of another worker's deque (FIFO, takes the
+        oldest work — more likely to be a big chunk).
+
+        Backs:
+
+        - `parallel()` on Java Streams.
+        - `CompletableFuture` default executor.
+        - Direct use via RecursiveTask / RecursiveAction.
+      common_mistakes: |
+        - Running blocking I/O on the common pool (it has only
+          `Runtime.availableProcessors()` threads). One slow HTTP
+          call can monopolize a worker for seconds while millions of
+          ForkJoin tasks queue up.
+        - Parallel-streaming small collections — overhead exceeds
+          the gain.
+        - Sharing mutable state across parallel-stream stages —
+          unexpected interleavings.
+      real_world_examples: |
+        - `list.parallelStream().map(...).collect(toList())`.
+        - JVM's own ScheduledThreadPoolExecutor internals (post-Java 9
+          reworks).
+      tradeoffs: |
+        Great for CPU-bound, easily-divisible work. Poor for blocking
+        I/O or work with unequal task sizes (stealing helps but
+        can't fix wildly skewed workloads).
+      related_concepts: [parallel-streams, deque, virtual-threads, completablefuture]
+
+  - slug: thread-pool-sizing-basics
+    title: How do you size a thread pool?
+    difficulty: medium
+    frequency: high
+    tags: [thread-pool, performance, executor]
+    companies: [amazon, google, stripe]
+    answer:
+      hint: Depends on CPU-bound vs I/O-bound and target utilization.
+      brief: |
+        Two regimes:
+
+        - **CPU-bound** — pool size ≈ number of cores. More threads
+          than cores just adds context-switch overhead.
+        - **I/O-bound** — pool size > cores. Little's Law:
+          `threads = target_concurrency × (compute_time + wait_time) /
+          compute_time`. If your task spends 90% of its time waiting,
+          you might want 10x cores.
+
+        Brian Goetz's classic formula:
+        `threads = cores × target_utilization × (1 + wait/compute)`
+
+        Tooling: measure CPU utilization while running with current
+        pool size; if low while throughput is low, you're I/O-bound
+        and the pool is too small.
+      common_mistakes: |
+        - Picking 200 threads "to be safe" — context switches dominate;
+          a smaller pool would actually be faster.
+        - Using one giant pool for everything — slow downstreams
+          starve fast paths. Separate pools (HTTP vs DB vs background)
+          isolate failure modes.
+        - Unbounded `Executors.newCachedThreadPool()` in production —
+          can spawn thousands of threads under burst, OOM the JVM.
+      real_world_examples: |
+        - Tomcat's default acceptor + worker thread pools.
+        - DB connection pool sizing (HikariCP recommends fewer threads
+          than you'd think — DB-CPU * 2 + spindle count).
+      tradeoffs: |
+        Too few threads → underutilized resources. Too many threads
+        → context switches + memory (each thread = ~1 MB stack).
+        Virtual threads (Project Loom, Java 21+) sidestep most of
+        this by making blocking cheap.
+      related_concepts: [littles-law, virtual-threads, hikaricp, executor]
+
+  - slug: thread-local-leaks
+    title: Why do ThreadLocals leak in thread pools, and how do you fix it?
+    difficulty: hard
+    frequency: medium
+    tags: [thread-local, memory-leak, thread-pool]
+    companies: [amazon, microsoft]
+    answer:
+      hint: Thread pools recycle threads; ThreadLocals outlive their request.
+      brief: |
+        A `ThreadLocal<T>` stores T per-thread in a hidden map
+        (`Thread.threadLocals`). In an app server (Tomcat, Netty, any
+        pool-backed framework), threads live for the lifetime of the
+        JVM. If you `.set()` a value at the start of a request but
+        never `.remove()` it at the end, that value sits in the
+        thread's map forever — pinning whatever it references (often
+        a fat request context, a DB connection, or worse, an entire
+        ClassLoader on a redeployed webapp).
+
+        Fix: always pair `set()` with `remove()` in a `finally` block,
+        or use a wrapper class that does it for you (Spring's
+        RequestContextHolder, MDC.clear() for SLF4J).
+      common_mistakes: |
+        - Using ThreadLocal for "convenience" to avoid passing context
+          through method signatures — easy to forget the cleanup.
+        - Spring/Tomcat hot-redeploys leaking the old ClassLoader
+          because a ThreadLocal still references a class from it (the
+          famous "PermGen leak" warnings in pre-Java-8).
+      real_world_examples: |
+        - Slf4j MDC.clear() between requests.
+        - Spring's RequestContextHolder cleanup in DispatcherServlet.
+        - Database connection holders in transaction frameworks.
+      tradeoffs: |
+        ThreadLocal is fast and simple but operationally risky in
+        pooled environments. ScopedValue (Java 21+) is the modern
+        replacement: scoped to a try-with-resources block,
+        impossible to leak.
+      related_concepts: [memory-leak, scopedvalue, mdc, classloader-leak]
+
+  - slug: false-sharing
+    title: What is false sharing and how do you avoid it?
+    difficulty: hard
+    frequency: low
+    tags: [cache, concurrency, performance]
+    answer:
+      hint: Two cores write adjacent fields on the same cache line.
+      brief: |
+        CPU caches operate on **cache lines** (typically 64 bytes).
+        When two cores modify different variables that happen to live
+        on the same cache line, every write invalidates the other
+        core's cache, causing constant cache-line bouncing across the
+        interconnect. The variables are independent in code but
+        coupled in hardware.
+
+        Detection: visible in performance profilers as cache-misses
+        spiking on otherwise-simple code. Throughput collapses with
+        more threads.
+
+        Fix: pad the data structure so each per-thread field has its
+        own cache line. Java's `@Contended` (jdk.internal — needs
+        `-XX:-RestrictContended`) adds padding for you. Or hand-pad
+        with 7 long fields between hot fields.
+      real_world_examples: |
+        - `LongAdder` over `AtomicLong` for hot counters — internally
+          partitioned + padded to avoid false sharing.
+        - Disruptor / LMAX patterns rely heavily on cache-aware data
+          layout.
+      related_concepts: [cache-line, longadder, contended, mechanical-sympathy]
+
+  - slug: virtual-threads
+    title: How do Java virtual threads (Project Loom) change concurrent programming?
+    difficulty: hard
+    frequency: high
+    tags: [virtual-threads, loom, concurrency]
+    companies: [amazon, google, stripe]
+    answer:
+      hint: Cheap, blocking-friendly threads that don't need a pool.
+      brief: |
+        Virtual threads (Java 21+) are JVM-managed threads scheduled
+        on top of a small pool of OS threads (carriers). They're cheap
+        — millions per JVM — and crucially, they **unmount from the
+        carrier when blocked on I/O**, freeing the OS thread to run
+        other virtual threads.
+
+        Result: "thread per request" becomes viable for high-
+        concurrency I/O services. You can write straightforward
+        blocking code (`socket.read()`, JDBC calls) without async
+        contortions, and it scales like reactive code did.
+      deep: |
+        Pinning: a virtual thread can't unmount while holding a
+        `synchronized` lock or inside JNI. If your hot path does
+        `synchronized`-protected I/O, you lose the win and may even
+        deadlock the carrier pool. The fix is to migrate hot locks
+        to `ReentrantLock` (which is loom-friendly), or rely on
+        upcoming JEPs that remove pinning for synchronized.
+      common_mistakes: |
+        - Pooling virtual threads — defeats the point. Just `new
+          Thread(...).start()` each time; they're disposable.
+        - Forgetting that pinning + blocking I/O still serializes.
+        - Calling CPU-heavy work on a virtual thread; it still uses
+          a carrier slot.
+      tradeoffs: |
+        Win: writes blocking code that scales like async; no callback
+        hell, no reactive framework learning curve. Cost: pinning
+        gotchas; profiling tools still catching up; CPU-bound work
+        unchanged.
+      related_concepts: [reactive, completablefuture, executor, pinning]
+    follow_ups:
+      - When does a virtual thread pin to its carrier?
+      - How does this change connection pool sizing?
+      - When would you still pick reactive (Reactor) over Loom?

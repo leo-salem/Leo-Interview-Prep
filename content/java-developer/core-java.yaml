@@ -1,0 +1,192 @@
+section: java-developer
+topic:
+  slug: core-java
+  name: Core Java
+  description: Language fundamentals - equals/hashCode, immutability, generics, exceptions.
+  sort_order: 10
+
+questions:
+  - slug: equals-and-hashcode
+    title: Why must equals() and hashCode() be overridden together?
+    difficulty: easy
+    tags: [equals, hashcode, collections]
+    companies: [amazon, google, microsoft]
+    answer:
+      hint: HashMap / HashSet rely on the contract.
+      brief: |
+        The contract: if `a.equals(b)`, then `a.hashCode() == b.hashCode()`.
+        Hash-based collections (`HashMap`, `HashSet`) bucket by hashCode
+        then check equality. Override `equals` without `hashCode` and
+        equal objects end up in different buckets — lookups silently fail.
+      code_snippets:
+        - language: java
+          caption: Minimal correct override (Java 16+ record does this for free)
+          code: |
+            @Override public boolean equals(Object o) {
+              if (this == o) return true;
+              if (!(o instanceof User u)) return false;
+              return id.equals(u.id);
+            }
+            @Override public int hashCode() {
+              return Objects.hash(id);
+            }
+    follow_ups:
+      - What happens if hashCode returns 0 for everything?
+      - Why are records (Java 14+) preferred for value-like classes?
+
+  - slug: checked-vs-unchecked
+    title: Checked vs unchecked exceptions — when to use which?
+    difficulty: easy
+    tags: [exceptions, error-handling]
+    answer:
+      brief: |
+        **Checked** — must be declared or caught. Use for recoverable
+        failure where the caller should think about it (IOException,
+        SQLException).
+
+        **Unchecked** (RuntimeException) — programming error or
+        unrecoverable. Don't make the caller write boilerplate for
+        things they can't realistically handle (NullPointerException,
+        IllegalArgumentException).
+
+        Modern Java conventions lean heavily toward unchecked — Spring,
+        most modern libraries wrap checked exceptions to remove ceremony.
+
+  - slug: string-vs-stringbuilder
+    title: String vs StringBuilder vs StringBuffer?
+    difficulty: easy
+    tags: [string, performance, immutability]
+    answer:
+      brief: |
+        - **String** — immutable. Concatenation in a loop creates O(n²)
+          throwaway objects.
+        - **StringBuilder** — mutable, not thread-safe. Use this 99% of
+          the time when building strings.
+        - **StringBuffer** — mutable, synchronized. Historical; rarely
+          needed today since you should be confining the builder to one
+          thread anyway.
+
+        Note: the compiler turns `a + b + c` into a single StringBuilder
+        call, so simple concatenation is fine. The pitfall is `+=` inside
+        loops.
+
+  - slug: final-finally-finalize
+    title: Difference between final, finally, and finalize?
+    difficulty: easy
+    tags: [keywords, gc]
+    answer:
+      brief: |
+        - **final** — keyword. `final` variable = can't reassign;
+          `final` method = can't override; `final` class = can't extend.
+        - **finally** — block after try/catch that runs whether or not
+          an exception was thrown. Use for releasing resources (or use
+          try-with-resources).
+        - **finalize()** — deprecated. The old "called before GC"
+          hook. Don't use; rely on try-with-resources / Cleaner / phantom
+          references.
+
+  - slug: immutable-object
+    title: How do you make a class immutable in Java?
+    difficulty: medium
+    tags: [immutability, design]
+    companies: [amazon, google]
+    answer:
+      brief: |
+        1. Declare the class `final` (or all constructors private + factory).
+        2. Make all fields `private final`.
+        3. Don't expose setters.
+        4. Defensive-copy any mutable inputs in the constructor and
+           outputs in getters (e.g. `List.copyOf`, `LocalDate` is itself
+           immutable).
+        5. Don't leak `this` from the constructor.
+
+        Java 14+ `record` does most of this for you — but be aware records
+        don't defensively copy collections.
+
+  - slug: pass-by-value
+    title: Is Java pass-by-value or pass-by-reference?
+    difficulty: easy
+    tags: [fundamentals, references]
+    answer:
+      brief: |
+        **Always pass-by-value.** For primitives, the value is the data.
+        For objects, the value is the *reference* (a pointer). The reference
+        is copied, so reassigning the parameter inside a method doesn't
+        affect the caller's variable, but mutating the object it points
+        to is visible everywhere.
+
+  - slug: comparable-vs-comparator
+    title: Comparable vs Comparator — when to use which?
+    difficulty: easy
+    tags: [sorting, collections]
+    answer:
+      brief: |
+        **Comparable<T>** — implemented by the class itself; defines its
+        *natural ordering* (only one). Used by `Collections.sort(list)`
+        without a comparator argument.
+
+        **Comparator<T>** — external strategy; you can have many for the
+        same class. Used for ad-hoc ordering: by name, then by date, etc.
+        Modern Java: `Comparator.comparing(User::getName).thenComparing(User::getAge)`.
+
+  - slug: try-with-resources
+    title: What problem does try-with-resources solve?
+    difficulty: easy
+    tags: [exceptions, resources]
+    answer:
+      brief: |
+        It auto-closes any resource implementing `AutoCloseable` at the
+        end of the try block, even on exception. Replaces the verbose
+        try/finally/close-with-null-check pattern, and correctly handles
+        the "exception during close masks the original exception"
+        problem via suppressed exceptions.
+      code_snippets:
+        - language: java
+          caption: Before / after
+          code: |
+            // Before
+            BufferedReader r = null;
+            try {
+              r = new BufferedReader(new FileReader(f));
+              // ...
+            } finally {
+              if (r != null) r.close();
+            }
+
+            // After
+            try (BufferedReader r = new BufferedReader(new FileReader(f))) {
+              // ...
+            }
+
+  - slug: static-vs-instance
+    title: Difference between static and instance members?
+    difficulty: easy
+    tags: [oop, fundamentals]
+    answer:
+      brief: |
+        **Static** belongs to the class — one copy shared across all
+        instances; accessed via the class name. Can't reference `this`
+        or instance fields.
+
+        **Instance** belongs to each object — its own copy per object;
+        accessed via the reference.
+
+        Use static for stateless helpers, constants, and factories. Avoid
+        static mutable state — it's the easiest way to introduce hidden
+        global state.
+
+  - slug: abstract-vs-interface
+    title: Abstract class vs interface in modern Java?
+    difficulty: medium
+    tags: [oop, interfaces, design]
+    answer:
+      brief: |
+        - **Abstract class** — single inheritance, can have constructors,
+          state, and concrete methods. Use when subclasses genuinely share
+          implementation.
+        - **Interface** — multiple implementation, can now (Java 8+) have
+          `default` and `static` methods, but no instance state. Use for
+          capabilities ("this thing is `Comparable`").
+
+        Modern guideline: prefer interfaces by default; pull state-bearing
+        helpers into composition rather than abstract bases.

@@ -1,0 +1,390 @@
+section: compilers
+topic:
+  slug: semantic-analysis
+  name: Semantic Analysis
+  description: Symbol tables, scope resolution, type checking and inference, Hindley-Milner, monomorphization vs erasure, name mangling.
+  sort_order: 40
+
+resources:
+  - title: "Wikipedia - Semantic analysis (compilers)"
+    url: https://en.wikipedia.org/wiki/Semantic_analysis_(compilers)
+    description: Role after parsing, what cannot be checked by the grammar alone.
+  - title: "Wikipedia - Symbol table"
+    url: https://en.wikipedia.org/wiki/Symbol_table
+    description: Data structure for identifier info, hash tables, hierarchical scopes.
+  - title: "Wikipedia - Type inference"
+    url: https://en.wikipedia.org/wiki/Type_inference
+    description: Automatic type deduction, Hindley-Milner basics, language coverage.
+  - title: "Wikipedia - Hindley-Milner type system"
+    url: https://en.wikipedia.org/wiki/Hindley%E2%80%93Milner_type_system
+    description: Principal types, Algorithm W, unification, let-polymorphism.
+  - title: "Wikipedia - Name mangling"
+    url: https://en.wikipedia.org/wiki/Name_mangling
+    description: Encoding types and namespaces in linker symbols.
+
+questions:
+  - slug: what-semantic-analysis-does
+    title: What is the job of semantic analysis, and why can't the parser do it?
+    difficulty: easy
+    frequency: high
+    tags: [semantics, type-checking, fundamentals]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Semantic_analysis_(compilers)
+    source_section: "Semantic analysis (compilers) - lead"
+    body: |
+      Once the parser builds an AST, the compiler still has work to
+      do before optimization. Describe that work and explain
+      Wikipedia's argument for why it cannot live in the parser.
+    answer:
+      hint: Check things grammars cannot express - types, declarations, scope.
+      brief: |
+        Per Wikipedia, semantic analysis - also called
+        "context-sensitive analysis" - happens after parsing and
+        gathers information the parser could not. Its two main jobs
+        are type checking (operands are compatible, function calls
+        have the right argument types) and verifying things like
+        "variables are declared before use."
+
+        The reason the parser cannot do it: these constraints are
+        "impossible to describe in the extended Backus-Naur form
+        and thus not easily detected during parsing." BNF/CFG
+        describes structure but not the meaning of identifiers, and
+        meaning is exactly what semantic analysis attaches to the
+        tree.
+      related_concepts: [type-checking, symbol-table, scope-resolution]
+    follow_ups:
+      - Name something a CFG can express but semantic analysis still has to check.
+
+  - slug: symbol-table-basics
+    title: What is a symbol table and what does it store?
+    difficulty: easy
+    frequency: high
+    tags: [symbol-table, identifiers]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Symbol_table
+    source_section: "Symbol table - Description"
+    body: |
+      During and after parsing, the compiler needs a place to
+      remember everything it knows about each identifier. Describe
+      the symbol table and what each entry typically holds.
+    answer:
+      hint: A mapping from identifier name to all the compiler's knowledge about it.
+      brief: |
+        Per Wikipedia a symbol table is a data structure used by a
+        compiler or interpreter where identifiers, constants,
+        procedures, and functions are associated with information
+        about their declaration or appearance in the source.
+
+        At minimum each entry stores the symbol's name and its
+        location (or address). For compilers it usually also stores
+        the symbol's type (string, integer, floating-point), its
+        size, its dimensions, relocatability attributes, and
+        scope/visibility info. The semantic analyzer and the code
+        generator are both heavy users - Wikipedia notes they "spend
+        a great proportion of their time looking up the symbol
+        table."
+      related_concepts: [identifier-resolution, scope, type-info]
+    follow_ups:
+      - Why is the symbol table usually a hash table?
+
+  - slug: scope-resolution
+    title: How do compilers represent and resolve nested scopes?
+    difficulty: medium
+    frequency: high
+    tags: [scope, lexical-scope, closures]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Symbol_table
+    source_section: "Symbol table - Implementation"
+    body: |
+      Most languages allow the same name to refer to different
+      things in different scopes - a parameter `p` inside one
+      function vs another. How does the symbol table support that,
+      and how does name lookup work?
+    answer:
+      hint: A stack (or chain) of per-scope tables; lookup walks outward until a match.
+      brief: |
+        Per Wikipedia, a compiler may use one big symbol table or
+        hierarchical tables per scope. The common implementation is
+        a stack/chain of per-scope hash tables. Entering a new
+        scope (a function, a block) pushes a fresh table; leaving
+        pops it.
+
+        Lookup for an identifier checks the innermost table first,
+        then walks outward through enclosing scopes until it finds
+        a match or hits the global scope. This naturally gives
+        lexical (static) scoping: a reference to `x` binds to the
+        nearest enclosing declaration in the source. The article
+        notes that in scoped languages like ALGOL "a symbol 'p'
+        can be declared separately in several procedures" and the
+        symbol table differentiates them through this scope
+        chaining.
+      deep: |
+        Closure support adds wrinkles: when an inner function
+        captures an outer variable, the compiler must record the
+        capture so codegen emits an environment-pointer reference
+        instead of a direct stack access.
+      related_concepts: [lexical-scope, dynamic-scope, closures]
+    follow_ups:
+      - How do dynamically-scoped languages differ in their symbol-table handling?
+
+  - slug: type-checking-vs-inference
+    title: Distinguish type checking from type inference.
+    difficulty: medium
+    frequency: high
+    tags: [type-checking, type-inference]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Type_inference
+    source_section: "Type inference - lead"
+    body: |
+      Java requires you to write `Map<String, Integer> m = new HashMap<>();`.
+      Haskell lets you write `let m = empty` and figures the type
+      out. Which is "type checking" and which is "type inference,"
+      and what is the relationship?
+    answer:
+      hint: Checking verifies a claim; inference deduces the claim.
+      brief: |
+        Wikipedia frames it as three questions: type checking
+        verifies whether an expression E has a stated type T;
+        type inference deduces the type of E without being told;
+        type inhabitation finds expressions of a given type T.
+
+        Type inference does not replace checking - it is a phase
+        that produces the type assignment that checking then
+        verifies (or, equivalently, is woven into the check).
+        Languages range from full inference (Haskell, OCaml) to
+        partial (Rust, Swift, Kotlin, Go, modern Java's `var`)
+        to almost none (C, classical Java).
+      related_concepts: [hindley-milner, gradual-typing, type-system]
+    follow_ups:
+      - Why does Java only allow inference for local variables and lambdas?
+
+  - slug: hindley-milner
+    title: What is the Hindley-Milner type system?
+    difficulty: hard
+    frequency: medium
+    tags: [hindley-milner, polymorphism, ml]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Hindley%E2%80%93Milner_type_system
+    source_section: "Hindley-Milner type system - lead"
+    body: |
+      ML, OCaml, and Haskell can infer a polymorphic type for
+      essentially every program without annotations. The trick is
+      Hindley-Milner. Describe its key properties and why it works.
+    answer:
+      hint: Principal types, parametric polymorphism, unification, let-polymorphism.
+      brief: |
+        Per Wikipedia, Hindley-Milner (also Damas-Hindley-Milner)
+        was first described by Hindley in 1969 and rediscovered by
+        Milner in 1978; Damas formally proved correctness in 1982.
+        It implements parametric polymorphism: a function like
+        `id x = x` is given the type `forall a. a -> a` and can
+        be used at any type.
+
+        Two ideas make inference work and stay decidable. First,
+        principal types: every typeable expression has a unique
+        most-general type that all valid typings refine. Algorithm
+        W computes it using Robinson's unification plus union-find.
+        Second, let-polymorphism: only let-bound (or top-level)
+        bindings are generalized to polymorphic types; lambda
+        parameters stay monomorphic during their function's
+        analysis. Without this restriction, inference becomes
+        undecidable.
+      tradeoffs: |
+        HM gives "principal type" inference but rules out some
+        useful programs - polymorphic recursion needs an
+        annotation, and higher-rank polymorphism requires
+        extensions (Haskell's RankNTypes).
+      related_concepts: [algorithm-w, unification, principal-type]
+    follow_ups:
+      - Why is type inference with polymorphic recursion undecidable?
+
+  - slug: nominal-vs-structural
+    title: Nominal vs structural typing - what is the difference?
+    difficulty: medium
+    frequency: medium
+    tags: [type-system, nominal, structural]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Type_inference
+    source_section: "Type inference - lead"
+    body: |
+      In Java, two interfaces with identical method signatures are
+      still distinct types. In TypeScript, two object types with
+      identical fields are interchangeable. Name that distinction
+      and discuss tradeoffs.
+    answer:
+      hint: Nominal compares by declared name; structural compares by shape.
+      brief: |
+        Nominal typing decides type equality by the declared name.
+        Two types are the same only if they were given the same
+        name (or one explicitly subtypes the other). Java, C#, and
+        Rust are mostly nominal.
+
+        Structural typing decides by the shape - the set of fields
+        and methods. If `{ name: string; age: number }` and your
+        function expects `{ name: string }`, the first is
+        compatible because it has at least the required fields.
+        TypeScript, OCaml's object types, and Go's interfaces are
+        structural.
+
+        Nominal makes intent explicit and catches accidental
+        compatibility; structural is friendlier to incremental
+        refactoring and decoupling. Most real type systems are a
+        hybrid (Rust traits are nominal, Go interfaces structural).
+      related_concepts: [duck-typing, interfaces, subtyping]
+    follow_ups:
+      - Why are Go interfaces structural but Rust traits nominal?
+
+  - slug: monomorphization-vs-erasure
+    title: Monomorphization vs type erasure - how do compilers implement generics?
+    difficulty: hard
+    frequency: high
+    tags: [generics, monomorphization, erasure]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Hindley%E2%80%93Milner_type_system
+    source_section: "Hindley-Milner type system - Polymorphism"
+    body: |
+      Rust compiles `Vec<i32>` and `Vec<String>` to two separate
+      types in the binary. Java's `List<Integer>` and `List<String>`
+      both run as the same `List<Object>` at runtime. Name these
+      two strategies and discuss tradeoffs.
+    answer:
+      hint: Monomorphization specializes per type; erasure forgets types at runtime.
+      brief: |
+        Monomorphization (Rust, C++ templates, Swift in some
+        cases) generates a separate specialized copy of a generic
+        function or type for each concrete instantiation. Each
+        copy has direct field access, inlined operations, and full
+        optimization. The cost is larger binaries and longer
+        compile times - the famous "code bloat" of C++ templates.
+
+        Type erasure (Java, Kotlin on the JVM, OCaml) compiles
+        generic code once. At runtime the type parameters are
+        gone; everything is a reference to a generic container.
+        The cost is boxing of primitives, virtual dispatch
+        instead of inlining, and runtime queries like Java's
+        `getClass()` losing parameter info.
+      tradeoffs: |
+        Monomorphization: best runtime performance, worst compile
+        time and binary size, plus subtle issues like template
+        instantiation errors deep in the call stack. Erasure: fast
+        compile, small binaries, JIT can often re-specialize hot
+        paths, but no zero-cost abstraction over primitives.
+      related_concepts: [generics, templates, boxing, code-bloat]
+    follow_ups:
+      - Why does Rust pay the binary-size cost rather than erase?
+
+  - slug: name-mangling
+    title: What is name mangling and why do compilers do it?
+    difficulty: medium
+    frequency: medium
+    tags: [name-mangling, linker, abi]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Name_mangling
+    source_section: "Name mangling - lead"
+    body: |
+      A C++ program has three overloads of `print` - one taking int,
+      one taking double, one taking const char*. The linker only
+      sees byte-level symbol names. How does the compiler stop
+      these three overloads from colliding?
+    answer:
+      hint: Encode parameter types into the symbol name the linker sees.
+      brief: |
+        Per Wikipedia, name mangling encodes additional information
+        - parameter types, namespaces, class context - into the
+        symbol name passed to the linker. The three `print`
+        overloads become distinct symbols like
+        `_Z5printi`, `_Z5printd`, `_Z5printPKc`. The linker, which
+        has no idea about C++, simply sees three different names.
+
+        C++ is the canonical user, since it has overloading,
+        templates, namespaces, and operator overloading - but
+        Wikipedia notes "the C++ language does not define a
+        standard decoration scheme, so each compiler uses its own."
+        That is why mixing object files from different C++ compilers
+        is risky. Tools like `c++filt` and `abi::__cxa_demangle`
+        invert the encoding to print human-readable signatures.
+      deep: |
+        Java avoids most mangling by storing rich metadata in
+        class files. Rust mangles but lets you opt out with
+        `#[no_mangle]` to expose C-compatible symbols. C does not
+        mangle, which is why `extern "C"` is used for FFI in C++.
+      related_concepts: [abi, overloading, linking]
+    follow_ups:
+      - Why does Java not need C++-style mangling?
+
+  - slug: when-to-split-from-parsing
+    title: When does it make sense to fold semantic analysis into parsing?
+    difficulty: medium
+    frequency: low
+    tags: [pipeline, single-pass]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Semantic_analysis_(compilers)
+    source_section: "Semantic analysis (compilers) - lead"
+    body: |
+      Some compilers do semantic analysis as a separate pass over the
+      AST; others (single-pass compilers, scripting languages) thread
+      it through parsing. What drives the choice?
+    answer:
+      hint: Forward references and good error messages push you toward a separate pass.
+      brief: |
+        Folding semantics into parsing - building symbol tables and
+        type-checking as the parser walks - is fast and uses less
+        memory, which matters for simple languages and tiny
+        machines (classical Pascal compilers did this). It also
+        enables decisions like C's "lexer hack" where the parser
+        needs the symbol table mid-parse.
+
+        Pulling it out into a separate post-parse pass is
+        preferred when the language has forward references (mutual
+        recursion, classes used before definition), when you want
+        rich diagnostics that can refer to later code, or when you
+        do multiple semantic checks (name resolution, then type
+        check, then borrow check). All modern optimizing compilers
+        - GCC, LLVM-based ones, Rust - take this route.
+      tradeoffs: |
+        Single-pass: simpler code, faster compile, restrictive
+        language. Multi-pass: cleaner separation, supports forward
+        references, easier to evolve.
+      related_concepts: [single-pass, forward-references, ide-tooling]
+    follow_ups:
+      - Why must Rust's borrow checker run after the full HIR is built?
+
+  - slug: attribute-grammars
+    title: What are attribute grammars and where do they fit in semantic analysis?
+    difficulty: hard
+    frequency: low
+    tags: [attribute-grammar, formalism]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Semantic_analysis_(compilers)
+    source_section: "Semantic analysis (compilers) - See also"
+    body: |
+      The Wikipedia article on semantic analysis lists attribute
+      grammars among its related concepts. What are they, and why
+      do textbooks bring them up next to symbol tables and type
+      checking?
+    answer:
+      hint: A grammar where each non-terminal carries attributes computed by rules attached to productions.
+      brief: |
+        An attribute grammar extends a context-free grammar by
+        attaching attributes (extra fields like "type" or
+        "declared symbol") to each non-terminal, plus semantic
+        rules that compute those attributes from the attributes
+        of children (synthesized) or parents and siblings
+        (inherited). It is a way to specify semantic analysis
+        declaratively alongside the parsing grammar.
+
+        Attributes flow up the tree (synthesized: the type of an
+        expression is computed from its operands' types) and down
+        the tree (inherited: the symbol table in scope at this
+        node is the symbol table from the enclosing scope plus
+        local declarations). The compiler implements semantic
+        analysis as one or more passes that evaluate attributes
+        across the AST.
+
+        Real production compilers rarely implement the full
+        formalism, but the concepts - synthesized vs inherited,
+        attribute dependencies, evaluation order - shape how
+        modern AST-walking semantic passes are organized.
+      related_concepts: [synthesized-attributes, inherited-attributes, ast-walker]
+    follow_ups:
+      - What does it mean for an attribute grammar to be L-attributed?

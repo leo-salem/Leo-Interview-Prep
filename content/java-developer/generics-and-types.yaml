@@ -1,0 +1,435 @@
+section: java-developer
+topic:
+  slug: generics-and-types
+  name: Generics and Types
+  description: Type parameters, bounded types, wildcards, PECS, type erasure, raw types.
+  sort_order: 25
+
+resources:
+  - title: "Lesson: Generics (Updated)"
+    url: https://docs.oracle.com/javase/tutorial/java/generics/
+    description: Oracle's official tutorial on Java generics, covering type parameters, wildcards, and erasure.
+  - title: "Generics in Java (Wikipedia)"
+    url: https://en.wikipedia.org/wiki/Generics_in_Java
+    description: Historical context, type erasure mechanics, PECS, and comparison with arrays.
+
+questions:
+  - slug: why-generics-exist
+    title: Why were generics added to Java, and what problem do they solve?
+    difficulty: easy
+    frequency: high
+    tags: [generics, type-safety]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Generics_in_Java
+    source_section: "History & Introduction; Core Purpose"
+    body: |
+      Before Java 5 (2004), collections held Object references and casts
+      happened everywhere. A teammate puts a String into a List you
+      thought held Integers, and you only discover it as a
+      ClassCastException at runtime - often in production.
+    answer:
+      hint: Compile-time type safety, fewer casts.
+      brief: |
+        Generics let a class or method operate over multiple types while
+        keeping **compile-time type safety**. Instead of `List` holding
+        raw `Object`, `List<Integer>` only accepts Integers - the
+        compiler enforces it and removes the cast at the call site.
+
+        The original Generic Java proposal (Bracha, Odersky, Stoutamire,
+        Wadler, 1998) was folded into Java 5 with wildcards added.
+
+        Without generics, type mismatches blow up at runtime with
+        ClassCastException. With generics, you find them at compile time.
+      related_concepts: [type-erasure, raw-types, wildcards]
+      code_snippets:
+        - language: java
+          caption: Pre-generics vs generic
+          code: |
+            // Pre-Java 5
+            List names = new ArrayList();
+            names.add("Alice");
+            String s = (String) names.get(0); // explicit cast, unsafe
+
+            // Java 5+
+            List<String> names = new ArrayList<>();
+            names.add("Alice");
+            String s = names.get(0); // no cast, type-checked
+    follow_ups:
+      - How does the compiler enforce this if the JVM doesn't know about generics?
+      - What is a raw type and why does the compiler warn about it?
+
+  - slug: type-erasure-explained
+    title: What is type erasure and what are its consequences?
+    difficulty: medium
+    frequency: high
+    tags: [type-erasure, jvm, generics]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/javase/tutorial/java/generics/
+    source_section: "Type Erasure"
+    body: |
+      You write `List<Integer>` but at runtime `instanceof List<Integer>`
+      doesn't compile. You can't write `new T()` inside a generic class
+      either. Both stem from the same JVM-level decision.
+    answer:
+      hint: Generic info is removed at compile time; runtime sees raw types.
+      brief: |
+        **Type erasure** is the process by which the compiler removes
+        generic type information after type-checking so the bytecode
+        runs on a JVM that has no notion of generics. `List<Integer>`
+        becomes `List`. `T` becomes its bound (`Object` if unbounded,
+        or e.g. `Number` if `<T extends Number>`).
+
+        This was a backward-compatibility decision: pre-Java-5 bytecode
+        keeps running, and old raw-type APIs interop with generic code.
+
+        Consequences (non-reifiable types):
+        - No `new T()` - the runtime doesn't know what T is.
+        - No `T[]` arrays (because arrays are reified).
+        - No `instanceof List<String>` - only `instanceof List`.
+        - You can't have two methods that differ only by type parameter
+          (`foo(List<String>)` vs `foo(List<Integer>)` collide at the
+          erased signature).
+        - Generic exception classes that extend Throwable are forbidden.
+      tradeoffs: |
+        Pro: backward compatibility, smaller bytecode, no class explosion
+        like C# reified generics.
+        Con: no runtime type info, awkward array interaction, must pass
+        `Class<T>` tokens for reflection-y code.
+      related_concepts: [raw-types, reified-types, bridge-methods]
+      code_snippets:
+        - language: java
+          caption: What the compiler does to a generic class
+          code: |
+            // Source
+            class Box<T> {
+              T value;
+              T get() { return value; }
+            }
+            // Effectively after erasure
+            class Box {
+              Object value;
+              Object get() { return value; }
+            }
+    follow_ups:
+      - What is a bridge method?
+      - How does C# differ (reified generics)?
+
+  - slug: pecs-rule
+    title: Explain PECS - Producer Extends, Consumer Super.
+    difficulty: medium
+    frequency: high
+    tags: [pecs, wildcards, generics]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Generics_in_Java
+    source_section: "Wildcards & PECS Principle"
+    body: |
+      You're writing `Collections.copy(dest, src)`. What signature should
+      the wildcards have? PECS, from Joshua Bloch's Effective Java,
+      answers this.
+    answer:
+      hint: Read from = extends. Write to = super.
+      brief: |
+        **PECS** = Producer Extends, Consumer Super. Use
+        `? extends T` when the parameter **produces** values you only
+        read (covariant); use `? super T` when the parameter
+        **consumes** values you only write (contravariant).
+
+        - `List<? extends Number>` - you can `get()` Numbers from it,
+          but you can't `add()` anything (except `null`) because the
+          compiler doesn't know if the list is `List<Integer>` or
+          `List<Double>`.
+        - `List<? super Integer>` - you can `add()` Integers, but
+          `get()` returns Object because all we know is the list holds
+          some supertype of Integer.
+
+        Generics are **invariant** by default: `List<Integer>` is not a
+        `List<Number>`. Wildcards reintroduce variance where you need it.
+      related_concepts: [variance, covariance, contravariance, wildcards]
+      code_snippets:
+        - language: java
+          caption: Classic PECS copy
+          code: |
+            // src produces (we read from it)   -> extends
+            // dest consumes (we write to it)   -> super
+            public static <T> void copy(
+                List<? super T> dest,
+                List<? extends T> src) {
+              for (T t : src) dest.add(t);
+            }
+    follow_ups:
+      - Why can't you add to a List<? extends Number>?
+      - When would you use an unbounded wildcard List<?>?
+
+  - slug: bounded-type-parameters
+    title: When do you use a bounded type parameter `<T extends X>`?
+    difficulty: medium
+    frequency: medium
+    tags: [bounded-types, generics]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/javase/tutorial/java/generics/
+    source_section: "Bounded Type Parameters"
+    body: |
+      You're writing a `max()` method. It needs to compare elements -
+      but `T` could be anything, and `Object` has no `compareTo`. How
+      do you tell the compiler "T must be comparable"?
+    answer:
+      hint: Constrain T to types that have the methods you need.
+      brief: |
+        A **bounded type parameter** restricts what types may be
+        substituted. `<T extends Comparable<T>>` lets you call
+        `compareTo` on T inside the method. Without the bound, T erases
+        to Object and you can only use Object methods.
+
+        You can chain bounds with `&`: `<T extends Number & Comparable<T>>`.
+        Only the first bound may be a class; the rest must be interfaces.
+
+        Lower bounds (`super`) exist only for wildcards, not for type
+        parameter declarations - that asymmetry is a deliberate JLS rule.
+      related_concepts: [wildcards, comparable, erasure]
+      code_snippets:
+        - language: java
+          caption: Bounded type parameter in action
+          code: |
+            public static <T extends Comparable<T>> T max(List<T> xs) {
+              T best = xs.get(0);
+              for (T x : xs)
+                if (x.compareTo(best) > 0) best = x;
+              return best;
+            }
+    follow_ups:
+      - What's the difference between `<T extends Number>` and `List<? extends Number>`?
+      - Why is there no `<T super X>`?
+
+  - slug: wildcards-vs-type-parameters
+    title: Wildcard `?` vs type parameter `<T>` - when to use which?
+    difficulty: medium
+    frequency: medium
+    tags: [wildcards, generics]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/javase/tutorial/java/generics/
+    source_section: "Wildcards; Generic Methods"
+    body: |
+      Both `void print(List<?> xs)` and `<T> void print(List<T> xs)`
+      compile. Which is better and why?
+    answer:
+      hint: If you need to refer to the type in the method body, use T.
+      brief: |
+        Use a **type parameter** when you need to refer to that type
+        elsewhere - return value, multiple parameters that must agree,
+        or inside the method body. Use a **wildcard** when you don't
+        care about the exact type and never need to name it.
+
+        Examples:
+        - `void print(List<?> xs)` - just iterating and printing,
+          wildcard is fine.
+        - `<T> T first(List<T> xs)` - need T as return type, use a
+          type parameter.
+        - `<T> void copy(List<? super T> dest, List<? extends T> src)` -
+          T ties src to dest while wildcards add variance flexibility.
+
+        Rule of thumb from Effective Java: prefer wildcards in API
+        parameters when callers shouldn't have to think about the type.
+      related_concepts: [pecs, generic-methods]
+    follow_ups:
+      - Can you write `List<?> list = new ArrayList<?>()`? Why not?
+      - What is wildcard capture?
+
+  - slug: raw-types-danger
+    title: What is a raw type and why does the compiler warn against using it?
+    difficulty: easy
+    frequency: medium
+    tags: [raw-types, generics, type-safety]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/javase/tutorial/java/generics/
+    source_section: "Raw Types"
+    body: |
+      A legacy library returns `List` (no type parameter). You write
+      `List<String> names = lib.getNames();` and get an unchecked warning.
+      What's actually unsafe?
+    answer:
+      hint: Raw types opt out of generic type checking - the compiler can't help.
+      brief: |
+        A **raw type** is a generic class used without its type
+        arguments: `List` instead of `List<String>`. They exist only
+        for backward compatibility with pre-Java-5 code.
+
+        Mixing raw and parameterized types defeats type safety: you can
+        put any object into a raw `List` and a generic `List<String>`
+        that aliases it will blow up with ClassCastException on `get()`.
+
+        The compiler emits unchecked warnings whenever a raw type is
+        used to operate on parameterized types. New code should never
+        produce raw types - if you genuinely don't care about the type,
+        use the unbounded wildcard `List<?>` instead, which is type-safe.
+      common_mistakes: |
+        - Suppressing unchecked warnings with `@SuppressWarnings` without
+          understanding why. Only suppress when you've manually verified
+          the cast is safe.
+        - Using raw `List` because "the IDE made the diamond go away".
+      related_concepts: [unchecked-warnings, wildcards]
+      code_snippets:
+        - language: java
+          caption: Raw type poisoning
+          code: |
+            List raw = new ArrayList<String>();
+            raw.add(42); // compiles with warning
+            List<String> typed = raw;
+            String s = typed.get(0); // ClassCastException at runtime
+    follow_ups:
+      - Why is `List<?>` safer than raw `List`?
+      - When should `@SuppressWarnings("unchecked")` be used?
+
+  - slug: generic-methods
+    title: How do generic methods differ from generic classes?
+    difficulty: medium
+    frequency: medium
+    tags: [generic-methods, generics]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/javase/tutorial/java/generics/
+    source_section: "Generic Methods"
+    body: |
+      You want a utility method `<T> List<T> singleton(T x)`. Does it
+      need to live inside a generic class? Where does `<T>` go?
+    answer:
+      hint: Generic methods introduce their own type parameters, independent of any enclosing class.
+      brief: |
+        A **generic method** declares its own type parameters in angle
+        brackets **before the return type**. It can live in any class
+        (generic or not) and its type parameters are independent of any
+        enclosing class's type parameters.
+
+        Type inference usually figures out the type argument from the
+        call - you rarely write `Collections.<String>singleton("hi")`,
+        you just write `Collections.singleton("hi")`.
+
+        Static methods on a generic class **must** declare their own
+        type parameters because the class's `<T>` belongs to instances,
+        not the static context.
+      related_concepts: [type-inference, static-methods]
+      code_snippets:
+        - language: java
+          caption: Generic method
+          code: |
+            public class Util {
+              public static <T> List<T> singleton(T x) {
+                return List.of(x);
+              }
+            }
+            // Caller - inference fills in T
+            List<String> names = Util.singleton("Alice");
+    follow_ups:
+      - Why must static methods in a generic class declare their own type parameter?
+      - When does type inference fail?
+
+  - slug: generic-arrays-forbidden
+    title: Why can't you create an array of a generic type, `new T[10]` or `new List<String>[10]`?
+    difficulty: hard
+    frequency: medium
+    tags: [arrays, type-erasure, generics]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Generics_in_Java
+    source_section: "Generics vs. Arrays"
+    body: |
+      Arrays are covariant and reified; generics are invariant and
+      erased. The mismatch makes `new T[]` impossible.
+    answer:
+      hint: Arrays know their component type at runtime; generics don't.
+      brief: |
+        **Arrays are reified** - they remember their component type at
+        runtime and throw ArrayStoreException if you write a wrong type
+        into them. **Generics are erased** - the runtime has no idea
+        what T is. Combining the two breaks the array's runtime check.
+
+        If `new List<String>[10]` were allowed, the runtime array would
+        just be a `List[]`. You could then assign a `List<Integer>` into
+        slot 0 (covariant arrays accept supertypes; `List[]` is the
+        supertype of `List<String>[]`). The store check passes because
+        at runtime both are just `List`. Later, reading slot 0 as a
+        `List<String>` and calling `.get(0)` returns an Integer where a
+        String is expected - heap pollution, ClassCastException far from
+        the bug.
+
+        Workaround: use `List<List<String>>` instead of `List<String>[]`,
+        or `(T[]) new Object[n]` with a suppressed warning when you
+        know what you're doing.
+      tradeoffs: |
+        The array-generics mismatch is widely considered Java's worst
+        design wart. Reified generics (C#) avoid it but require a JVM
+        change and class-explosion at runtime.
+      related_concepts: [reification, heap-pollution, covariant-arrays]
+      code_snippets:
+        - language: java
+          caption: Why generic arrays are unsafe (hypothetical)
+          code: |
+            // If this compiled...
+            List<String>[] lsa = new List<String>[10];
+            Object[] oa = lsa; // arrays are covariant
+            oa[0] = List.of(42); // runtime check sees List[], passes
+            String s = lsa[0].get(0); // ClassCastException
+    follow_ups:
+      - What is heap pollution?
+      - Why is `Arrays.asList(T...)` a varargs heap-pollution risk?
+
+  - slug: bridge-methods
+    title: What is a bridge method and when does the compiler generate one?
+    difficulty: hard
+    frequency: low
+    tags: [bridge-methods, type-erasure, generics]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Generics_in_Java
+    source_section: "Type Erasure Limitations"
+    body: |
+      You implement `Comparable<MyType>` and override
+      `compareTo(MyType)`. But the erased interface has
+      `compareTo(Object)`. How does dispatch work?
+    answer:
+      hint: A synthetic method bridges the erased signature to your real one.
+      brief: |
+        After erasure, `Comparable<T>.compareTo(T)` becomes
+        `compareTo(Object)`. Your subclass declares
+        `compareTo(MyType)`. These are different signatures, so without
+        intervention the override would be lost and polymorphic dispatch
+        through `Comparable` would call the wrong method.
+
+        The compiler emits a **bridge method** - a synthetic
+        `compareTo(Object o)` that casts to `MyType` and delegates to
+        your real `compareTo(MyType)`. You'll see it in javap output
+        with the `ACC_BRIDGE` and `ACC_SYNTHETIC` flags.
+      related_concepts: [type-erasure, overriding, javap]
+    follow_ups:
+      - Why can a bridge method throw ClassCastException?
+      - How do bridge methods interact with reflection?
+
+  - slug: variance-recap
+    title: Generics are invariant - what does that mean, and why?
+    difficulty: medium
+    frequency: medium
+    tags: [variance, generics]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Generics_in_Java
+    source_section: "Generics vs. Arrays"
+    body: |
+      `Integer` is-a `Number`, but `List<Integer>` is not-a
+      `List<Number>`. Beginners are surprised by this. Why is it true?
+    answer:
+      hint: If subtyping flowed through, you could put a Double into a List<Integer>.
+      brief: |
+        **Invariant** means `Foo<Sub>` is unrelated to `Foo<Super>` even
+        if `Sub` extends `Super`. If `List<Integer>` were assignable to
+        `List<Number>`, then through the `List<Number>` reference
+        someone could add a `Double` - and the underlying
+        `List<Integer>` would then contain a Double. Type safety dead.
+
+        Wildcards reintroduce variance safely:
+        - `List<? extends Number>` is **covariant** - you can assign
+          `List<Integer>` to it, but you can only read.
+        - `List<? super Integer>` is **contravariant** - you can assign
+          `List<Number>` to it, but you can only write Integers.
+
+        Arrays in Java are covariant (`Integer[]` is-a `Number[]`) and
+        pay for it with runtime ArrayStoreException. Generics chose
+        compile-time safety over flexibility.
+      related_concepts: [pecs, wildcards, covariant-arrays]
+    follow_ups:
+      - How does Kotlin's `out` / `in` map to Java's wildcards?
+      - Why are arrays covariant in Java?

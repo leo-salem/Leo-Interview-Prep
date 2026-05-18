@@ -1,0 +1,351 @@
+section: system-design
+topic:
+  slug: change-data-capture
+  name: Change Data Capture
+  description: Streaming row-level changes from databases as events - log-based CDC, Debezium, and why it beats dual writes.
+  sort_order: 155
+
+resources:
+  - title: "Change Data Capture - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Change_data_capture
+    description: General overview of CDC methodologies (timestamp, version, trigger, log-based) and use cases.
+  - title: "Turning the Database Inside Out (Martin Kleppmann)"
+    url: https://martin.kleppmann.com/2015/03/04/turning-the-database-inside-out.html
+    description: Kleppmann's foundational essay on using the database log as the source of truth and building materialized views from event streams.
+
+questions:
+  - slug: what-is-cdc
+    title: What is Change Data Capture and what problem does it solve?
+    difficulty: easy
+    frequency: high
+    tags: [cdc, events, data-integration]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Change_data_capture
+    source_section: "Definition"
+    body: |
+      Define CDC for someone who has only ever used REST APIs and a single database.
+      What does it let you do that polling doesn't?
+    answer:
+      hint: Turn database mutations into a stream of events that other systems can consume.
+      brief: |
+        Change Data Capture is a set of design patterns for tracking the rows that
+        change in a database so other systems can react to those changes. Instead of
+        every consumer polling for new data, CDC emits a stream of insert/update/delete
+        events that downstream systems subscribe to.
+
+        It solves three recurring problems: keeping caches and search indexes in sync
+        with the database, feeding data warehouses and analytics without nightly batch
+        jobs, and integrating microservices without forcing every writer to also push to
+        a message queue. The Wikipedia article positions CDC as the foundation of
+        delta-driven datasets and incremental ETL.
+      related_concepts: [event-streaming, etl, data-integration]
+    follow_ups:
+      - Why is polling for changes a poor substitute for CDC at scale?
+      - What kind of latency can a CDC pipeline realistically deliver?
+
+  - slug: cdc-methodologies
+    title: Compare timestamp-based, trigger-based, and log-based CDC.
+    difficulty: medium
+    frequency: high
+    tags: [cdc, log-based, trigger-based]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Change_data_capture
+    source_section: "Methodologies"
+    body: |
+      Walk through the three main approaches to implementing CDC, with their respective
+      tradeoffs.
+    answer:
+      hint: Timestamps are simple but lossy; triggers are accurate but heavy; log-based wins on both.
+      brief: |
+        Timestamp-based CDC adds a last_modified column and consumers periodically
+        query for rows newer than the last poll. Simple, but it misses deletes, can miss
+        updates when clocks drift, and adds load to the source table.
+
+        Trigger-based CDC installs database triggers that write each change to a queue
+        or audit table. It catches every change including deletes and works on any
+        schema, but triggers fire inline with the transaction, slowing writes, and they
+        are hard to maintain as the schema evolves.
+
+        Log-based CDC reads the database's transaction log directly (MySQL binlog,
+        Postgres WAL, MongoDB oplog). It captures every change including deletes with
+        transactional integrity, requires no schema changes, and adds almost no load to
+        the source. The cost is engine-specific tooling and the operational discipline
+        to keep the log replay in sync.
+      tradeoffs: |
+        Log-based is the most powerful but requires the most infrastructure; timestamps
+        require almost nothing but are unreliable.
+      related_concepts: [wal, binlog, debezium]
+    follow_ups:
+      - Why do timestamp-based approaches miss deletes?
+      - What can go wrong with database triggers under high write load?
+
+  - slug: wal-as-event-source
+    title: Why is the database write-ahead log a natural event source?
+    difficulty: medium
+    frequency: medium
+    tags: [wal, binlog, log-based-cdc]
+    source_repo: martin-kleppmann
+    source_url: https://martin.kleppmann.com/2015/03/04/turning-the-database-inside-out.html
+    source_section: "Replication streams as first-class citizens"
+    body: |
+      Martin Kleppmann argues that the database replication log is already a stream of
+      events - we just don't usually expose it. Explain.
+    answer:
+      hint: The log is an ordered, durable, append-only record of every committed change.
+      brief: |
+        Every transactional database maintains a write-ahead log (or binlog, or oplog)
+        as part of its durability guarantee: a change is only considered committed once
+        it is on disk in the log. That log is, by construction, an ordered, durable,
+        append-only sequence of all changes - which is exactly what an event stream is.
+
+        Kleppmann's argument is that this log already turns imperative updates into
+        immutable events stating "at this point in time, a particular row changed in
+        this way." Replication has always relied on this. CDC simply exposes that
+        internal mechanism externally so applications other than secondary replicas can
+        consume it.
+      deep: |
+        The clever consequence is that the log defines a total order on writes. Any two
+        consumers replaying the same log starting from the same offset will end up with
+        the same derived view, eliminating a whole class of race conditions that
+        dual-write architectures struggle with. It also means you can rebuild a derived
+        system - a search index, a cache, a denormalized aggregate - by replaying the
+        log from the beginning, with no risk of missing or duplicating data.
+
+        This is the foundation of the "database inside out" architecture: instead of the
+        database being the hidden source of truth and the log being an implementation
+        detail, the log is the source of truth and the database is one of many
+        materialized views over it.
+      related_concepts: [event-sourcing, materialized-views, ordering]
+    follow_ups:
+      - How does Postgres logical decoding expose the WAL to consumers?
+      - Why does replay-from-the-beginning need to handle schema evolution?
+
+  - slug: debezium-architecture
+    title: How does Debezium implement log-based CDC, at a high level?
+    difficulty: medium
+    frequency: medium
+    tags: [debezium, kafka-connect, cdc]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Change_data_capture
+    source_section: "Transaction Log-Based"
+    body: |
+      Debezium is the de-facto open-source CDC platform. Describe its architecture
+      and what each component does.
+    answer:
+      hint: A Kafka Connect source connector per database, reading the log into Kafka topics.
+      brief: |
+        Debezium runs as a set of source connectors inside Kafka Connect. Each
+        connector targets a specific database engine (MySQL, Postgres, MongoDB, SQL
+        Server, Oracle, etc.) and knows how to read that engine's change log: the MySQL
+        binlog, Postgres WAL via logical decoding, MongoDB oplog, and so on.
+
+        The connector starts with an optional initial snapshot to capture the existing
+        state of the tables, then switches to tailing the log, emitting one Kafka
+        message per row-level change. Each message carries the before/after state, the
+        operation type (c/u/d), and metadata like the source offset so the consumer can
+        be resumed exactly where it left off. Downstream consumers (sink connectors,
+        Kafka Streams jobs, microservices) subscribe to those topics and build their
+        own derived state.
+      deep: |
+        The initial snapshot is important: log-based CDC only sees changes from the
+        point the connector started reading. Without a snapshot, your derived store
+        would be missing all data older than that. Debezium snapshots either by reading
+        the current rows with a consistent transaction (Postgres, MySQL with row-level
+        locks) or by using the engine's native snapshot mechanism, then transitions to
+        log streaming so no change is missed at the boundary.
+
+        Debezium also has a Server mode that runs without Kafka, writing changes
+        directly to other sinks (Pulsar, Kinesis, Pub/Sub, HTTP). Either way the
+        connector handles the messy engine-specific log parsing and exposes a uniform
+        event shape, which is the actual reason to use it rather than rolling your own.
+      common_mistakes: |
+        Treating CDC events as if they were the original transactions. Each row-level
+        event is independent; transaction boundaries take extra metadata to reconstruct.
+      tradeoffs: |
+        You inherit the operational complexity of Kafka Connect, but you get a robust,
+        battle-tested CDC layer rather than custom log scrapers.
+      related_concepts: [kafka-connect, snapshot, source-connector]
+    follow_ups:
+      - Why does Debezium need an initial snapshot in addition to tailing the log?
+      - When would you use Debezium Server instead of Kafka Connect?
+
+  - slug: dual-writes-problem
+    title: What is the dual-writes problem, and how does CDC eliminate it?
+    difficulty: hard
+    frequency: high
+    tags: [dual-writes, consistency, cdc]
+    source_repo: martin-kleppmann
+    source_url: https://martin.kleppmann.com/2015/03/04/turning-the-database-inside-out.html
+    source_section: "The dual-writes problem"
+    body: |
+      Your service writes to Postgres and then publishes a message to Kafka. The
+      Postgres write succeeds but the Kafka publish fails. Now what?
+    answer:
+      hint: You have two systems and no transaction across them; one will diverge.
+      brief: |
+        The dual-writes problem is what happens when an application writes to two
+        independent systems (database and message queue, or database and cache) without
+        a transaction spanning them. Any of four things can happen: both succeed, both
+        fail, only the first succeeds, only the second succeeds. The last two cases
+        leave the systems inconsistent and there is no built-in way to recover.
+
+        Naive retries make it worse: retrying the failed second write can cause
+        duplicates, and giving up loses the event entirely. Solutions like distributed
+        transactions (2PC) are slow and fragile. The outbox pattern - writing the event
+        to an outbox table in the same DB transaction, then having a separate process
+        publish it - is a common workaround.
+      deep: |
+        CDC solves the problem more cleanly by inverting the architecture: instead of
+        the application writing to both places, the application writes only to the
+        database, and CDC reads the database's log and produces the event. Because the
+        log is part of the transaction commit (no commit, no log entry), the event
+        either exists or doesn't, atomically with the database write.
+
+        Kleppmann frames this as the central reason to put the log at the centre of the
+        architecture: a single source of truth eliminates the synchronization problem
+        between multiple stores. Caches, search indexes, and downstream services all
+        become consumers of the same stream, and any of them can be rebuilt by
+        replaying the log without coordination with the writers.
+      common_mistakes: |
+        Trying to fix dual writes with more retries or compensating transactions instead
+        of removing the second write.
+      tradeoffs: |
+        CDC eliminates the dual-writes race but introduces a streaming pipeline that
+        must be operated, monitored, and reasoned about.
+      related_concepts: [outbox-pattern, exactly-once, two-phase-commit]
+    follow_ups:
+      - What is the outbox pattern and where does it fit?
+      - Why is two-phase commit a poor fit for application + message queue?
+
+  - slug: cdc-schema-evolution
+    title: How do CDC pipelines handle schema changes in the source database?
+    difficulty: hard
+    frequency: medium
+    tags: [cdc, schema-evolution, debezium]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Change_data_capture
+    source_section: "Transaction Log-Based"
+    body: |
+      You add a column to a table that is being captured by a CDC pipeline. What
+      breaks, and what is the standard mitigation?
+    answer:
+      hint: Producers must publish the new schema; consumers must tolerate the new shape.
+      brief: |
+        The CDC connector itself usually picks up the schema change from the database -
+        the binlog or WAL contains DDL events. The challenge is the consumers: events
+        now carry an extra field, and any consumer that parses messages with a strict
+        schema will break unless it has been updated.
+
+        The standard mitigation is a schema registry (Confluent Schema Registry, Apicurio,
+        AWS Glue) that records the schema of each topic and enforces compatibility
+        rules. Backward-compatible changes (adding nullable fields, adding fields with
+        defaults) are safe; breaking changes (renaming, retyping) require coordinated
+        rollouts.
+      deep: |
+        For more invasive changes, the usual playbook is expand/contract (also called
+        parallel change): add the new column or table alongside the old, dual-write or
+        backfill, switch readers over, then remove the old column. Each step is
+        backward-compatible, so producers and consumers can deploy independently. This
+        is the same pattern used for online database migrations, and CDC simply
+        propagates it to all downstream systems.
+
+        Debezium specifically maintains a schema history topic so it can correctly
+        decode old binlog entries even after the schema has changed. Without that, a
+        replay from an old offset against the current schema would produce garbage.
+      common_mistakes: |
+        Renaming a column in one deploy and breaking every CDC consumer simultaneously.
+      tradeoffs: |
+        Strict schema registries catch errors early but slow down development;
+        permissive schemas let you move fast but accumulate compatibility debt.
+      related_concepts: [schema-registry, expand-contract, debezium-schema-history]
+    follow_ups:
+      - How does Avro or Protobuf compatibility work in a schema registry?
+      - Why does Debezium maintain a separate schema-history topic?
+
+  - slug: cdc-vs-event-sourcing
+    title: How is CDC different from event sourcing?
+    difficulty: hard
+    frequency: medium
+    tags: [cdc, event-sourcing, architecture]
+    source_repo: martin-kleppmann
+    source_url: https://martin.kleppmann.com/2015/03/04/turning-the-database-inside-out.html
+    source_section: "Event logs and materialized views"
+    body: |
+      Both store changes as events. Where is the line between CDC and event sourcing?
+    answer:
+      hint: Event sourcing makes events the system of record; CDC derives events from a state-of-record database.
+      brief: |
+        In event sourcing, the application's own model is a sequence of domain events
+        ("OrderPlaced", "PaymentReceived", "OrderShipped"). The events are the source of
+        truth; the current state is computed by replaying them. Writes go to an event
+        store and any tabular views are projections built from the events.
+
+        In CDC, the database (with its tables and rows) is still the source of truth.
+        CDC reads the database's internal change log and converts row-level mutations
+        into events. The events are derived, not authoritative, and they typically
+        carry low-level data changes (row inserted, column updated) rather than business
+        intent (order placed).
+      deep: |
+        The two approaches converge in Kleppmann's "database inside out" vision: in
+        both, an append-only log of events is at the centre and other data structures
+        are materialized views over it. The difference is who writes to the log.
+
+        Practically, CDC is much easier to adopt because it doesn't require rewriting
+        the application - you keep your normal database and add a streaming pipeline.
+        Event sourcing demands a different programming model and is usually a
+        deliberate domain-driven design decision rather than a retrofit. Many systems
+        end up with a hybrid: a few aggregates are event-sourced for audit and
+        replayability, while CDC carries the rest of the data into the analytical and
+        integration layers.
+      tradeoffs: |
+        CDC is non-invasive but emits low-level events; event sourcing carries domain
+        intent but reshapes the entire application.
+      related_concepts: [event-sourcing, materialized-views, kappa-architecture]
+    follow_ups:
+      - When would event sourcing be worth the application-level cost?
+      - What is a kappa architecture and how does it relate?
+
+  - slug: cdc-use-cases
+    title: What are the common production use cases for CDC?
+    difficulty: medium
+    frequency: high
+    tags: [cdc, use-cases, integration]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Change_data_capture
+    source_section: "Primary Applications"
+    body: |
+      Beyond "stream changes to Kafka," what are the concrete reasons teams adopt CDC?
+    answer:
+      hint: Search indexes, caches, warehouses, microservice integration, and audit.
+      brief: |
+        The most common use cases are: keeping a search index (Elasticsearch, OpenSearch)
+        synchronized with a transactional database; invalidating or updating caches
+        without coupling the cache to every writer; feeding a data warehouse or lake
+        incrementally instead of nightly batch jobs; replicating data between
+        microservices without dual writes; and providing an audit trail of every change
+        for compliance.
+
+        Wikipedia specifically calls out data warehousing as the historical home of CDC
+        - capturing state changes over time supports incremental ETL for real-time
+        business intelligence. The same machinery now powers cache and index sync in
+        most modern microservice stacks.
+      deep: |
+        A common architecture: Postgres is the system of record, Debezium reads its WAL
+        and writes to Kafka, and three independent consumers subscribe - one updates
+        Elasticsearch, one updates a Redis cache, one streams to BigQuery via a sink
+        connector. Each can be paused, replayed, or redeployed without touching the
+        application that writes to Postgres.
+
+        This decoupling is the strategic value. The application team owns the database;
+        the analytics team owns the warehouse pipeline; the search team owns the index.
+        Without CDC, every change to the application would need coordinated changes to
+        every consumer. With CDC, the contract is the event stream, and each team moves
+        at its own pace.
+      tradeoffs: |
+        CDC adds a streaming platform to your stack. Worth it when several consumers
+        need the same data; overkill when there is only one consumer that could just
+        query the database.
+      related_concepts: [elasticsearch-sync, data-warehouse, microservice-integration]
+    follow_ups:
+      - How would you architect Postgres -> Elasticsearch sync using CDC?
+      - When is CDC overkill compared to a scheduled batch ETL?

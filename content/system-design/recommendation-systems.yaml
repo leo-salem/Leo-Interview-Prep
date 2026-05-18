@@ -1,0 +1,1306 @@
+section: system-design
+topic:
+  slug: recommendation-systems
+  name: Recommendation Systems (Collab Filtering, Embeddings, Serving)
+  description: Collaborative and content-based filtering, embedding retrieval, candidate generation vs ranking, cold-start, exploration/exploitation, serving latency.
+  sort_order: 230
+
+resources:
+  - title: "Netflix Tech Blog - Netflix Recommendations: Beyond the 5 stars (Part 1)"
+    url: https://netflixtechblog.com/netflix-recommendations-beyond-the-5-stars-part-1-55838468f429
+    description: The canonical industry overview of Netflix's recommendation problem and approach.
+  - title: "Wikipedia - Collaborative filtering"
+    url: https://en.wikipedia.org/wiki/Collaborative_filtering
+    description: User-user and item-item CF, matrix factorization, ALS, and the long history.
+  - title: "Wikipedia - Recommender system"
+    url: https://en.wikipedia.org/wiki/Recommender_system
+    description: Taxonomy of approaches (CF, content-based, hybrid) and evaluation.
+  - title: "Wikipedia - Word2vec"
+    url: https://en.wikipedia.org/wiki/Word2vec
+    description: The embedding technique that inspired item2vec / user2vec / prod2vec for recommendations.
+
+questions:
+  - slug: user-user-vs-item-item-cf
+    title: Compare user-user collaborative filtering with item-item collaborative filtering.
+    difficulty: medium
+    frequency: high
+    tags: [collaborative-filtering, recommender, similarity]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Collaborative_filtering
+    source_section: "Collaborative filtering - Memory-based - User-based vs item-based"
+    body: |
+      The two memory-based collaborative filtering approaches.
+      What does each compute, what does each predict well, and
+      why did the industry largely switch from one to the other?
+    answer:
+      hint: User-user finds similar users, recommends what they liked. Item-item finds similar items, recommends what is similar to what the user liked. Item-item is more stable in production.
+      brief: |
+        User-user CF:
+        - Compute similarity between user u and every other
+          user (cosine over their rating vectors, Pearson
+          correlation, etc.).
+        - To recommend for u, take the top-K most similar
+          users and recommend items they liked that u has
+          not rated.
+
+        Item-item CF:
+        - Compute similarity between item i and every other
+          item (similarity based on which users rated them
+          similarly).
+        - To recommend for u, take the items u has liked
+          and recommend items similar to those.
+
+        Per Wikipedia, item-item CF was popularized by
+        Amazon and SLIM-style methods and became dominant
+        because:
+
+        - Items are more stable than users. A movie's
+          neighbors barely change as ratings come in;
+          a user's neighbors can shift significantly each
+          session.
+        - The item-item similarity matrix can be
+          precomputed offline (items x items, with N items
+          this is N^2 but tractable for catalogs of
+          millions). User-user requires similarity over
+          potentially billions of users.
+        - Item-item predictions are more interpretable
+          ("because you watched X").
+        - Cold-start is slightly easier for new users
+          (compute their item neighbors as soon as they
+          rate one thing).
+      deep: |
+        Mechanics of item-item similarity:
+
+        Build the user-item ratings matrix R where R[u,i] =
+        rating user u gave item i (or implicit signal:
+        clicked, watched, purchased). For items i and j,
+        their similarity is:
+
+        sim(i, j) = cosine(R[:,i], R[:,j])
+
+        where R[:,i] is the column vector of all users'
+        ratings of item i. Only users who rated BOTH
+        contribute.
+
+        At prediction time for user u on item i:
+        pred(u, i) = sum over j in u's history of
+                     sim(i, j) * rating(u, j) /
+                     sum of |sim(i, j)|
+
+        Practical pruning:
+        - Only keep top-K neighbors per item (K = 100-1000).
+        - Threshold weak similarities.
+
+        Why memory-based CF fell out of favor:
+        - Scales poorly to billions of users x millions
+          of items.
+        - Sparse ratings matrix means most pairs have
+          insufficient overlap for reliable similarity.
+        - No good handling of cold-start items.
+        - Cannot incorporate side information (item
+          features, user demographics).
+
+        Modern systems prefer model-based approaches
+        (matrix factorization, two-tower neural models) or
+        use item-item only as a cheap retrieval signal
+        feeding into a learned ranker.
+      common_mistakes: |
+        - Treating user-user and item-item as equivalent
+          and picking arbitrarily. Item-item wins for
+          production retrieval most of the time.
+        - Computing similarity over the entire ratings
+          matrix without pruning. Memory and compute
+          blow up.
+        - Using cosine similarity on unnormalized ratings
+          (mixes "likes everything" users with
+          "discriminating" users).
+      tradeoffs: |
+        Item-item is stable and precomputable but cannot
+        use rich features. Model-based (matrix
+        factorization) is more accurate but requires
+        training infrastructure. Hybrid systems use
+        item-item as a cheap candidate-generation step
+        and a learned model for final ranking.
+      related_concepts: [cosine-similarity, pearson, sparse-matrix, candidate-generation]
+    follow_ups:
+      - Why did Amazon move to item-item CF in 2003?
+      - How does sparsity affect user-user similarity?
+      - Where does item-item fit in a modern recommender stack?
+
+  - slug: content-based-vs-collaborative
+    title: When does content-based filtering beat collaborative filtering?
+    difficulty: medium
+    frequency: medium
+    tags: [content-based, cf, hybrid, recommender]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Recommender_system
+    source_section: "Recommender system - Content-based filtering"
+    body: |
+      Content-based filtering recommends items similar to the
+      ones a user has liked, using item features (genre,
+      keywords, embeddings). Collaborative filtering uses
+      user-item interactions. When does each win?
+    answer:
+      hint: Content-based wins on cold-start items and niche taste. CF wins on serendipity and where item features are weak.
+      brief: |
+        Content-based:
+        - Each item has a feature vector (genre, tags,
+          extracted text embeddings, image embeddings).
+        - User profile is a function of features of items
+          they liked.
+        - Recommendation is items whose features are
+          close to the user profile.
+
+        Collaborative filtering:
+        - Uses only user-item interaction data.
+        - Recommendation is items that "similar" users
+          (or similar items) interacted with.
+
+        When content-based wins:
+        - New item with no interaction data ("cold item").
+          CF cannot recommend it; CB can if its features
+          match someone.
+        - Niche tastes where the user's taste is far from
+          the crowd. CF will recommend popular items;
+          CB recommends what genuinely matches features.
+        - When item features are rich and curated (movies
+          with detailed metadata, songs with audio
+          analysis).
+
+        When CF wins:
+        - Surprises and cross-genre discovery. CF surfaces
+          "people who liked A also liked B" connections
+          that pure features miss.
+        - When item features are weak or noisy (user-
+          generated content with poor metadata).
+        - At scale with abundant interaction data.
+
+        Hybrid systems: combine both. Per Wikipedia,
+        "hybrid approaches can be implemented in several
+        ways: by making content-based and collaborative-
+        based predictions separately and then combining
+        them; by adding content-based capabilities to a
+        collaborative-based approach (and vice versa);
+        or by unifying the approaches into one model."
+      deep: |
+        Netflix is the canonical hybrid case. Their tech
+        blog (Beyond the 5 stars, Part 1) describes how
+        ratings prediction (CF, the original Netflix Prize
+        problem) became one signal among many - including
+        content features (genre, tags, hand-curated
+        "altgenre" categories), contextual features (time
+        of day, device), and ranking models that combine
+        them.
+
+        The shift the Netflix post describes: the goal
+        moved from "predict the rating a user will give
+        this movie" (the Netflix Prize question) to
+        "what should we put on this user's home page in
+        what order." That broader problem is fundamentally
+        hybrid - rating prediction is one input.
+
+        Content embeddings transformed content-based
+        filtering. Old content-based used hand-crafted
+        features (genre, year, director). Modern content-
+        based uses neural embeddings of item text, image,
+        audio - representations learned from data that
+        capture much more than tag-based features.
+
+        Two-tower neural models: user tower and item tower
+        each produce an embedding; similarity is the dot
+        product. The user tower can take both behavior
+        (CF signal) and features (content signal) as
+        input. The item tower can take item features and
+        learned item embedding. The combined system is
+        a unified hybrid.
+
+        Cold-start asymmetry:
+        - Cold user: hard for any system; usually solved
+          with onboarding (ask the user to pick a few
+          things) and popular defaults.
+        - Cold item: CF cannot help; CB and embedding-
+          based help. Production systems often introduce
+          new items via promoted/explore slots until
+          they have enough signal for CF.
+      common_mistakes: |
+        - Choosing one approach without measuring on real
+          traffic. CF/CB tradeoffs depend on the catalog.
+        - Hand-crafting item features when embedding
+          models are cheap to compute. 2010s tooling
+          beats 1990s manual taxonomies.
+        - Treating "hybrid" as an afterthought rather
+          than the primary architecture.
+      tradeoffs: |
+        Content-based requires rich item features and
+        does not improve as interaction data grows.
+        Collaborative requires interaction data and
+        cannot bootstrap from features. Hybrid systems
+        absorb the strengths but at the cost of training
+        and serving multiple models.
+      related_concepts: [hybrid, embedding, cold-start, two-tower, feature-engineering]
+    follow_ups:
+      - What does a two-tower neural model look like?
+      - How do you handle cold-start items?
+      - When are hand-crafted item features still worth it?
+
+  - slug: embedding-retrieval-ann
+    title: How does embedding-based retrieval work in modern recommenders (ANN, Faiss)?
+    difficulty: hard
+    frequency: high
+    tags: [embedding, ann, faiss, retrieval, recommender]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Word2vec
+    source_section: "Word2vec - Extensions"
+    body: |
+      Modern recommenders compute a user embedding and an item
+      embedding, then retrieve items whose embeddings are close
+      to the user's. The dataset is too large to brute-force.
+      Explain how Approximate Nearest Neighbor (ANN) search
+      makes this fast, and what tools implement it.
+    answer:
+      hint: Train embeddings such that similar = close. Use an ANN index (HNSW, IVF, ScaNN) to find top-K nearest neighbors in milliseconds over millions of vectors.
+      brief: |
+        Pipeline:
+
+        1. Train embeddings. User and item are each
+           mapped to a vector in R^d (d typically 64-512).
+           Training objective: similar user/item pairs
+           have high dot product or low distance.
+           Approaches: matrix factorization, two-tower
+           neural model, item2vec (Word2vec applied to
+           item sequences).
+
+        2. Index items in an ANN structure. Approximate
+           Nearest Neighbor algorithms find the K items
+           closest to a query vector without scanning
+           every item. Common indexes:
+           - HNSW (Hierarchical Navigable Small World):
+             graph-based, fast and accurate.
+           - IVF (Inverted File): cluster vectors, scan
+             only nearby clusters.
+           - Product Quantization (PQ): compress vectors
+             to fit huge catalogs in memory.
+           - ScaNN (Google): combines IVF with
+             learned-distance compression.
+
+        3. Serve. Compute user embedding (often from
+           recent activity), query the ANN index for
+           top-K, optionally rerank with a heavier model.
+
+        Tools: Faiss (Meta), ScaNN (Google), HNSWlib,
+        Annoy (Spotify), Milvus, Qdrant, Vespa, Pinecone.
+
+        ANN trades exact accuracy (you might miss the
+        absolute nearest neighbor occasionally) for
+        speed (milliseconds instead of seconds over
+        millions of items). For recommendations, exact
+        nearest is rarely required; ANN's
+        99%+ recall at top-K is fine.
+      deep: |
+        Why brute force does not scale:
+
+        Dot product over N items takes N * d operations.
+        For N = 10M items, d = 128, that is 1.3B
+        multiply-adds per query. Even on GPU this is too
+        slow for real-time serving.
+
+        HNSW intuition: build a multi-layer graph where
+        each layer is a sparser sample of the items, with
+        edges connecting "nearby" items. Search descends
+        through layers, refining the candidate set. Query
+        time is roughly O(log N).
+
+        IVF intuition: cluster all items into M clusters
+        with k-means. Index each cluster. At query time,
+        find the K closest cluster centroids and scan
+        only those clusters. Query time is roughly
+        O(M + N/M).
+
+        Product quantization: instead of storing 128
+        floats per vector, split into 16 sub-vectors of
+        8 dims each; quantize each sub-vector to one of
+        256 codes. Vector is now 16 bytes instead of
+        512 bytes (32x compression) with modest accuracy
+        loss. Critical for fitting billions of vectors
+        in memory.
+
+        Per Wikipedia on Word2vec: "Word2vec can be
+        applied to other domains," and the technique has
+        been adapted to items (item2vec), products
+        (prod2vec), and entire user sessions (session2vec).
+        Train on sequences of item interactions; nearby
+        items in the sequence get similar embeddings.
+
+        Two-tower neural retrieval:
+        - User tower: input is user features and history,
+          output is user embedding.
+        - Item tower: input is item features, output is
+          item embedding.
+        - Training: positive pair (user, item they
+          interacted with) maximizes dot product;
+          negative pairs (random items) minimize.
+        - Serving: pre-compute all item embeddings into
+          ANN index; compute user embedding at request
+          time; ANN query.
+
+        Performance numbers:
+        - HNSW on 10M items, 128-d: ~5ms per query at
+          99% recall.
+        - Memory: ~5GB for 10M items at 128-d, less with
+          PQ.
+
+        Index updates: ANN indexes are typically rebuilt
+        offline (nightly). Real-time inserts are possible
+        in HNSW but degrade quality; most systems
+        accept the 1-day staleness.
+      common_mistakes: |
+        - Brute-force kNN at serving time. Latency budget
+          blown.
+        - Choosing ANN index without measuring recall vs
+          latency. Defaults are not always right.
+        - Treating embedding training and ANN indexing
+          as separate concerns. The index hyperparameters
+          interact with embedding norm and distribution.
+        - Forgetting to L2-normalize vectors when using
+          cosine similarity. Bug source.
+      tradeoffs: |
+        ANN index recall vs latency vs memory is a
+        three-way tradeoff. HNSW gives the best recall/
+        latency but uses more memory. IVF+PQ gives
+        smallest memory but lower recall. ScaNN sits in
+        between. Production choice depends on catalog
+        size and infra cost budget.
+      related_concepts: [hnsw, ivf, faiss, two-tower, word2vec, product-quantization]
+    follow_ups:
+      - How does HNSW differ from IVF in practice?
+      - What is product quantization and when is it needed?
+      - How often should the ANN index be rebuilt?
+
+  - slug: candidate-generation-vs-ranking
+    title: Why do recommenders split retrieval into "candidate generation" and "ranking"?
+    difficulty: medium
+    frequency: high
+    tags: [candidate-generation, ranking, recommender, two-stage]
+    source_repo: netflix-tech-blog
+    source_url: https://netflixtechblog.com/netflix-recommendations-beyond-the-5-stars-part-1-55838468f429
+    source_section: "Netflix Recommendations Part 1 - architecture overview"
+    body: |
+      Modern recommender systems (YouTube, Netflix, Pinterest)
+      almost all use a two-stage architecture: a cheap
+      candidate generator that picks ~100-1000 items from the
+      full catalog, then an expensive ranker that scores those
+      and returns top-K. Why the split?
+    answer:
+      hint: Scoring every item with a heavy model is impossible at scale. Cheap retrieval narrows to a manageable set; an expensive model picks the order.
+      brief: |
+        The fundamental constraint: scoring every item in a
+        million-item catalog with a deep neural network at
+        request time takes seconds. Users will not wait. So
+        the problem is split:
+
+        Stage 1 (candidate generation, retrieval): from
+        the full catalog of millions, pick ~100-1000 items
+        the user MIGHT like. Must be fast (<50ms).
+        Techniques:
+        - ANN over learned embeddings (most common today).
+        - Item-item collaborative filtering (lookup of
+          items similar to recent history).
+        - Rule-based filters (in-stock, geo, age-
+          appropriate).
+        - Trending/popular for fallback.
+
+        Stage 2 (ranking): score the ~100-1000 candidates
+        with a heavier model and return top-K (say 20)
+        in best order. Can afford 100ms+ because only
+        scoring 100-1000 items. Model includes:
+        - Many features (user history, item features,
+          context, cross features).
+        - Gradient-boosted trees or deep networks.
+        - Multi-objective (CTR, dwell time, long-term
+          engagement).
+
+        Netflix's blog describes this division explicitly:
+        their personalization architecture has multiple
+        algorithms generating candidates that then feed
+        into ranking and ordering modules.
+      deep: |
+        Why this is the dominant architecture:
+
+        - Computational asymmetry. Retrieval is O(N) over
+          the catalog; ranking is O(K) where K is much
+          smaller. Putting the cheap model at the
+          large-cardinality stage and the expensive model
+          at the small-cardinality stage minimizes total
+          cost.
+
+        - Different objectives. Retrieval is a recall
+          problem ("get all relevant items into the
+          candidate set"). Ranking is a precision/
+          ordering problem ("put the best at the top").
+          Different metrics, different models.
+
+        - Multiple candidate sources. A real system has
+          5-20 candidate generators (recently watched,
+          similar to favorites, trending, hand-curated,
+          editorial, etc.), each contributing diverse
+          candidates. The ranker then picks across them.
+
+        - Easier to iterate. A new candidate generator
+          can be added without retraining the ranker;
+          new ranker features can be added without
+          rebuilding retrieval.
+
+        - Diversity and exploration get inserted between
+          stages. Deduping similar items, mixing in
+          explore items, applying business rules (do
+          not show items the user already owns).
+
+        Three-stage variant (used at YouTube):
+        candidate generation -> light ranker (hundreds
+        of candidates -> tens) -> heavy ranker (final
+        ordering). Even more granular cost shifting.
+
+        Evaluation:
+        - Retrieval: recall@K. Of items the user
+          eventually interacted with, what fraction
+          appear in the top-K retrieved?
+        - Ranking: NDCG, CTR uplift, online A/B.
+
+        Mistake to avoid: optimizing retrieval and
+        ranking with the same metric. They have
+        different goals.
+      common_mistakes: |
+        - Single-stage architecture for large catalogs.
+          Either too slow (heavy model on everything)
+          or too dumb (light model on everything).
+        - No re-ranking diversity layer. Top-K are all
+          near-duplicates.
+        - Retrieval optimizing for CTR (a ranking
+          metric) instead of recall.
+        - Ranking on a subset of candidates that does
+          not contain the right answer ("the ranker
+          can only rank what retrieval gives it").
+      tradeoffs: |
+        The split adds operational complexity (two
+        models to maintain, two pipelines). For small
+        catalogs (<100k items) a single-stage model
+        works. The split pays off as catalog grows.
+      related_concepts: [retrieval, ranking, ann, deep-ranking, multi-stage]
+    follow_ups:
+      - What metric should optimize retrieval, and what should optimize ranking?
+      - How do you balance multiple candidate sources?
+      - When is a three-stage architecture worth it over two-stage?
+
+  - slug: cold-start-problem
+    title: How do you handle the cold-start problem (new user, new item)?
+    difficulty: hard
+    frequency: high
+    tags: [cold-start, recommender, onboarding]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Cold_start_(recommender_systems)
+    source_section: "Cold start - User cold-start and item cold-start"
+    body: |
+      A new user signs up with no history. A new item is added
+      with no interactions. Neither has the data CF needs.
+      Walk through the standard mitigations for each case.
+    answer:
+      hint: New user - onboarding questions, demographic priors, popular defaults. New item - content features, embeddings from metadata, explore slots until signal arrives.
+      brief: |
+        Two distinct cold-start problems.
+
+        User cold-start (new user, no history):
+        - Onboarding. Ask the user to pick a handful of
+          interests, favorite genres, etc. Netflix does
+          this; Spotify does this; nearly all media apps
+          do this.
+        - Demographic priors. Recommend popular items in
+          the user's region, language, age bracket.
+          Often a strong baseline.
+        - Implicit signals. Time of day, device, referrer.
+          A user who signed up via a "sports highlights"
+          link probably wants sports.
+        - Popular defaults. The most-popular items have a
+          high prior probability of being liked. Boring
+          but effective for the first session.
+        - Quick learning loop. After the first 3-5
+          interactions, switch from cold-start defaults
+          to personalized. The first hour matters.
+
+        Item cold-start (new item, no interactions):
+        - Content features. Item embeddings from text /
+          image / audio give a starting representation.
+          Two-tower models with item-feature towers
+          handle new items naturally.
+        - Side information. Item is similar to existing
+          items via shared genre, tags, creator.
+        - Explore slots. Reserve some percentage of
+          recommendation slots for new items to gather
+          signal. Multi-armed bandits formalize this.
+        - Editorial promotion. Hand-curated new releases
+          get a guaranteed audience for the first window.
+
+        Per Wikipedia: "the cold start problem is a
+        well-known and well-researched problem for
+        recommender systems." Major techniques include
+        hybrid approaches using content features, active
+        learning to elicit informative ratings, and
+        explore/exploit strategies.
+      deep: |
+        Why CF struggles with cold-start:
+
+        CF works by finding statistical patterns in
+        user-item interactions. With zero interactions
+        for an item, the item is a row of zeros in the
+        interaction matrix - mathematically
+        indistinguishable from any other zero row.
+
+        Content-based models do not have this problem
+        because they use item features that exist
+        regardless of interactions. This is the strongest
+        argument for hybrid systems: CF for warm items
+        with rich data, content for cold items.
+
+        Demographic priors require care: they can encode
+        bias and become a discrimination liability if
+        used naively (e.g., not showing certain job ads
+        to certain demographics). Apply with explicit
+        fairness review.
+
+        Multi-armed bandits and Thompson sampling are the
+        principled approach to explore/exploit. The bandit
+        treats each item as an "arm" with an unknown
+        reward distribution; it balances exploring
+        uncertain items against exploiting items known to
+        be good. Linear contextual bandits (LinUCB) extend
+        this to use user features.
+
+        Practical multi-stage solution for new items:
+
+        - Day 1: editorial/promoted slots, content-based
+          retrieval.
+        - Days 2-7: explore slots with bandit allocation.
+        - Day 8+: enough signal for CF; normal pipeline.
+
+        Cold-start metrics: time-to-first-interaction,
+        retention after first day, accuracy improvement
+        over first week. These are different from steady-
+        state metrics and need their own tracking.
+
+        Cross-link to two-tower retrieval: a two-tower
+        model with rich item-feature tower can serve new
+        items immediately - just compute the embedding
+        from features. This is why content-rich domains
+        (movies, articles) handle item cold-start better
+        than UGC (user-generated content) where features
+        are weak.
+      common_mistakes: |
+        - Assuming CF "will figure it out" for new items.
+          They starve forever without intervention.
+        - Showing only popular items to new users.
+          Recommendations look like an editorial home
+          page; no personalization.
+        - Onboarding so long that users drop off before
+          finishing. Keep it short (5-10 picks max).
+        - Demographic priors without fairness review.
+      tradeoffs: |
+        Cold-start handling adds significant complexity
+        (onboarding flow, content embeddings, explore
+        logic). Without it, retention of new users and
+        new items suffers. For small catalogs or
+        captive audiences (workplace tools), simpler
+        defaults may be acceptable.
+      related_concepts: [onboarding, content-features, bandit, exploration, demographic-priors]
+    follow_ups:
+      - How does a multi-armed bandit handle item cold-start?
+      - "What is the right length for onboarding?"
+      - Why are two-tower models better for cold items than pure CF?
+
+  - slug: exploration-vs-exploitation
+    title: What is exploration vs exploitation in recommendation, and how do bandits handle it?
+    difficulty: hard
+    frequency: medium
+    tags: [exploration, exploitation, bandit, recommender]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Multi-armed_bandit
+    source_section: "Multi-armed bandit - Empirical motivation and applications"
+    body: |
+      Recommenders face a tension: show items the model thinks
+      will perform best (exploit), or show items where the
+      model is uncertain (explore) to gather signal. Explain
+      the tradeoff and the standard algorithms.
+    answer:
+      hint: All-exploit means stale recommendations and starving new items. All-explore means random and bad UX. Multi-armed bandits formalize the balance.
+      brief: |
+        Pure exploitation: always show what the model
+        predicts will perform best. Short-term reward is
+        maximized, but:
+        - New items never get a chance to learn their
+          true performance.
+        - The model never updates - it only sees the same
+          items succeed.
+        - Long-term, the system gets stuck in a local
+          optimum.
+
+        Pure exploration: random recommendations. Maximum
+        learning, terrible UX, users leave.
+
+        The right balance: spend most of the budget
+        exploiting (showing known-good items), reserve a
+        fraction for exploring (showing items where the
+        model is uncertain).
+
+        Standard algorithms (from multi-armed bandit
+        theory):
+
+        - Epsilon-greedy: pick exploit with probability
+          1-epsilon, pick random with epsilon (often
+          5-10%). Simple, effective.
+        - Upper Confidence Bound (UCB): pick the item
+          with the highest "optimistic estimate"
+          (predicted value + uncertainty). Naturally
+          favors items with less data.
+        - Thompson sampling: sample a value from each
+          item's predicted distribution; pick the
+          highest sample. Smooth Bayesian version of UCB.
+        - Contextual bandits (LinUCB): UCB extended with
+          user/context features. The standard for
+          production recommenders.
+
+        Per Wikipedia: "the multi-armed bandit problem
+        is a problem in which a fixed limited set of
+        resources must be allocated between competing
+        choices in a way that maximizes their expected
+        gain, when each choice's properties are only
+        partially known at the time of allocation."
+      deep: |
+        Why naive exploit-only fails (the feedback loop
+        problem):
+
+        - Model predicts item A has 5% CTR, item B has
+          3% CTR.
+        - System always shows A; never shows B.
+        - When B's true CTR improves (new content gets
+          relevant), the system never learns because B
+          is never shown.
+        - Eventually B is genuinely better than A but the
+          system is stuck.
+
+        This is the "recommender feedback loop" - the
+        model is trained on data the model itself
+        generated, so the system reinforces its own
+        beliefs.
+
+        Bandit allocation breaks the loop by guaranteeing
+        every item gets some traffic, weighted by
+        uncertainty. New items get more (high
+        uncertainty); well-measured items get less.
+
+        Practical deployment:
+
+        - A simple approach: at the candidate-generation
+          stage, reserve 10% of slots for explore items
+          (new, low-traffic, or recently changed). Rank
+          them with low confidence so they appear less
+          prominently but get some impressions.
+        - At the ranking stage: blend in a small amount
+          of randomness or use Thompson sampling to mix
+          exploit and explore in the final order.
+        - Track exploration cost: how much CTR / revenue
+          are you spending on exploration? Usually 1-5%
+          short-term loss for long-term system health.
+
+        Contextual bandits in production:
+        - LinUCB adds a context vector (user features) to
+          UCB. Items are scored conditionally on user.
+          Much more sample-efficient than non-contextual.
+        - Vowpal Wabbit, Microsoft's Decision Service,
+          and similar tools provide contextual bandit
+          implementations.
+
+        Exploration also matters for fairness: without
+        explore, items that happen to start with low
+        scores never get a chance to prove themselves,
+        which can encode bias against new creators or
+        underrepresented content.
+      common_mistakes: |
+        - No exploration. Model rots; new items starve.
+        - Pure random for exploration. Wastes budget on
+          obviously bad items.
+        - Treating exploration as A/B test only.
+          Exploration must be ongoing, not a one-time
+          test.
+        - Not tracking exploration cost separately.
+          Cannot tell if you're spending too much or
+          too little.
+      tradeoffs: |
+        Exploration costs short-term metrics
+        (lower CTR / revenue today) to gain long-term
+        metrics (better content discovery, healthier
+        ecosystem). Org alignment is needed because
+        executives looking at daily numbers may push
+        to cut exploration.
+      related_concepts: [bandit, ucb, thompson-sampling, contextual-bandit, feedback-loop]
+    follow_ups:
+      - How is LinUCB implemented in a production recommender?
+      - "What is the right exploration rate?"
+      - How does exploration interact with fairness?
+
+  - slug: serving-latency-budget
+    title: What is the serving latency budget for a recommender, and how is it spent?
+    difficulty: medium
+    frequency: medium
+    tags: [latency, serving, recommender, performance]
+    source_repo: netflix-tech-blog
+    source_url: https://netflixtechblog.com/netflix-recommendations-beyond-the-5-stars-part-1-55838468f429
+    source_section: "Netflix Recommendations Part 1 - serving constraints"
+    body: |
+      A recommender feeds a page that must load in <1s.
+      Recommendations themselves often have a 100-300ms
+      budget. Walk through where the time goes and the
+      techniques used to stay under budget.
+    answer:
+      hint: Feature fetch, candidate generation, ranking, post-processing, network. Pre-computation, caching, and async are the main levers.
+      brief: |
+        Typical budget breakdown for 200ms total:
+
+        - Network in/out: 20-40ms.
+        - User-feature fetch: 10-30ms (often from a
+          feature store like Feast / Tecton / DynamoDB).
+        - Candidate generation (ANN query or rule-based
+          retrieval): 20-50ms.
+        - Ranking model scoring (deep net or GBDT): 30-80ms
+          for 100-1000 candidates.
+        - Post-processing (dedup, business rules,
+          diversification): 5-15ms.
+        - Buffer for tail variance: 20-40ms.
+
+        Techniques to stay under budget:
+
+        - Pre-compute user embeddings periodically (every
+          few minutes) rather than at request time. Trade
+          freshness for speed.
+        - Pre-compute item embeddings offline; serve from
+          ANN index in memory.
+        - Cache the top-N recommendations for users who
+          have not had a meaningful new signal recently.
+          Update on activity, not on every page load.
+        - Batch ranking: score 100 candidates in one
+          model call rather than 100 calls.
+        - Use a lighter ranker for the hot path; heavier
+          model for offline re-ranking.
+        - Edge-compute for very latency-sensitive
+          surfaces.
+
+        Tail latency: the 99th percentile is what users
+        actually feel. p99 budget is usually 2-3x p50.
+        Targeting only p50 means 1% of users get a
+        broken experience.
+      deep: |
+        Architecture patterns to hit the budget:
+
+        1. Pre-compute everything possible. For most
+           users, the recommendation set changes slowly
+           (over hours, not seconds). Compute the
+           recommendation for each active user nightly
+           or every few hours, cache it, serve from
+           cache. Only refresh when a meaningful signal
+           arrives (purchase, explicit dislike).
+
+        2. Separate the candidate-generation step from
+           the ranking step physically. Candidate
+           generation can be cached aggressively (per
+           user, per session). Ranking blends real-time
+           context (page, time) over the cached
+           candidates.
+
+        3. Edge caching. CDN-style caching of
+           recommendations for highly-correlated user
+           segments. Trades personalization quality for
+           latency.
+
+        4. Asynchronous fallback. If the recommender
+           service takes longer than the budget, return
+           a cached or default response and log the
+           timeout. Never block the page.
+
+        5. Speculative parallel calls. Fire multiple
+           candidate generators in parallel; ranker
+           waits for the fastest N to return; ignore
+           slow ones. Trades a small recall hit for
+           consistent latency.
+
+        Per the Netflix tech blog, the home page itself
+        is composed of many recommendation rows, each
+        from a different algorithm, all assembled within
+        the page-load budget. The architecture pushes
+        heavy work offline and serves pre-computed
+        results.
+
+        Feature store latency: a major source of
+        latency in modern recommenders is fetching user
+        and item features at request time. Solutions:
+        - Redis or in-memory feature store for sub-ms
+          reads.
+        - Co-located feature serving (features fetched
+          by the same node that runs the model).
+        - Embedding all feature lookup into a single
+          batch call to the store.
+
+        Model serving:
+        - GBDT (LightGBM, XGBoost): fast, CPU-friendly,
+          scales to millions of decisions per second.
+          Default for ranking.
+        - Deep neural networks: more accurate for
+          complex interactions, slower. GPUs help but
+          add complexity.
+        - ONNX Runtime, TensorFlow Serving, TorchServe:
+          standard model-serving stacks.
+      common_mistakes: |
+        - Computing user embedding fresh on every
+          request. ANN query is fast; the embedding
+          computation is the bottleneck.
+        - Synchronous feature fetches in a loop.
+          Batch them.
+        - No timeout/fallback on the recommender call.
+          A slow model takes down the page.
+        - Measuring p50 only. The p99 is what users
+          remember.
+      tradeoffs: |
+        Latency budget enforces architectural decisions:
+        cheap retrieval first, expensive ranking on a
+        narrow set, heavy pre-computation, aggressive
+        caching. Real-time personalization at low
+        latency is hard; most production systems are
+        "near-real-time" with cached recommendations
+        refreshed every few minutes.
+      related_concepts: [feature-store, pre-computation, caching, p99, edge-serving]
+    follow_ups:
+      - How often should user embeddings be refreshed?
+      - "When is sub-100ms latency feasible vs 300ms?"
+      - How do you handle a slow model call in production?
+
+  - slug: offline-vs-online-training
+    title: Compare offline batch training vs online learning for recommender models.
+    difficulty: hard
+    frequency: medium
+    tags: [training, online-learning, batch, recommender]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Online_machine_learning
+    source_section: "Online machine learning - Production recommender training"
+    body: |
+      Recommender models can be trained on the full history
+      periodically (offline batch) or updated continuously as
+      new interactions arrive (online learning). What are the
+      tradeoffs, and what does a typical hybrid look like?
+    answer:
+      hint: Offline gives full data and stable models; online gives freshness and adapts to drift. Hybrid (offline base + online fine-tune) is the production norm.
+      brief: |
+        Offline batch training:
+        - Train on the full historical interaction log,
+          usually nightly or weekly.
+        - Pro: uses all data; full model selection and
+          hyperparameter sweep; reproducible.
+        - Con: model is hours-to-days stale; cannot
+          react to trending events or new content.
+        - Typical for embedding training, ranking
+          model backbone, candidate-generator
+          retraining.
+
+        Online learning:
+        - Update the model continuously as interactions
+          stream in.
+        - Pro: model adapts to drift in real time;
+          new items get signal immediately; trending
+          events handled naturally.
+        - Con: harder to debug; concept drift can
+          poison the model; hard to do model selection;
+          rollback is messier.
+        - Typical for shallow heads on top of stable
+          embeddings, exploration policies, real-time
+          re-ranking signals.
+
+        Hybrid (production standard):
+        - Heavy offline training of the model backbone
+          (embeddings, large neural net) every day or
+          week.
+        - Online fine-tuning of a small head on top of
+          the frozen backbone for freshness.
+        - Real-time features (user's last 5 actions)
+          fed into the serving model directly without
+          retraining.
+
+        This split lets you have stable, well-tested
+        models that also stay fresh.
+      deep: |
+        Why pure online learning is rarely used:
+
+        - No clean train/test split. You cannot measure
+          offline accuracy of a constantly-changing
+          model.
+        - Bad-data attacks. A spike of fake interactions
+          or a buggy feature pipeline poisons the model
+          within minutes. Hard to detect, hard to
+          rollback.
+        - Hyperparameter tuning impossible. You cannot
+          A/B test learning rate when the model is
+          changing constantly.
+        - Reproducibility lost. Cannot replay the
+          training process.
+
+        Why pure offline is rarely sufficient:
+
+        - Trends move faster than training cycles. A
+          news event that breaks at noon is not in the
+          model trained at 3 AM yesterday.
+        - New items have zero training data until the
+          next retrain.
+        - User intent drifts within a session; offline
+          model has no signal until the session ends
+          and the log catches up.
+
+        Production hybrid patterns:
+
+        - Daily offline retrain of full model -> deploy
+          to production -> small online updates to a
+          shallow head over the day -> next daily
+          retrain absorbs accumulated drift.
+        - Two-tower model with item tower trained
+          offline, user tower with online updates as
+          new interactions come in.
+        - Recency features as raw input to a stable
+          model: "items the user has clicked in the
+          last 10 minutes" is a real-time feature, but
+          the model that consumes it is trained offline.
+
+        Streaming feature pipelines:
+        - Kafka topic of user events -> Flink or Kafka
+          Streams aggregations -> feature store
+          (Redis) -> serving model.
+        - Sub-second freshness for "recent activity"
+          features without touching the model itself.
+
+        Online learning's right place:
+        - Exploration policy (bandit weights update on
+          every impression).
+        - Re-ranking signals (recency boost, freshness
+          penalty).
+        - Calibration heads (lightweight per-context
+          adjustments).
+        - Anti-spam / abuse signals (must react in
+          real time).
+
+        Cross-link to drift monitoring: any production
+        ML system needs feature-distribution and
+        prediction-distribution monitoring. Drift
+        usually shows up first in the input features,
+        not the predictions.
+      common_mistakes: |
+        - Pure online learning without rollback. One bad
+          data day, model is poisoned.
+        - Pure offline training with no real-time
+          features. Model is one day stale to every
+          user signal.
+        - Online learning a deep model end-to-end.
+          Catastrophic forgetting; serving quality
+          drops without obvious cause.
+        - No monitoring on online learning. Drift goes
+          undetected.
+      tradeoffs: |
+        Offline is safe and reproducible but stale.
+        Online is fresh but risky. Hybrid (stable
+        offline backbone + lightweight online head +
+        real-time features) gives most of the upside of
+        each with manageable risk. This is the
+        production norm at YouTube, Netflix, Spotify,
+        Pinterest.
+      related_concepts: [online-learning, batch-training, drift, feature-store, hybrid]
+    follow_ups:
+      - What is the standard online-learning role in a hybrid system?
+      - How do you detect drift in features and predictions?
+      - What is catastrophic forgetting and why does it matter for online learning?
+
+  - slug: ranking-model-deployment
+    title: How do you deploy a new ranking model to production safely?
+    difficulty: medium
+    frequency: medium
+    tags: [deployment, ml-ops, ranking, recommender, ab-test]
+    source_repo: netflix-tech-blog
+    source_url: https://netflixtechblog.com/netflix-recommendations-beyond-the-5-stars-part-1-55838468f429
+    source_section: "Netflix Recommendations Part 1 - measurement and deployment"
+    body: |
+      A data scientist has a new ranking model that beats the
+      current one in offline metrics. Walk through what it
+      takes to deploy it safely in front of real users.
+    answer:
+      hint: Offline metrics, shadow mode, small A/B, full A/B, monitor for regressions, ramp.
+      brief: |
+        Staged deployment pipeline:
+
+        1. Offline metrics. New model must beat baseline on
+           offline metrics (recall@K, NDCG, AUC) on a held-
+           out test set. Necessary but not sufficient -
+           offline metrics often disagree with online.
+
+        2. Shadow mode. Deploy new model in production but
+           do not show its outputs to users. Score every
+           request with both models; log both. Compare
+           prediction distributions, latency, error rates.
+           Catches infrastructure bugs and obvious failures
+           before any user impact.
+
+        3. Small A/B. Send 1-5% of traffic to the new
+           model. Measure online metrics (CTR, dwell time,
+           retention, revenue). Hold for at least 1-2
+           weeks to capture weekday/weekend cycles and
+           novelty effects.
+
+        4. Full A/B. Ramp to 50/50 split. Stay for 2-4
+           weeks. Power calculation: how much traffic do
+           you need to detect a 1% lift with statistical
+           confidence?
+
+        5. Rollout. Move all traffic to the new model.
+           Keep the old model available for emergency
+           rollback.
+
+        Throughout, monitor for:
+        - Latency (new model must hit the serving budget).
+        - Error rate / crash rate.
+        - Coverage (some users may have no candidates
+          under new model).
+        - Counter-metrics (e.g., did session length drop
+          even though CTR went up).
+      deep: |
+        Why offline metrics lie:
+
+        - Offline test data is OBSERVATIONAL - it was
+          collected under the OLD model's policy. A
+          recommendation never made cannot be evaluated
+          against actual user response.
+        - Counterfactual evaluation (inverse propensity
+          weighting, etc.) can partially correct, but
+          online A/B is the ground truth.
+        - Novelty effects: a new model often gets a CTR
+          boost simply because the recommendations look
+          different. Hold the experiment long enough for
+          this to wear off.
+
+        Counter-metrics matter:
+
+        - CTR up but session length down? Clickbait.
+        - CTR up but retention down a month later?
+          Short-term tradeoff, bad long-term.
+        - CTR up for one user segment, down for another?
+          Might need segment-specific deployment.
+
+        Per the Netflix blog: "many of the algorithms
+        used by Netflix are evaluated through both
+        offline and online (A/B) testing." The pipeline
+        Netflix describes is roughly the same staged
+        approach.
+
+        Operational safety:
+        - Feature flags: control the rollout percentage
+          without redeploying.
+        - Circuit breaker: if error rate spikes, auto-
+          rollback.
+        - Canary: deploy to one cluster first, watch
+          metrics, then proceed.
+
+        Model versioning:
+        - Track model_id with every prediction in logs.
+          Enables post-hoc analysis of which model made
+          which recommendation.
+        - Maintain the ability to re-run an old model
+          on new data (don't lose the model artifact).
+
+        Multi-model serving: large recommenders deploy
+        many models simultaneously (one per page, per
+        segment, per experiment). Need a model registry
+        and routing layer.
+
+        Long-term holdouts: 1-5% of users permanently in
+        a "no new model" holdout to measure cumulative
+        impact of all model changes. Otherwise individual
+        wins can paper over a cumulative loss.
+      common_mistakes: |
+        - Deploying on offline metric alone. Online
+          results disagree about half the time.
+        - Stopping the A/B as soon as it shows positive.
+          Novelty effects need time to fade.
+        - No counter-metrics. CTR-driven model that
+          tanks long-term engagement.
+        - No rollback plan. New model breaks; product
+          page is down for hours.
+      tradeoffs: |
+        Staged rollout is slower (weeks per change vs
+        ship-immediately) but catches the surprisingly
+        large fraction of changes that look good
+        offline and fail online. For systems with real
+        user impact, the slowness is the cost of
+        not breaking things.
+      related_concepts: [shadow-mode, ab-test, novelty-effect, counter-metric, holdout]
+    follow_ups:
+      - Why do offline and online metrics often disagree?
+      - What are counter-metrics and which ones matter for recommenders?
+      - "When is a long-term holdout justified?"
+
+  - slug: hybrid-recommender-stack
+    title: What does a production hybrid recommender stack actually look like end-to-end?
+    difficulty: hard
+    frequency: medium
+    tags: [hybrid, architecture, recommender, production]
+    source_repo: netflix-tech-blog
+    source_url: https://netflixtechblog.com/netflix-recommendations-beyond-the-5-stars-part-1-55838468f429
+    source_section: "Netflix Recommendations Part 1 - many algorithms, one experience"
+    body: |
+      The Netflix Tech Blog describes their recommender as
+      "many algorithms," not one. Walk through how a real
+      production hybrid stack composes - what each layer does
+      and how they combine.
+    answer:
+      hint: Multiple candidate generators feed a ranker, which feeds a re-ranker that handles diversity / business rules, served through a feature store and ANN index, with offline retraining and online updates.
+      brief: |
+        A modern production stack typically has these
+        layers:
+
+        1. Multiple candidate generators (retrieval).
+           Each emits ~100-500 candidates.
+           - Embedding-based (two-tower + ANN).
+           - Item-item CF (recent similar items).
+           - User history-based (continue watching).
+           - Trending / popular fallback.
+           - Editorial / curated.
+           - Per-context (similar to current page).
+
+        2. Candidate aggregation / dedup. Merge across
+           generators, dedup, apply hard filters (geo,
+           availability, age-rating).
+
+        3. Ranking. Score the aggregated candidates
+           with a heavier model (GBDT or deep net).
+           Many features: user, item, context, cross-
+           features.
+
+        4. Re-ranking. Adjust for diversity (no two
+           items from same series in a row), business
+           rules (promoted slots), exploration (mix
+           in some explore items), fairness.
+
+        5. Serving. Return top-K through the API to
+           the UI.
+
+        Supporting infrastructure:
+        - Feature store (offline + online) feeding
+          features to both training and serving.
+        - ANN index for embedding retrieval.
+        - Training pipeline (offline batch, daily
+          retrain).
+        - Online updates for fresh signals.
+        - A/B framework for evaluating changes.
+        - Logging for everything (predictions,
+          features, outcomes) for offline training.
+
+        Per the Netflix blog, "the personalization
+        problem is much larger" than a single
+        algorithm; the home page composition itself
+        is a composition of many algorithms' outputs
+        ranked and arranged for the user.
+      deep: |
+        How the layers compose in practice:
+
+        Request flow:
+
+        1. User opens home page.
+        2. Edge fetches user context (recent activity,
+           location, device).
+        3. Fetch user features from feature store
+           (~10ms).
+        4. Run candidate generators in parallel
+           (~30-50ms total, fastest-N pattern).
+        5. Aggregate, dedup, apply filters (~5ms).
+        6. Score with ranking model (~30-50ms).
+        7. Re-rank for diversity + business rules
+           (~5-10ms).
+        8. Return top-K (e.g., 20).
+        9. Log everything for later training and
+           A/B analysis.
+
+        Each layer has its own metrics:
+        - Candidate generation: recall@K (did the
+          right items make it to the candidate set?).
+        - Ranking: NDCG, AUC, online CTR uplift.
+        - Re-ranking: diversity metrics, business KPIs.
+
+        Training pipeline:
+        - Nightly: rebuild item embeddings, rebuild
+          ANN index, retrain ranking model on the
+          last N days of logged data.
+        - Every few minutes: refresh user embeddings
+          from recent activity.
+        - Continuous: lightweight online updates to
+          ranker head, bandit policies for explore
+          slots.
+
+        Why multiple candidate generators rather than
+        one:
+        - Each generator has different strengths.
+          Two-tower captures latent similarity;
+          item-item captures immediate context;
+          trending captures freshness.
+        - Diversity at the candidate level is easier
+          than at the ranking level. If retrieval is
+          all from one source, the ranker cannot
+          create diversity that was not retrieved.
+        - Failure isolation. One generator failing
+          (e.g., ANN index rebuild) does not blank the
+          page; the others still produce candidates.
+
+        Why a separate re-ranking layer:
+        - Hard constraints (business rules, fairness)
+          are easier to enforce after the relevance
+          ranking than to bake into the ranker.
+        - Diversity needs item-set logic that does
+          not factor into per-item scores.
+        - Exploration policies operate on the final
+          slate, not individual items.
+
+        Cross-link to feature stores: a real feature
+        store (Feast, Tecton, internal) is critical.
+        Without it, training-serving skew (different
+        features at training and serving time) causes
+        silent model degradation. The feature store
+        guarantees the same feature definitions in
+        both paths.
+
+        Cross-link to A/B testing: every layer is
+        independently A/B testable. A new candidate
+        generator can be added behind a flag, tested,
+        rolled out without touching the ranker. This
+        independent iteration is the value of the
+        multi-layer architecture.
+      common_mistakes: |
+        - Single-model end-to-end. Hard to debug,
+          hard to evolve, no isolation.
+        - Tightly coupled retrieval and ranking
+          (same model). Cannot iterate on one
+          without the other.
+        - No feature store. Training-serving skew.
+        - Re-ranking logic embedded in the ranking
+          model. Business rules hardcoded; cannot
+          adjust without retraining.
+        - No logging of pre-ranking candidates.
+          Cannot do counterfactual analysis.
+      tradeoffs: |
+        The multi-layer architecture is operationally
+        complex (many services, models, pipelines) but
+        each layer can be evolved independently and
+        the failure modes are isolated. Single-model
+        approaches are simpler but rigid; they do
+        not scale to the variety of signals real
+        recommenders use.
+      related_concepts: [feature-store, ann, two-tower, re-ranking, multi-stage, training-serving-skew]
+    follow_ups:
+      - Why does Netflix run many algorithms in parallel?
+      - What is training-serving skew and how does a feature store prevent it?
+      - How do you isolate failures in a multi-layer recommender?

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Bookmarks · Interview Prep{% endblock %}
+
+{% block crumbs %}
+<a href="/">Home</a><span class="sep">/</span><strong>Bookmarks</strong>
+{% endblock %}
+
+{% block content %}
+<h1>Bookmarked questions</h1>
+
+{% if results %}
+<p class="muted">{{ results|length }} bookmark{{ '' if results|length == 1 else 's' }}</p>
+<div class="qlist">
+  {% for r in results %}
+  <a class="qlist-row" href="/section/{{ r.topic.section.slug }}/{{ r.topic.slug }}/{{ r.slug }}">
+    <span class="status-dot {{ (r.progress.status.value if r.progress else 'new') }}"></span>
+    <span class="qtitle">
+      {{ r.title }}
+      <div class="muted small">{{ r.topic.section.name }} / {{ r.topic.name }}</div>
+    </span>
+    <span class="qmeta">
+      <span class="diff diff-{{ r.difficulty.value }}">{{ r.difficulty.value }}</span>
+    </span>
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<p class="muted">No bookmarks yet. Open a question and click "+ Bookmark" to save it here.</p>
+{% endif %}
+{% endblock %}

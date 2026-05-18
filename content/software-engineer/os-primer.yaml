@@ -1,0 +1,162 @@
+section: software-engineer
+topic:
+  slug: os-primer
+  name: Operating Systems - Primer
+  description: Cross-cutting OS fundamentals overview. Deeper topics are split into os-processes-threads, os-scheduling, os-memory-management, os-synchronization, os-file-systems, os-system-calls-ipc.
+  sort_order: 10
+
+questions:
+  - slug: process-vs-thread
+    title: What is the difference between a process and a thread?
+    difficulty: easy
+    tags: [processes, threads, fundamentals]
+    companies: [amazon, google, microsoft]
+    answer:
+      hint: Think about memory ownership and isolation.
+      brief: |
+        A **process** is an independent execution environment with its own
+        address space, file descriptors, and resources. A **thread** is a
+        lightweight unit of execution inside a process; threads in the same
+        process share heap, code, and open files but each has its own stack
+        and registers.
+      deep: |
+        Key consequences:
+
+        - **Crash isolation** — a thread crash usually takes down the whole
+          process, but a process crash is contained.
+        - **Communication cost** — threads share memory so inter-thread
+          communication is just a function call. Inter-process communication
+          (IPC) goes through pipes, sockets, shared memory, or message queues.
+        - **Context switch cost** — switching between threads of the same
+          process is cheaper than switching between processes (no address-
+          space switch, no TLB flush).
+        - **Synchronization** — shared mutable state in threads needs locks,
+          atomics, or lock-free structures; processes don't have this issue
+          unless they explicitly share memory.
+    follow_ups:
+      - When would you choose a process over a thread?
+      - What is a green thread? How does it differ from an OS thread?
+      - How does Java's Virtual Thread (Project Loom) change this picture?
+
+  - slug: context-switch
+    title: What happens during a context switch?
+    difficulty: medium
+    tags: [scheduling, kernel, performance]
+    companies: [amazon, google]
+    answer:
+      hint: Saved state, kernel involvement, TLB.
+      brief: |
+        The kernel saves the current thread's CPU state (registers, program
+        counter, stack pointer) into its thread/process control block, picks
+        the next runnable thread, restores its CPU state, and resumes
+        execution. For process switches it also swaps the page-table base
+        register (CR3 on x86), which can invalidate TLB entries.
+      deep: |
+        Costs you pay on every switch:
+
+        - **Direct cost**: tens to hundreds of CPU cycles for the save/restore.
+        - **Indirect cost**: cache pollution and TLB misses on the new context.
+        - **Kernel transition**: switching usually happens via a trap into
+          kernel mode (syscall, timer interrupt, or page fault).
+
+        This is why thread pools exist (avoid switch cost from constant
+        creation) and why async I/O can outperform thread-per-request on
+        I/O-heavy workloads — fewer switches.
+
+  - slug: virtual-memory
+    title: What is virtual memory and why does it exist?
+    difficulty: medium
+    tags: [memory, paging, mmu]
+    companies: [google, microsoft]
+    answer:
+      hint: Address space per process, mapped to physical pages.
+      brief: |
+        Virtual memory gives each process its own logical address space,
+        which the MMU translates to physical RAM at runtime via page tables.
+        This enables process isolation, larger-than-RAM working sets via
+        paging to disk, copy-on-write fork, memory-mapped files, and
+        relocatable code without recompiling.
+      deep: |
+        Mechanism: each process has a page table mapping virtual page numbers
+        to physical frame numbers. The TLB caches recent translations to
+        avoid hitting the page table on every memory access. A "page fault"
+        means the requested virtual page isn't currently in RAM (or has no
+        mapping at all) — the kernel either allocates a frame, loads from
+        swap, or kills the process.
+
+  - slug: stack-vs-heap
+    title: What is the difference between stack and heap memory?
+    difficulty: easy
+    tags: [memory, fundamentals]
+    answer:
+      hint: Lifetime + ownership.
+      brief: |
+        **Stack** holds per-function-call frames (local variables, return
+        addresses); allocations follow LIFO order, are extremely fast (just
+        a pointer bump), and free automatically on return. **Heap** holds
+        dynamically-allocated objects whose lifetime isn't tied to a single
+        function call; allocation is slower (free-list / arena lookup), and
+        the program (or a GC) must reclaim them explicitly.
+      deep: |
+        Common pitfalls:
+
+        - **Stack overflow** — too-deep recursion or huge local arrays.
+        - **Heap fragmentation** — many sized-different allocations leave
+          unusable gaps.
+        - **Memory leaks** — heap allocations never freed.
+        - **Use-after-free** — referencing freed heap memory.
+
+  - slug: user-vs-kernel-mode
+    title: What is the difference between user mode and kernel mode?
+    difficulty: easy
+    tags: [kernel, security, fundamentals]
+    answer:
+      brief: |
+        **User mode** is a restricted CPU privilege level — no direct
+        hardware access, no privileged instructions, no access to kernel
+        memory. **Kernel mode** can do anything: program the MMU, mask
+        interrupts, talk to devices.
+
+        Crossing from user to kernel happens via **syscalls**, interrupts,
+        or faults. Each crossing has a measurable cost, which is why I/O
+        APIs batch operations and async runtimes minimize round-trips.
+
+  - slug: producer-consumer
+    title: How would you implement a producer-consumer queue safely?
+    difficulty: medium
+    tags: [concurrency, queues, synchronization]
+    answer:
+      hint: Mutex + condition variables, or a bounded blocking queue.
+      brief: |
+        Use a bounded queue protected by a mutex with two condition
+        variables: `not_full` (producers wait when full) and `not_empty`
+        (consumers wait when empty). Producers signal `not_empty` after
+        push; consumers signal `not_full` after pop. In Java this is just
+        `ArrayBlockingQueue`; in Python, `queue.Queue`.
+      code_snippets:
+        - language: java
+          caption: Java's bounded blocking queue
+          code: |
+            BlockingQueue<Task> q = new ArrayBlockingQueue<>(100);
+            // Producer:
+            q.put(task);          // blocks if full
+            // Consumer:
+            Task t = q.take();    // blocks if empty
+    follow_ups:
+      - Why prefer a bounded queue over unbounded?
+      - How would you implement this lock-free?
+
+  - slug: cpu-vs-io-bound
+    title: How do you tell a workload is CPU-bound vs I/O-bound?
+    difficulty: easy
+    tags: [performance, fundamentals]
+    answer:
+      brief: |
+        Run it and watch. If your CPU sits near 100% on one or more cores,
+        it's **CPU-bound** — gains come from better algorithms or parallel
+        execution. If CPU is low while latency is high, it's **I/O-bound**
+        — gains come from async I/O, batching, caching, or faster storage/
+        network.
+
+        Tools: `top`, `htop`, `iostat`, JVM async-profiler, Linux `perf`.
+

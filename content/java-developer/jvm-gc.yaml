@@ -1,0 +1,156 @@
+section: java-developer
+topic:
+  slug: jvm-and-gc
+  name: JVM & Garbage Collection
+  description: JVM memory model, GC algorithms, classloaders, JIT.
+  sort_order: 20
+
+questions:
+  - slug: jvm-memory-areas
+    title: What are the main JVM memory areas?
+    difficulty: medium
+    tags: [jvm, memory]
+    companies: [amazon, google, microsoft]
+    answer:
+      brief: |
+        - **Heap** — shared across threads; where objects live; managed
+          by GC. Split into Young (Eden + 2 Survivor) and Old generations.
+        - **Stack** — per-thread; frames holding local variables and
+          partial results.
+        - **Metaspace** (post-Java 8) — class metadata (replaces PermGen).
+          Off the main heap, native memory.
+        - **Code Cache** — JIT-compiled native code.
+        - **PC Register** + **Native Method Stack** — per-thread bookkeeping.
+
+  - slug: gc-generations
+    title: Why does the JVM use generational GC?
+    difficulty: medium
+    tags: [gc, performance]
+    answer:
+      brief: |
+        Empirical observation: **most objects die young**. By collecting
+        the Young generation often and the Old generation rarely, GC pause
+        time and CPU cost drop dramatically vs scanning the whole heap.
+
+        Minor GC = young only (fast). Major / Full GC = old + young
+        (expensive). Tuning is largely about keeping objects from being
+        promoted to old.
+
+  - slug: gc-algorithms
+    title: Compare G1, ZGC, and Shenandoah at a high level.
+    difficulty: hard
+    tags: [gc, jvm]
+    companies: [amazon, google]
+    answer:
+      brief: |
+        - **G1** — default since Java 9. Region-based, mostly concurrent,
+          pause-time goal-driven. Good general-purpose GC, pauses in the
+          ~50-200ms range for most heaps.
+        - **ZGC** (Java 11+, production-ready in 15) — concurrent
+          colored-pointer GC. Sub-10ms pauses on multi-TB heaps. Slight
+          throughput overhead.
+        - **Shenandoah** — similar to ZGC, concurrent compaction via
+          Brooks pointers. Sub-10ms pauses, available in OpenJDK.
+
+        Default rule: G1 is fine. Switch to ZGC for latency-critical
+        services with large heaps.
+
+  - slug: stop-the-world
+    title: What is a Stop-the-World pause?
+    difficulty: medium
+    tags: [gc, pauses]
+    answer:
+      brief: |
+        A point during GC where all application threads are paused so the
+        collector can safely walk the heap. Even "concurrent" collectors
+        have some STW phases (root scan, final marking, remap). Modern
+        low-latency collectors (ZGC, Shenandoah) keep STW under 10ms.
+
+  - slug: memory-leak-jvm
+    title: Can a JVM application leak memory? How would you find it?
+    difficulty: medium
+    tags: [gc, debugging]
+    companies: [amazon, google]
+    answer:
+      brief: |
+        Yes — anywhere a long-lived data structure holds references to
+        objects that should be discarded. Common culprits: static
+        collections, listener lists never deregistered, ThreadLocal in
+        a thread pool, ClassLoader leaks on hot redeploy.
+
+        Find with:
+
+        1. Watch heap growth + GC frequency in JConsole / VisualVM.
+        2. Take a heap dump (`jcmd <pid> GC.heap_dump`).
+        3. Open in Eclipse MAT or VisualVM, look at "dominator tree" —
+           who is holding the most retained memory.
+
+  - slug: jit-compilation
+    title: How does HotSpot's JIT compilation work?
+    difficulty: medium
+    tags: [cross-reference, jit]
+    related_to: ["java-developer/jvm-internals/jit-compilation"]
+    answer:
+      brief: |
+        Canonical treatment lives at java-developer/jvm-internals/jit-compilation.
+
+  - slug: classloader
+    title: How does Java's classloading work?
+    difficulty: hard
+    tags: [jvm, classloader]
+    answer:
+      brief: |
+        Hierarchical, delegation-based:
+
+        1. **Bootstrap** — JDK's own core classes (rt.jar / java.base module).
+        2. **Platform / Extension** — JDK platform classes.
+        3. **Application / System** — your classpath.
+
+        When asked for a class, a loader first delegates to its parent;
+        only if the parent fails does it try itself. This is why you
+        can't override `java.lang.String` from your classpath.
+
+        App servers (Tomcat) and modular systems (OSGi) use child-first
+        loaders for isolation between apps.
+
+  - slug: heap-size-tuning
+    title: How would you size -Xmx and -Xms for a service?
+    difficulty: medium
+    tags: [jvm, tuning]
+    answer:
+      brief: |
+        - Set `-Xms == -Xmx` to avoid runtime heap resizing.
+        - Reserve ~25-30% headroom over the steady-state live set
+          (post-GC heap size in production).
+        - Don't set heap > 32 GB without explicit reason — you lose
+          compressed oops and pay 30%+ extra memory per reference.
+        - In containers, use `-XX:MaxRAMPercentage=75` rather than
+          fixed Xmx so you scale with cgroup limits.
+
+  - slug: weak-soft-phantom
+    title: Difference between strong, soft, weak, and phantom references?
+    difficulty: hard
+    tags: [gc, references]
+    answer:
+      brief: |
+        - **Strong** — default. Prevents GC.
+        - **Soft** — cleared only when JVM is about to OOM. Use for
+          memory-sensitive caches.
+        - **Weak** — cleared at next GC if no strong refs. Use for
+          canonical-mapping caches (WeakHashMap).
+        - **Phantom** — never reachable via `.get()`. Enqueued after
+          finalization, used for resource cleanup (replaces `finalize()`).
+
+  - slug: finalize-vs-cleaner
+    title: Why is finalize() deprecated and what replaced it?
+    difficulty: medium
+    tags: [gc, cleanup]
+    answer:
+      brief: |
+        `finalize()` has unpredictable timing, can resurrect objects,
+        slows GC, and is generally a footgun. Replaced by:
+
+        - **try-with-resources** for deterministic cleanup.
+        - **java.lang.ref.Cleaner** (Java 9+) for last-resort
+          cleanup via phantom references — runs in a daemon thread,
+          can't resurrect, can't be skipped.

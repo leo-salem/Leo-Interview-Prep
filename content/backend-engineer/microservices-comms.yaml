@@ -1,0 +1,402 @@
+section: backend-engineer
+topic:
+  slug: microservices-comms
+  name: Microservices Communication
+  description: REST vs gRPC vs queues, service mesh, mTLS, traffic shaping, sidecar pattern.
+  sort_order: 90
+
+resources:
+  - title: "gRPC - Introduction"
+    url: https://grpc.io/docs/what-is-grpc/introduction/
+    description: Official gRPC concept page covering HTTP/2 transport, Protocol Buffers, streaming, and language support.
+  - title: "Istio - What is Istio?"
+    url: https://istio.io/latest/docs/concepts/what-is-istio/
+    description: Istio's overview of data plane / control plane, traffic management, security, observability.
+  - title: "Service Mesh - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Service_mesh
+    description: Encyclopedia overview of service mesh data plane, control plane, sidecar pattern.
+  - title: "gRPC - Wikipedia"
+    url: https://en.wikipedia.org/wiki/GRPC
+    description: Wikipedia summary of gRPC, Protocol Buffers, and adoption by Uber/Netflix/Spotify.
+
+questions:
+  - slug: rest-vs-grpc-vs-queue
+    title: "REST vs gRPC vs message queue: how do you pick for service-to-service?"
+    difficulty: medium
+    frequency: high
+    tags: [grpc, rest, kafka, communication]
+    source_repo: grpc-docs
+    source_url: https://grpc.io/docs/what-is-grpc/introduction/
+    source_section: "What is gRPC?"
+    body: |
+      You're designing a new service. Some callers are other backend
+      services, some are mobile clients, and some work is fire-and-forget
+      background processing. Walk through when REST, gRPC, or a queue
+      is the right fit.
+    answer:
+      hint: REST for compatibility, gRPC for internal performance, queues for async/decoupling.
+      brief: |
+        **REST/JSON over HTTP/1.1**: pick this for any external surface,
+        especially browsers and third-party integrators. Human-readable,
+        easy to debug with curl, works through every proxy, no special
+        client libraries. Higher overhead per call than gRPC but the
+        operational simplicity is enormous.
+
+        **gRPC**: pick this for internal service-to-service calls
+        where you control both ends. Uses HTTP/2 for transport with
+        Protocol Buffers as the IDL - binary wire format, schema-first,
+        auto-generated typed clients in every major language. Supports
+        bidirectional streaming, deadlines, and cancellation natively.
+        Adoption examples per the gRPC docs include Uber, Netflix,
+        Spotify, Docker, Dropbox. Browsers can't speak it directly so
+        you need a proxy (gRPC-Web) for browser clients.
+
+        **Message queue / event bus** (Kafka, SQS, RabbitMQ): pick
+        this when the consumer doesn't need to be online when the
+        producer fires, when you want durability/retries managed by
+        the broker, or when one event has many independent consumers.
+        Decouples timing and ownership. Cost: at-least-once semantics
+        you must handle, ordering only per partition/queue.
+      tradeoffs: |
+        REST = compatibility, gRPC = performance + typing, queues =
+        decoupling + durability. Most large systems use all three at
+        different boundaries.
+      related_concepts: [protobuf, http2, event-driven]
+    follow_ups:
+      - When would you choose gRPC streaming over a message queue?
+      - What does adding a queue cost in terms of operational complexity?
+
+  - slug: grpc-fundamentals
+    title: What does gRPC actually give you beyond "fast JSON"?
+    difficulty: medium
+    frequency: high
+    tags: [grpc, protobuf, http2]
+    source_repo: grpc-docs
+    source_url: https://grpc.io/docs/what-is-grpc/introduction/
+    source_section: "What is gRPC?"
+    body: |
+      Convince a teammate that gRPC is more than "RPC with binary
+      payloads." What does it provide structurally?
+    answer:
+      hint: Schema-first IDL, HTTP/2 multiplexing, four streaming modes, generated clients.
+      brief: |
+        Four pieces:
+
+        **Schema-first contracts** via Protocol Buffers (`.proto`
+        files). The schema is the source of truth - server and client
+        code are generated from it in every supported language
+        (C++, Java, Python, Go, Node, etc., per the gRPC docs). This
+        eliminates a whole class of "the client sent a string, the
+        server expected an int" bugs and makes API evolution
+        explicit.
+
+        **HTTP/2 transport** with header compression and stream
+        multiplexing - many concurrent RPCs over a single TCP
+        connection. No head-of-line blocking at the application layer
+        like HTTP/1.1 pipelining had.
+
+        **Four call patterns**: unary (request → response), server
+        streaming (one request → stream of responses), client
+        streaming (stream → one response), bidi streaming (stream ↔
+        stream). The streaming modes are first-class, not a
+        retrofit.
+
+        **First-class deadlines, cancellation, and metadata**: every
+        call carries a deadline that propagates across hops, cancel
+        signals tear down work transitively, and metadata works like
+        HTTP headers.
+
+        Limitation per the gRPC and Wikipedia docs: browsers can't
+        speak gRPC directly because HTTP trailers aren't accessible
+        from browser HTTP APIs, so you front it with gRPC-Web.
+      common_mistakes: |
+        - Treating gRPC as "JSON but binary" and not investing in the
+          schema-evolution discipline (reserved tag numbers, never
+          renaming a field).
+        - Using gRPC for public APIs where third-party developers
+          want curl-friendly access.
+      related_concepts: [protobuf, http2, grpc-web, deadline-propagation]
+    follow_ups:
+      - How do you evolve a protobuf message without breaking clients?
+      - When does HTTP/2 multiplexing become a problem (head-of-line at TCP)?
+
+  - slug: service-mesh-fundamentals
+    title: What is a service mesh and what problems does it solve?
+    difficulty: medium
+    frequency: high
+    tags: [service-mesh, istio, linkerd]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Service_mesh
+    source_section: "Service Mesh"
+    body: |
+      Your microservices each implement retries, timeouts, mTLS, and
+      tracing in their own framework code, slightly differently. A
+      platform engineer proposes a service mesh. What is it, and what
+      changes?
+    answer:
+      hint: Sidecar proxies handle networking; control plane configures them.
+      brief: |
+        A service mesh is a dedicated infrastructure layer for
+        service-to-service communication. Per Wikipedia, it has two
+        parts:
+
+        **Data plane**: a network proxy (typically Envoy) deployed
+        alongside every service instance, intercepting all
+        inbound/outbound traffic for that instance. The proxy handles
+        TLS, retries, load balancing, circuit breaking, traffic
+        splitting, and observability - all the "service plumbing"
+        that previously lived in app code or libraries.
+
+        **Control plane**: a management component that pushes
+        configuration to all the proxies and provides APIs for
+        operators. Istio calls this `istiod`; Linkerd has its own
+        equivalent.
+
+        The shift is that this functionality moves out of the
+        application code, gets configured declaratively, and applies
+        uniformly across services regardless of language. The Wikipedia
+        article lists common implementations - Istio, Linkerd, Consul,
+        Cilium, AWS App Mesh - many built on Envoy.
+      tradeoffs: |
+        You add a per-pod proxy (CPU, memory, latency) and a control
+        plane to operate. Worth it once you have ~enough services
+        that re-implementing the same library logic per language
+        becomes the bottleneck.
+      related_concepts: [envoy, sidecar, control-plane, data-plane]
+    follow_ups:
+      - At what scale does a service mesh become worth its cost?
+      - How is a service mesh different from an API gateway?
+
+  - slug: sidecar-pattern
+    title: Why deploy proxies as sidecars instead of as a shared cluster?
+    difficulty: medium
+    frequency: medium
+    tags: [sidecar, kubernetes, proxy]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Service_mesh
+    source_section: "Sidecar Pattern"
+    body: |
+      You could run Envoy as a central reverse-proxy cluster instead of
+      injecting it into every pod. Why do meshes pick the sidecar model?
+    answer:
+      hint: Locality, isolation, blast radius, per-workload identity.
+      brief: |
+        A sidecar runs in the same pod (or VM) as the application,
+        sharing the network namespace. All traffic from the app
+        passes through the sidecar transparently via iptables or
+        eBPF redirection.
+
+        Reasons to prefer this over a central proxy cluster:
+
+        - **Locality** - sidecar adds tens of microseconds of
+          latency; a central proxy adds a network hop.
+        - **Blast radius** - a sidecar failure affects one pod; a
+          shared proxy outage affects everything.
+        - **Per-workload identity** - the sidecar can present the
+          pod's own cryptographic identity (SPIFFE/SPIRE) so mTLS
+          authenticates *this workload*, not a fleet-wide cert.
+        - **Scaling** - you scale proxies with pods automatically,
+          no separate capacity planning.
+        - **Isolation** - one tenant's noisy traffic doesn't share
+          proxy memory/CPU with another tenant's.
+
+        The cost is overhead: every pod runs an extra container, so
+        the proxy footprint multiplies by pod count. Recent
+        evolutions (Istio's "ambient mesh", Cilium's eBPF dataplane)
+        explore shared-per-node alternatives to reclaim some of
+        that overhead while keeping per-workload identity.
+      common_mistakes: |
+        - Underestimating sidecar resource overhead in capacity
+          planning - 100MB per pod times 10,000 pods is real.
+        - Ignoring init container ordering and tear-down semantics
+          (sidecar must come up before app, go down after).
+      related_concepts: [pod, ambient-mesh, ebpf, spiffe]
+    follow_ups:
+      - How does Istio's ambient mode change the sidecar model?
+      - What goes wrong if the sidecar restarts under load?
+
+  - slug: mtls-in-mesh
+    title: How does a service mesh implement mTLS between services?
+    difficulty: hard
+    frequency: medium
+    tags: [mtls, security, istio]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Service_mesh
+    source_section: "Key Capabilities"
+    body: |
+      Your security team wants mutual TLS between every internal
+      service. Doing it in application code across 100 services would
+      take a year. How does a mesh make it tractable?
+    answer:
+      hint: Sidecars terminate and initiate TLS; control plane mints short-lived certs.
+      brief: |
+        The mesh's control plane operates a certificate authority
+        (Istio's `istiod` includes one). Each sidecar proxy is issued
+        a short-lived cryptographic identity (typically SPIFFE format
+        like `spiffe://cluster.local/ns/orders/sa/orders-svc`),
+        automatically rotated every few hours.
+
+        When service A calls service B, A's sidecar opens an mTLS
+        connection to B's sidecar, presenting A's cert. B's sidecar
+        validates that cert against the mesh CA and the app receives
+        plain HTTP/gRPC on localhost - the application never deals
+        with TLS at all.
+
+        Authorization policies in the control plane say things like
+        "the orders service can call the inventory service but not
+        the billing service" by identity, not by IP. The sidecars
+        enforce these policies on every request. The Wikipedia
+        article highlights this as one of the mesh's primary
+        benefits ("secure connections" between services).
+
+        The result is automatic encryption + workload-level
+        authentication + authorization, configurable centrally,
+        without touching app code. Hard to retrofit any other way at
+        scale.
+      common_mistakes: |
+        - Treating mTLS as solely transport security and forgetting
+          that the identity it provides is the basis for
+          authorization.
+        - Allowing non-mesh traffic (legacy systems, externally
+          managed pods) without an explicit policy - mTLS becomes
+          permissive by accident.
+      related_concepts: [spiffe, x509, certificate-rotation, zero-trust]
+    follow_ups:
+      - How short should certificate TTLs be in practice?
+      - What's the migration path from "mTLS optional" to "mTLS required"?
+
+  - slug: traffic-shaping-and-canary
+    title: How does a mesh enable canary deployments and traffic shifting?
+    difficulty: medium
+    frequency: medium
+    tags: [canary, traffic-shifting, istio]
+    source_repo: istio
+    source_url: https://istio.io/latest/docs/concepts/what-is-istio/
+    source_section: "Traffic management"
+    body: |
+      You want to ship a new version of a service to 1% of traffic,
+      verify, then ramp to 100%. With a mesh, how does this work?
+    answer:
+      hint: Routing rules at the sidecar split traffic by percentage or by headers.
+      brief: |
+        In Istio, you define two `DestinationRule` subsets for the
+        service (v1 and v2), then a `VirtualService` with a routing
+        rule that splits traffic - e.g., 99% to v1, 1% to v2. The
+        control plane pushes that config to every caller's sidecar,
+        which then load-balances accordingly on each request.
+
+        You can also split by attributes: send all requests with
+        header `x-canary: true` to v2 (useful for internal users),
+        all traffic from one region to v2, or progressively ramp
+        percentages over hours.
+
+        Crucially this is **without redeploying or restarting
+        anything** - both versions run side by side, the mesh just
+        reroutes. Roll back instantly by changing the percentages.
+        Pair with mesh-collected metrics on error rate and latency
+        per subset to automate the rollout: if v2's error rate
+        spikes, automation reverts the routing.
+
+        This is the operational pattern that progressive delivery
+        tools like Flagger and Argo Rollouts build on top of an
+        Istio or Linkerd mesh.
+      related_concepts: [progressive-delivery, blue-green, flagger]
+    follow_ups:
+      - How would you detect a bad canary automatically?
+      - Why is header-based routing useful even when you don't ramp by percentage?
+
+  - slug: circuit-breaking-in-mesh
+    title: How does a mesh implement circuit breaking and retries?
+    difficulty: hard
+    frequency: medium
+    tags: [circuit-breaker, retries, resilience]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Service_mesh
+    source_section: "Key Capabilities"
+    body: |
+      A downstream service starts failing. Without intervention, your
+      service piles up requests on it and falls over too. How does a
+      mesh prevent cascading failure?
+    answer:
+      hint: Outlier detection ejects bad instances; per-call retries with budgets prevent amplification.
+      brief: |
+        Two complementary mechanisms:
+
+        **Circuit breaking / outlier detection**: each sidecar tracks
+        error rates per upstream instance. When an instance crosses
+        a threshold (say 5 consecutive 5xx), the sidecar **ejects**
+        it from the load-balancing pool for some interval. Traffic
+        keeps flowing to healthy instances; the bad one gets a
+        chance to recover without being hammered.
+
+        **Retries with budgets**: configure "retry on 5xx, up to 2
+        retries, with a 25ms backoff." But - critically - cap the
+        total retry rate so that retries can't exceed, say, 20% of
+        original requests. Without a retry budget, the classic
+        amplification pattern is: downstream slows → upstreams retry
+        → load doubles → downstream dies. Wikipedia's mesh summary
+        explicitly names "automating retries and backoff for failed
+        requests" as a resilience benefit.
+
+        Add **timeouts** propagated as deadlines across the call
+        chain so a slow downstream doesn't pin upstream worker
+        threads forever. The mesh enforces these uniformly across
+        all services regardless of language.
+      common_mistakes: |
+        - Retries without idempotency - the first attempt actually
+          succeeded but timed out, second attempt double-charges.
+        - Retries without budget caps - retry storms turn a partial
+          failure into a total outage.
+      related_concepts: [retry-budget, outlier-detection, deadline]
+    follow_ups:
+      - Why is "retry only idempotent operations" a hard rule to enforce?
+      - How do deadlines propagate across multiple hops in gRPC/Istio?
+
+  - slug: mesh-observability
+    title: What observability comes "for free" with a service mesh?
+    difficulty: medium
+    frequency: medium
+    tags: [observability, mesh, metrics]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Service_mesh
+    source_section: "Key Capabilities"
+    body: |
+      Your platform team claims that adopting a mesh "gives you
+      observability for free." What does that actually mean - and
+      where does it not?
+    answer:
+      hint: Sidecar sees every call, so it can emit metrics, traces, logs uniformly.
+      brief: |
+        Because the sidecar proxies every inbound and outbound call,
+        the mesh can emit uniform RED-style metrics for free: request
+        rate, error rate, and duration per (source, destination,
+        path, status), across every service regardless of language.
+        No app instrumentation needed.
+
+        The mesh can also generate **span data** for distributed
+        tracing if the application propagates the trace context
+        (`traceparent` header). The sidecar adds spans for the
+        network hop, but in-process spans still require app-level
+        instrumentation - the mesh can't see what happens inside
+        your code.
+
+        Access logs at the proxy give every request a structured
+        log line with timing, status, and metadata. Mesh dashboards
+        (Istio + Kiali, Linkerd's viz) visualize service-to-service
+        traffic as a graph in real time.
+
+        What you don't get for free: business metrics
+        (orders/minute), in-process latency breakdowns, database
+        query plans, custom span attributes from app logic. The
+        mesh tells you "request X took 200ms between service A and
+        B"; only the application can tell you it was the third
+        nested SQL query.
+      common_mistakes: |
+        - Believing mesh metrics replace application metrics. They
+          complement, they don't replace.
+        - Forgetting that trace propagation still needs app-level
+          header forwarding through async boundaries.
+      related_concepts: [red-method, distributed-tracing, kiali]
+    follow_ups:
+      - Why does the mesh still need the app to forward trace context?
+      - How would you tell from mesh metrics alone whether a service is misbehaving?

@@ -1,0 +1,862 @@
+section: java-developer
+topic:
+  slug: jvm-profiling-tools
+  name: JVM Profiling Tools
+  description: Hands-on use of async-profiler, JFR, JMC, jstack, jmap, jstat - what each tool reveals, how to invoke it, and when to reach for which.
+  sort_order: 105
+
+resources:
+  - title: "async-profiler README"
+    url: https://github.com/async-profiler/async-profiler/blob/master/README.md
+    description: Official docs for async-profiler covering modes (cpu/alloc/lock/wall), output formats (flame graph/JFR/collapsed), and AsyncGetCallTrace-based sampling.
+  - title: "JDK 21 Flight Recorder Documentation"
+    url: https://docs.oracle.com/en/java/javase/21/docs/specs/jfr/index.html
+    description: JFR specification and event reference - the canonical source on what JFR records, its event model, and its overhead profile.
+  - title: "JRockit / HotSpot Tools Guide"
+    url: https://docs.oracle.com/en/java/javase/21/jrockit-hotspot/index.html
+    description: Oracle's tooling overview spanning HotSpot diagnostic commands and the Mission Control GUI lineage.
+  - title: "jstat - Java Virtual Machine Statistics Monitoring Tool"
+    url: https://docs.oracle.com/javase/8/docs/technotes/tools/unix/jstat.html
+    description: Reference for jstat options (gc, gcutil, gccapacity), column meanings, and interval/count usage during incidents.
+
+questions:
+  - slug: async-profiler-cpu-vs-alloc-vs-lock
+    title: async-profiler has cpu, alloc, and lock modes. What does each measure and when do you pick which?
+    difficulty: medium
+    frequency: high
+    tags: [profiling, async-profiler, modes]
+    source_repo: async-profiler
+    source_url: https://github.com/async-profiler/async-profiler/blob/master/README.md
+    source_section: "Profiling Modes"
+    body: |
+      You attach async-profiler to a service that "feels slow." The
+      tool offers cpu, alloc, lock, wall, and ctimer modes. Walk
+      me through what each samples, and how you would pick the
+      right one for "p99 latency spike under load."
+
+          $ asprof -d 60 -e cpu   -f cpu.html   PID
+          $ asprof -d 60 -e alloc -f alloc.html PID
+          $ asprof -d 60 -e lock  -f lock.html  PID
+    answer:
+      hint: cpu = on-CPU time, alloc = bytes allocated, lock = contended-monitor wait time, wall = wall-clock including off-CPU.
+      brief: |
+        - cpu: samples threads currently running on a CPU,
+          weighted by CPU time. Tells you "where the cycles go."
+          Misses time spent off-CPU (I/O, lock waits, sleeps).
+          The default and the right starting point for compute-
+          bound issues.
+        - alloc: samples TLAB allocations. Each sample is a
+          stack at the allocation site, weighted by bytes
+          allocated. Tells you "where the garbage comes from."
+          Use this for GC pressure investigations.
+        - lock: samples java.util.concurrent and synchronized
+          lock acquisitions that had to wait. Weighted by wait
+          time. Tells you contention hotspots.
+        - wall: samples every thread regardless of state. Useful
+          for "where does request latency actually go" - includes
+          time blocked in I/O. Higher overhead than cpu.
+        - ctimer / itimer / perf_events: different sampling
+          engines under the hood. Default picks one for your
+          platform.
+
+        For "p99 latency spike under load," the path is:
+        1. wall first - shows where requests spend wall time,
+           including I/O and blocking. p99 problems are often
+           off-CPU.
+        2. lock second - if wall shows time inside a lock-
+           wait stack, confirm with lock mode.
+        3. cpu third - if wall shows pure on-CPU activity, drill
+           in.
+        4. alloc if cpu shows lots of time in GC threads or
+           young-gen allocator.
+      deep: |
+        Sampling mechanics:
+        - cpu uses AsyncGetCallTrace (HotSpot internal) at a
+          configurable interval (default 10 ms). Avoids
+          safepoint bias.
+        - alloc hooks into the TLAB allocation path. The sample
+          rate is byte-based, not time-based.
+        - lock instruments Object.monitor enter/exit and j.u.c.
+          park/unpark via bytecode instrumentation or JVMTI.
+        - perf_events mode (-e cycles, -e cache-misses, -e
+          branch-misses) gives you hardware performance counters
+          alongside Java stacks. Linux only.
+
+        Combining modes: you cannot collect cpu and alloc in the
+        same recording with one asprof invocation, but you can
+        run two profilers concurrently or record them sequentially.
+        For a complete picture, alternate between modes during a
+        sustained load test.
+
+        Overhead: cpu is typically 1-3%, lock 2-5%, alloc 5-10%
+        depending on allocation rate. wall is the heaviest because
+        it samples every thread.
+      common_mistakes: |
+        - Running cpu mode on a service that spends 90% of its
+          time waiting for a database and concluding "the JVM is
+          idle." Wall mode would have shown the real story.
+        - Using alloc mode to find memory "leaks." Alloc shows
+          where garbage is created; it does not show what stays
+          alive. For leaks, use a heap dump.
+      tradeoffs: |
+        async-profiler is the right default; JFR is the right
+        always-on. They are complementary, not competing.
+      related_concepts: [asyncgetcalltrace, safepoint-bias, tlab, perf-events]
+    follow_ups:
+      - What is safepoint bias and how does AsyncGetCallTrace avoid it?
+      - Why is alloc-mode profiling not the same as detecting a memory leak?
+
+  - slug: jfr-continuous-production
+    title: How do you run JFR continuously in production without blowing up performance?
+    difficulty: medium
+    frequency: high
+    tags: [profiling, jfr, production]
+    source_repo: oracle-jdk21
+    source_url: https://docs.oracle.com/en/java/javase/21/docs/specs/jfr/index.html
+    source_section: "Continuous Recording with Default Profile"
+    body: |
+      A teammate says "we can't enable JFR in prod, it's too
+      heavy." Explain the actual overhead, how to run it
+      continuously, and what knobs control the cost.
+
+          -XX:StartFlightRecording=disk=true,maxage=2h,maxsize=200m,settings=default
+          -XX:FlightRecorderOptions=repository=/var/jfr
+    answer:
+      hint: default profile is ~1% overhead. Disk-based circular buffer keeps the last N minutes available on demand.
+      brief: |
+        JFR has two stock event templates:
+        - default.jfc - ~1% overhead. Designed for continuous
+          production recording. Captures GC, allocation profile
+          (sampled), JIT, lock contention, exception stats,
+          system events.
+        - profile.jfc - ~2% overhead. Adds method profiling at
+          a higher sample rate, more event types.
+
+        Continuous recording pattern:
+        -XX:StartFlightRecording=disk=true,maxage=2h,maxsize=200m,settings=default
+
+        This keeps the last 2 hours (or 200 MB, whichever is
+        smaller) on disk in a circular repository. On incident,
+        jcmd PID JFR.dump name=... filename=incident.jfr extracts
+        the buffer to a permanent file.
+
+        The key design point: when no-one is reading, JFR writes
+        to a ring buffer that overwrites old data. You pay the
+        recording cost continuously but the storage cost is
+        bounded.
+      deep: |
+        Where the 1% overhead comes from:
+        - Event emission is lock-free per-thread buffers.
+        - Most events have low frequency (GC, class loads).
+        - Method profiling uses sampling, not instrumentation, so
+          cost is proportional to sample rate not method count.
+        - Allocation events are sampled (one per ~512 KB TLAB
+          fill) not per allocation.
+
+        Why people think it is heavy:
+        - The profile.jfc template can be 5%+ under allocation-
+          heavy load. Use default for "always on," profile for
+          short ad-hoc.
+        - Misconfiguration: enabling per-allocation events
+          (allocation-tlab-out-of-tlab=true with sampling off)
+          turns it into 30%+ overhead.
+        - Old JDK 7/8 JFR (commercial license) had reputation
+          issues; open-sourced in JDK 11+ and rewritten.
+
+        Tooling stack:
+        - Recording: built into the JVM, no agent needed.
+        - Analysis GUI: JDK Mission Control (JMC), download
+          separately.
+        - CLI analysis: jfr print recording.jfr (limited).
+        - Programmatic: jdk.jfr.consumer.RecordingFile.
+
+        Continuous JFR pairs perfectly with the "10 minutes of
+        evidence" rule - the data already exists, you just dump
+        it.
+      common_mistakes: |
+        - Treating JFR as "the profiler" and forgetting that for
+          allocation-heavy workloads async-profiler's alloc mode
+          gives finer-grained data.
+        - Setting maxage=24h and never checking disk usage.
+      tradeoffs: |
+        JFR is best-in-class for "what was the JVM doing
+        generally?" Not best-in-class for "give me a flame graph
+        of CPU." Use both.
+      related_concepts: [jfr-event, jmc, ring-buffer, default-profile]
+    follow_ups:
+      - How does JFR's sampled allocation profiling differ from instrumented per-allocation tracking?
+      - When would you reach for profile.jfc over default.jfc in production?
+
+  - slug: jmc-event-tab-vs-method-profiling
+    title: You open a JFR file in JMC. What do the Event Browser, Method Profiling, and Automated Analysis pages tell you?
+    difficulty: medium
+    frequency: medium
+    tags: [profiling, jmc, jfr-analysis]
+    source_repo: oracle-jdk21
+    source_url: https://docs.oracle.com/en/java/javase/21/docs/specs/jfr/index.html
+    source_section: "JMC Pages and Workflows"
+    body: |
+      You have a 200 MB incident.jfr. Walk me through your JMC
+      analysis flow. What do you click first, what would you look
+      at second, and what does each page actually show?
+    answer:
+      hint: Automated Analysis first for the headline. Method Profiling for CPU. Event Browser for "show me the raw evidence."
+      brief: |
+        Standard JMC flow:
+
+        1. Automated Analysis Results - opens by default. Color-
+           coded rules-engine output: "GC pause exceeded SLO,"
+           "Lock contention high on X," "Thread starvation."
+           Read this first; many investigations end here.
+        2. Java Application -> Method Profiling - flame-graph-
+           like view of CPU samples grouped by method. Sort by
+           self-time descending. Top of the list is your CPU
+           hotspot.
+        3. Threads page - per-thread timeline showing on-CPU,
+           blocked, waiting. Shows the actual activity of each
+           thread over recording duration. Great for "why was
+           thread X stuck."
+        4. Memory page - heap usage, allocation rate per type,
+           GC pauses overlay. Identifies the class generating
+           the most garbage.
+        5. Event Browser - the raw data. Every event type with
+           filterable columns. Use this when a rule fires and
+           you want to see the underlying events.
+
+        The Automated Analysis is the killer feature - it
+        encodes "what a senior engineer would notice" so juniors
+        get the same insights without years of pattern
+        recognition.
+      deep: |
+        Event types worth knowing:
+        - ExecutionSample - the sampled stack at the configured
+          interval. Powers method profiling.
+        - GarbageCollection / GCPhaseParallel - pause durations
+          and concurrent phases.
+        - JavaMonitorEnter - lock contention waits.
+        - SocketRead / SocketWrite - I/O with addresses, sizes,
+          durations.
+        - JVM internal: SafepointBegin, ClassLoadingStatistics,
+          CompilationFailure, CodeCacheFull.
+        - Custom events you defined: subclass jdk.jfr.Event in
+          your code with @Label, @Description.
+
+        Filters and queries: JMC supports JFQL (JFR Query
+        Language) and you can save dashboards. For repeating
+        incident triage, build a custom page that shows the 5
+        metrics you always check.
+
+        For headless / CI use:
+        - jfr print --events ExecutionSample --json file.jfr
+        - jfr summary file.jfr (event counts and basic stats)
+        - jdk.jfr.consumer API for full programmatic access.
+      common_mistakes: |
+        - Going straight to Event Browser and trying to read
+          raw events. Automated Analysis exists for a reason.
+        - Treating Method Profiling like an exhaustive list -
+          it is sampled, so methods executed for less than
+          ~10 ms over the recording often do not appear.
+      related_concepts: [jmc, execution-sample, automated-analysis, jfql]
+    follow_ups:
+      - How does JMC's Method Profiling page differ in granularity from async-profiler's CPU flame graph?
+      - What is the difference between a sampled event and an instrumented event in JFR?
+
+  - slug: jstack-output-format
+    title: Decode a jstack output - what does each line mean and what should you look for?
+    difficulty: easy
+    frequency: high
+    tags: [profiling, jstack, thread-dump]
+    source_repo: oracle-jdk21-troubleshoot
+    source_url: https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html
+    source_section: "jstack Output Format"
+    body: |
+      Read this jstack frame aloud and tell me what it says:
+
+          "http-nio-8080-exec-12" #84 daemon prio=5 os_prio=0 cpu=4123.21ms elapsed=8421.55s tid=0x00007f8a... nid=0x4b32 waiting for monitor entry [0x00007f8a...]
+             java.lang.Thread.State: BLOCKED (on object monitor)
+                  at com.acme.cache.SharedCache.get(SharedCache.java:42)
+                  - waiting to lock <0x00000007aabbccdd> (a java.util.HashMap)
+                  at com.acme.api.UserService.lookup(UserService.java:88)
+                  at com.acme.api.UserController.handle(UserController.java:31)
+    answer:
+      hint: It is a Tomcat worker blocked trying to enter a synchronized block on a HashMap.
+      brief: |
+        Line-by-line:
+
+        - "http-nio-8080-exec-12" - thread name. Tomcat NIO
+          worker pool, thread 12.
+        - #84 - internal thread number.
+        - daemon - daemon thread (will not prevent JVM exit).
+        - prio=5 os_prio=0 - Java priority and OS priority.
+        - cpu=4123.21ms - total CPU consumed by this thread
+          since start. Useful for spotting hot threads.
+        - elapsed=8421.55s - wall-clock age.
+        - tid - Java-level thread ID (a pointer).
+        - nid - OS thread ID in hex. Match against top -H to
+          find the CPU-hungry OS thread.
+        - "waiting for monitor entry" - what the thread is
+          doing right now. Other states: "in Object.wait()",
+          "runnable", "sleeping", "waiting on condition".
+
+        Then the state line:
+        - BLOCKED (on object monitor) - waiting to acquire a
+          synchronized lock.
+
+        Then the stack:
+        - "waiting to lock <0x...HEX>" - the lock object's
+          identity hash. If you find another thread that owns
+          this same address ("locked <0x...HEX>"), that is
+          who is blocking this one.
+
+        So this thread is one of many Tomcat workers trying to
+        enter synchronized in SharedCache.get(). If multiple
+        workers show this exact stack, you have lock contention
+        on the cache.
+      deep: |
+        Things to grep for:
+        - "Found one Java-level deadlock" at the bottom -
+          jstack auto-detects deadlocks. -l (or jcmd Thread.print
+          -l) adds j.u.c. lock ownership too.
+        - "locked <0xADDRESS>" - thread currently owning a
+          monitor.
+        - "waiting to lock <0xADDRESS>" - thread blocked
+          trying to acquire.
+        - "parking to wait for <0xADDRESS>" - thread parked on
+          a j.u.c. lock or queue.
+
+        Native frames look like:
+            at java.net.SocketInputStream.socketRead0(java.base@21/Native Method)
+        - "Native Method" means JNI/native. RUNNABLE in
+          SocketRead0 is "kernel-blocked on a socket," not "burning
+          CPU."
+
+        For large dumps (hundreds of threads), eyeballing
+        does not scale. Use fastthread.io or IntelliJ's
+        Thread Dump Analyzer which clusters threads by stack
+        similarity and identifies the contended monitors
+        automatically.
+      common_mistakes: |
+        - Confusing "RUNNABLE" with "running on CPU." A thread
+          stuck in a blocking read syscall reports RUNNABLE.
+        - Ignoring the cpu= and elapsed= fields - they often
+          identify a single runaway thread immediately.
+      related_concepts: [thread-state, monitor, nid, native-frame]
+    follow_ups:
+      - How would you cross-reference nid in jstack with top -H output?
+      - Why is jcmd PID Thread.print -l preferred over plain jstack on modern JDKs?
+
+  - slug: jmap-heap-summary
+    title: When is jmap -histo (or GC.class_histogram) actually useful?
+    difficulty: easy
+    frequency: medium
+    tags: [profiling, jmap, histogram]
+    source_repo: oracle-jdk21-troubleshoot
+    source_url: https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html
+    source_section: "jmap / GC.class_histogram"
+    body: |
+      Senior teammate says "before you take a heap dump, run a
+      histogram first." Explain what jmap -histo gives you, why
+      it is cheaper than a heap dump, and when it answers the
+      question on its own.
+
+          $ jcmd 7060 GC.class_histogram | head
+            num     #instances         #bytes  class name
+              1:        4126391      594027704  [B
+              2:        4019822      192951456  java.util.HashMap$Node
+              3:        4019822      128634304  com.acme.session.SessionEntry
+              4:        4019822       64317152  java.lang.String
+              ...
+    answer:
+      hint: Counts and bytes per class without the relationship graph. Cheaper than hprof, sometimes enough.
+      brief: |
+        jmap -histo (modern: jcmd PID GC.class_histogram) returns
+        a text table of every class, with instance count and
+        total shallow bytes. Sorted by bytes descending.
+
+        Why it is cheaper than a heap dump:
+        - Output is KB, not GB. Easy to grep, paste, archive.
+        - No analyzer required - human-readable text.
+        - Faster on the JVM side - still pauses for GC and walk,
+          but produces less data.
+
+        When it is sufficient on its own:
+        - "Did the count of MyClass go up since last snapshot?"
+          Take two histograms 10 minutes apart and diff.
+        - "Which class dominates by bytes?" Top row tells you.
+        - "Did a deploy introduce a new top-N class?" Diff
+          before/after.
+
+        When you need a full hprof instead:
+        - You need to know the *retained* heap (histogram is
+          shallow only).
+        - You need the reference graph - "who is holding all
+          these SessionEntry instances?"
+        - You need to inspect field values - "what user IDs are
+          in this cache?"
+
+        Above output reveals: 4 million SessionEntry, each with
+        a HashMap node and a String. That is suspicious. To
+        confirm it is a leak you need the hprof to see who
+        holds them.
+      deep: |
+        Adding :live -> jmap -histo:live PID forces a full GC
+        first so only reachable objects are counted. Without it
+        the histogram includes garbage that just has not been
+        collected yet, which is noisy.
+
+        Class names you will see frequently:
+        - [B = byte[]
+        - [C = char[]
+        - [I = int[]
+        - [Ljava.lang.String; = String[]
+        - [L<class>; = arrays of any reference type
+
+        The byte and char arrays usually top the list because
+        they back Strings; do not over-read into that.
+
+        Histograms are also writable: jmap -histo:live,file=h.txt
+        PID writes to a file instead of stdout, useful for
+        scripted snapshotting.
+
+        For container/pod use: scheduling jmap -histo every
+        5 minutes via cron, persisting to volume, is a poor-
+        man's continuous memory profile. Counts going up across
+        snapshots is a leak indicator with no analyzer needed.
+      common_mistakes: |
+        - Treating shallow bytes as "memory usage." char[] always
+          tops the list because of Strings, but freeing all
+          char[] is not actionable.
+        - Forgetting :live and over-counting transient objects.
+      related_concepts: [shallow-bytes, class-histogram, full-gc]
+    follow_ups:
+      - How does GC.class_histogram differ from GC.class_stats and when do you use each?
+      - Why does a histogram trigger a full GC by default?
+
+  - slug: jstat-gcutil-during-incident
+    title: jstat -gcutil during a live latency incident. What columns do you watch and what do they tell you?
+    difficulty: medium
+    frequency: high
+    tags: [profiling, jstat, gc, incident]
+    source_repo: oracle-jdk-jstat
+    source_url: https://docs.oracle.com/javase/8/docs/technotes/tools/unix/jstat.html
+    source_section: "-gcutil Output"
+    body: |
+      Incident in progress. You ssh in and run jstat -gcutil 7060
+      1s 30. Output below. What is happening?
+
+          $ jstat -gcutil 7060 1s 30
+            S0     S1     E      O      M     CCS    YGC     YGCT    FGC    FGCT     GCT
+            0.00  98.12  91.20  85.40  94.12  88.10    422    9.842     2    1.014   10.856
+            0.00  99.01  93.40  86.20  94.13  88.12    424   10.012     2    1.014   11.026
+            0.00  99.45  97.80  87.10  94.14  88.13    426   10.225     2    1.014   11.239
+            98.42  0.00  10.20  88.40  94.15  88.14    427   10.412     3    1.847   12.259
+            99.01  0.00  20.40  89.00  94.16  88.15    429   10.598     3    1.847   12.445
+            99.32  0.00  60.10  89.80  94.17  88.15    431   10.789     3    1.847   12.636
+            0.00  99.10  10.20  90.20  94.18  88.16    433   10.978     4    2.701   13.679
+    answer:
+      hint: Old gen creeping up despite full GCs. Eden cycling fast. Survivor full. Allocation rate too high for the collector to keep up.
+      brief: |
+        Columns:
+        - S0, S1: survivor space utilization percent. Always one
+          empty after collection.
+        - E: Eden percent. Climbs fast, drops to ~10% on each
+          young GC.
+        - O: old gen percent.
+        - M: metaspace percent.
+        - CCS: compressed class space percent.
+        - YGC: cumulative young collection count.
+        - YGCT: total young collection time (seconds).
+        - FGC, FGCT: same for full collections.
+        - GCT: total of YGCT + FGCT.
+
+        Reading the snippet:
+        - YGC went 422 -> 433 in 7 seconds = ~1.5 young GCs
+          per second. Very high; allocation pressure.
+        - O went 85% -> 90% despite a full GC. The full GC
+          freed ~1% (89.80 -> 90.20 means O went UP) and old
+          gen is still climbing. Classic leak signature.
+        - Survivor always near 100% means survivor is too
+          small or objects are surviving too long.
+        - M and CCS are flat - not a metaspace issue.
+
+        Diagnosis: memory leak in old gen, plus high allocation
+        rate. Full GC count went 2 -> 4 in 7 seconds - if it
+        hits 100% old gen with no progress, the next event is
+        OutOfMemoryError.
+      deep: |
+        Variants and when to use them:
+        - -gcutil: percentages. Best at-a-glance.
+        - -gc: absolute KB. Use when you need to know "how
+          big" not just "how full."
+        - -gccause: adds Last GC Cause and Current GC Cause
+          columns. "G1 Humongous Allocation" or "Allocation
+          Failure" identifies the trigger.
+        - -gcnew: survivor and tenuring details, useful for
+          tuning -XX:MaxTenuringThreshold.
+        - -gcmetacapacity: metaspace sizing, for metaspace
+          leak suspicion.
+
+        Interval semantics: jstat PID 1s 30 means 30 samples,
+        one per second. Add -t to prepend a timestamp column,
+        valuable for correlating with other observability.
+
+        jstat is essentially free in overhead - it reads
+        from the existing performance counter file (perfdata)
+        that the JVM maintains anyway. Safe to run for hours.
+
+        Limits: jstat cannot show you which methods are
+        allocating or what classes the leak holds. It tells
+        you *that* something is wrong and how fast. For *what*,
+        switch to JFR or a heap dump.
+      common_mistakes: |
+        - Watching YGC alone and missing that old gen is leaking
+          - young GCs can be healthy while old leaks.
+        - Reporting "we are out of memory" because O is 90%
+          and panicking. Healthy old gen often runs 80-95%
+          steady-state.
+      related_concepts: [gcutil, full-gc, perfdata, allocation-rate]
+    follow_ups:
+      - How does -gccause help you identify why a GC triggered?
+      - Why is jstat overhead essentially free compared to JFR?
+
+  - slug: async-profiler-vs-jfr-vs-perf
+    title: async-profiler, JFR, and Linux perf - when do you reach for which?
+    difficulty: hard
+    frequency: medium
+    tags: [profiling, async-profiler, jfr, perf, comparison]
+    source_repo: async-profiler
+    source_url: https://github.com/async-profiler/async-profiler/blob/master/README.md
+    source_section: "Tool Comparison"
+    body: |
+      All three can give you a CPU flame graph for a Java service.
+      A staff engineer asks "when do you pick which?" Lay out
+      the decision.
+    answer:
+      hint: JFR for always-on JVM-level observability. async-profiler for sharp ad-hoc Java profiling. perf for native and kernel.
+      brief: |
+        - JFR
+          Pros: built-in, ~1% overhead, captures everything
+          (GC, allocation, contention, JIT, custom events),
+          continuous recording, structured event model.
+          Cons: limited native/kernel visibility, JMC required
+          for best analysis UX, sample rate is fixed-ish.
+          Use when: always-on production observability,
+          investigating any JVM-internal behavior, need
+          structured event data.
+
+        - async-profiler
+          Pros: sharper CPU flame graphs than JFR's method
+          profiler, allocation/lock modes, includes native
+          frames in Java stacks, can use perf_events for
+          hardware counters, low overhead.
+          Cons: ad-hoc only (you attach for N seconds), not
+          structured events, no GC/JIT event model.
+          Use when: ad-hoc investigation of a specific
+          symptom, need cheaper-than-JFR CPU profile, need
+          alloc/lock view with full stacks.
+
+        - Linux perf
+          Pros: full system-wide profiling, native code
+          attribution, kernel symbols, hardware counters.
+          Cons: poor at unwinding Java stacks alone (need
+          -XX:+PreserveFramePointer plus perf-map-agent), no
+          allocation/lock awareness, no Java semantic events.
+          Use when: kernel/syscall investigation, native code
+          in the JVM process (JNI), CPU is "elsewhere" and
+          you suspect outside the JVM.
+
+        Common decision: continuous JFR for baseline,
+        async-profiler when you need a sharper view of a
+        specific issue, perf when the JVM tools say "your
+        process is fine, the host is the problem."
+      deep: |
+        Stack-walking mechanics, ranked by reliability:
+        1. async-profiler with AsyncGetCallTrace: works without
+           safepoints, handles inlined methods, fastest.
+        2. JFR with the same AsyncGetCallTrace under the hood.
+        3. JFR with safepoint-bias sampling (older mode).
+        4. perf alone: walks only native frames - Java methods
+           appear as [unknown] without perf-map-agent.
+        5. perf + perf-map-agent + -XX:+PreserveFramePointer:
+           full Java stacks, but PreserveFramePointer costs ~2-3%
+           perpetual overhead.
+
+        Output interoperability:
+        - async-profiler -o jfr writes JFR format. Open in JMC.
+        - async-profiler -o collapsed writes
+          flamegraph.pl-compatible. Render with FlameGraph.
+        - perf with stackcollapse-perf.pl produces the same
+          collapsed format. The flame graph rendering is
+          identical regardless of source.
+
+        Modern reality: JFR + async-profiler covers 95% of
+        Java profiling. perf is the niche tool for "the JVM
+        is fine, why is the host slow."
+      common_mistakes: |
+        - Picking JFR for everything because it is "official"
+          and missing async-profiler's sharper resolution.
+        - Picking async-profiler for everything and never
+          turning on JFR continuous recording, so when an
+          incident happens you have no historical data.
+      tradeoffs: |
+        These are complementary. Real teams run JFR always-on
+        and reach for async-profiler when JFR points at a
+        symptom that needs deeper analysis.
+      related_concepts: [asyncgetcalltrace, flame-graph, perf-map-agent, preserveframepointer]
+    follow_ups:
+      - What is safepoint bias and which of these tools suffer from it?
+      - How does perf-map-agent let perf attribute samples to Java methods?
+
+  - slug: flame-graph-reading
+    title: Reading a flame graph - how do CPU, allocation, and lock flame graphs differ in interpretation?
+    difficulty: medium
+    frequency: medium
+    tags: [profiling, flame-graph, interpretation]
+    source_repo: async-profiler
+    source_url: https://github.com/async-profiler/async-profiler/blob/master/README.md
+    source_section: "Output Formats - Flame Graphs"
+    body: |
+      You generated three flame graphs: cpu.html, alloc.html, and
+      lock.html. Width in each means different things. Walk me
+      through how to read each one and what looking at the same
+      stack across all three reveals.
+    answer:
+      hint: Width is CPU time, bytes allocated, or wait time respectively. Same stack across all three = end-to-end picture.
+      brief: |
+        Universal rules:
+        - X-axis: NOT time. It is sample count, sorted
+          alphabetically to keep related stacks together.
+        - Y-axis: stack depth, root at the bottom.
+        - Width of a frame: how many samples included this
+          frame.
+        - Color: usually random for visual distinction; in
+          differential flame graphs red/blue means delta.
+
+        Mode-specific interpretation of width:
+        - cpu.html: width = on-CPU time fraction. Wide frame
+          = method is hot, burning cycles.
+        - alloc.html: width = bytes allocated in this stack.
+          Wide frame = method allocates a lot of garbage.
+        - lock.html: width = total wait time for the lock at
+          this stack. Wide frame = threads spent a lot of
+          time blocked here.
+
+        Reading technique:
+        - Look for plateaus - flat wide tops indicate hot leaf
+          methods. That is where time is actually spent.
+        - Look for tall narrow towers - deep call stacks that
+          do not dominate, usually fine.
+        - Compare same stack across all three flame graphs:
+          - Wide in cpu.html only -> CPU-bound work.
+          - Wide in alloc.html only -> garbage source, may
+            stress GC indirectly.
+          - Wide in lock.html only -> contended, blocking
+            other threads but not CPU-bound.
+          - Wide in all three -> hot path that is also
+            allocating and locking. The most painful pattern.
+      deep: |
+        Differential / diff flame graphs:
+        - Generate two flame graphs from two recordings, then
+          render with differential coloring. Red = grew, blue
+          = shrunk between recordings.
+        - The technique for "we deployed and CPU went up by
+          15% - why?" Compare flame graphs before and after
+          deploy.
+
+        Filtering by package: most flame graph viewers let
+        you search/highlight a regex. Searching for your
+        company package quickly distinguishes "your code is
+        hot" from "your dependencies are hot."
+
+        Common visual antipatterns:
+        - Towering thin stacks all the way up: fine.
+        - One huge bar at the top covering 60% of width: that
+          one method is your problem.
+        - Many small bars of roughly equal width: work is
+          spread across many code paths; no single hotspot.
+          Optimizing is harder; consider architectural change.
+
+        Reverse flame graphs (icicle graphs) flip y-axis -
+        root at top. Same data, different visualisation
+        preference.
+      common_mistakes: |
+        - Treating x-axis as time. It is not - left to right
+          is alphabetical, not chronological.
+        - Optimizing the tallest tower instead of the widest
+          plateau. Width is what matters.
+        - Comparing flame graphs of different durations
+          without normalising.
+      related_concepts: [flame-graph, differential-flame, icicle-graph]
+    follow_ups:
+      - Why is the x-axis of a flame graph not time?
+      - How does a differential flame graph help compare two deploys?
+
+  - slug: jfr-overhead-in-prod
+    title: What is the actual overhead of JFR in production and what knobs control it?
+    difficulty: medium
+    frequency: medium
+    tags: [profiling, jfr, overhead]
+    source_repo: oracle-jdk21
+    source_url: https://docs.oracle.com/en/java/javase/21/docs/specs/jfr/index.html
+    source_section: "Overhead and Settings"
+    body: |
+      Skeptical platform engineer: "show me the math on JFR
+      overhead." Walk through where the cost comes from and how
+      the settings file (.jfc) controls it.
+    answer:
+      hint: ~1% for default, ~2% for profile. Overhead = event count x event cost. Settings file tunes per-event sample rates and thresholds.
+      brief: |
+        Where overhead comes from:
+
+        1. Event emission - each event is a tiny CPU cost,
+           lock-free per-thread buffer write. Multiplied by
+           event frequency.
+        2. Sampled events (method profiling, allocation
+           sampling) - per-sample stack walk. Cost is per
+           sample, not per event of interest.
+        3. Disk I/O for ring buffer flush - bounded by
+           maxsize.
+        4. Event-specific threshold filters - "only emit if
+           duration > 20 ms" reduces volume drastically.
+
+        Stock settings:
+        - default.jfc: ~1% overhead. Method profiling at
+          ~20 ms intervals. Allocation sampling at TLAB
+          boundaries (one per ~512 KB). Thresholds on GC
+          (~10 ms), monitor enter (~20 ms), socket I/O
+          (~10 ms).
+        - profile.jfc: ~2% overhead. Method profiling at
+          ~10 ms. Lower thresholds throughout.
+
+        Knobs to lower overhead further:
+        - Edit your own .jfc with stricter thresholds.
+        - Disable event categories you do not need
+          (e.g., I/O if not investigating I/O).
+        - maxsize / maxage cap disk usage and indirectly
+          flush frequency.
+      deep: |
+        Where it can blow up:
+        - jdk.ObjectAllocationInNewTLAB with sampling off:
+          per-allocation event. Allocation-heavy workloads
+          (rare in JVM) can hit 30% overhead.
+        - jdk.SocketRead with no threshold: every socket
+          read event. A high-RPS server emits millions per
+          second.
+        - Custom events emitted in a hot loop without
+          @Throttle.
+
+        Mitigation pattern for custom events:
+        @Name("acme.RequestEvent")
+        @Label("HTTP Request")
+        @Threshold("100 ms")
+        @Throttle("1000/s")
+        class RequestEvent extends Event { ... }
+
+        Threshold drops sub-100ms events; throttle caps
+        emission at 1000/s. Both prevent runaway volume.
+
+        Storage math: default profile produces ~5-10 MB/min
+        for a typical service. 2 hour ring buffer = 600 MB-1.2 GB
+        per pod. Multiply by replica count for fleet cost.
+
+        Overhead measurement: run your benchmark twice,
+        once with -XX:StartFlightRecording, once without.
+        Difference in throughput is your actual JFR cost.
+        It is almost always lower than people expect.
+      common_mistakes: |
+        - Trusting "JFR is 1%" without measuring your own
+          workload. Allocation-heavy and event-spammy apps can
+          be worse.
+        - Disabling JFR entirely "to save 1%" and then having
+          no data when an incident strikes.
+      tradeoffs: |
+        1% overhead for permanent observability is the cheapest
+        deal in production performance work.
+      related_concepts: [jfc-settings, threshold, throttle, ring-buffer]
+    follow_ups:
+      - How would you author a custom JFR event for a request handler with appropriate thresholds?
+      - When is the higher overhead of profile.jfc justified versus default.jfc?
+
+  - slug: when-not-to-profile
+    title: When is profiling the wrong move?
+    difficulty: medium
+    frequency: low
+    tags: [profiling, anti-pattern, judgement]
+    source_repo: async-profiler
+    source_url: https://github.com/async-profiler/async-profiler/blob/master/README.md
+    source_section: "When Profiling Adds Little Value"
+    body: |
+      A teammate's first reflex on every performance question is
+      "let me attach a profiler." When is that the wrong move?
+    answer:
+      hint: When the system is too small, the problem is not CPU, or you should be measuring not profiling.
+      brief: |
+        Profiling is the wrong starting move when:
+
+        1. Tiny services - a 50-line FaaS handler that runs for
+           200 ms per invocation. There is no "where time goes,"
+           there is just "the thing it does." Profiling produces
+           noise.
+        2. Batch jobs with single hot loops - read the code.
+           The hot loop is the hot loop. A profiler will tell
+           you what you already know.
+        3. I/O-bound services - profiler shows the JDBC driver
+           or the HTTP client. True, useless. The fix is at the
+           database or remote service, not in your Java.
+        4. The problem is throughput at high concurrency - the
+           profiler perturbs the system enough to change the
+           answer. Use metrics and load tests.
+        5. You have not measured first - profiling without a
+           metric to optimize means you cannot tell if you
+           improved anything.
+        6. The problem is correctness, not performance - the
+           service returns wrong results. Profiling reveals
+           nothing.
+
+        What to do instead:
+        - Distributed tracing for "where does the request go."
+        - APM dashboards / RED metrics for "is the symptom
+          real and how big."
+        - Database EXPLAIN plans for slow queries.
+        - GC logs for GC suspicions.
+        - Code review for tight loops.
+      deep: |
+        Profiling pays off when:
+        - The service is non-trivial (>50k LoC) so the answer
+          is not obvious from reading.
+        - CPU usage is the actual constraint (cost or
+          saturation).
+        - You have a baseline and a target ("p99 from 200 ms
+          to 100 ms").
+        - You can attach in a stable, reproducible scenario
+          (load test, replay traffic).
+
+        The hierarchy of investigation, cheapest to most
+        expensive:
+        1. Look at the dashboard - 30 seconds.
+        2. Read recent changes / logs - 5 minutes.
+        3. jstat / jcmd Thread.print - 1 minute, almost free.
+        4. Heap histogram - 30 seconds, small pause.
+        5. JFR continuous recording snapshot - free if already
+           running.
+        6. async-profiler attach - 30 seconds, low overhead.
+        7. Heap dump + MAT - tens of seconds pause, hours of
+          analysis.
+
+        Climb only as far as needed. If the dashboard answers
+        your question, stop there.
+      common_mistakes: |
+        - Reflexive "let me profile" to every problem. Often
+          wasted time on tiny services.
+        - Profiling a single-threaded benchmark and shipping
+          to a 200-RPS server with different bottlenecks.
+        - Profiling in dev/local and assuming results match
+          production.
+      tradeoffs: |
+        Profiling is rarely free even at 1% overhead - the
+        analysis time on the human side dwarfs the JVM cost.
+        Spend that time deliberately.
+      related_concepts: [observability, red-method, judgement]
+    follow_ups:
+      - What is the cheapest diagnostic you would run before reaching for a profiler?
+      - Why can profiling change the result of a concurrent benchmark?

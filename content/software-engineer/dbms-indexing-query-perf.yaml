@@ -1,0 +1,386 @@
+section: software-engineer
+topic:
+  slug: dbms-indexing-query-perf
+  name: DBMS - Indexing & Query Performance
+  description: B-tree vs hash, composite/covering/partial indexes, EXPLAIN, index-only scans.
+  sort_order: 60
+
+resources:
+  - title: "Database Index - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Database_index
+    description: "Core index concepts - B-tree vs hash, clustered, covering, write amplification."
+  - title: "PostgreSQL - Indexes"
+    url: https://www.postgresql.org/docs/current/indexes.html
+    description: Postgres index types (B-tree, Hash, GIN, GiST, BRIN), multicolumn, partial, expression indexes.
+
+questions:
+  - slug: what-is-an-index
+    title: What is a database index and what does it cost?
+    difficulty: easy
+    frequency: high
+    tags: [index, fundamentals, performance]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Database_index
+    source_section: "Overview"
+    body: |
+      A teammate adds an index to every column "just in case". Explain in
+      one minute what an index is and why "more is not always better".
+    answer:
+      hint: A secondary structure that speeds reads at the cost of writes and storage.
+      brief: |
+        An index is a secondary data structure (usually a B-tree) keyed by
+        one or more columns and pointing at the heap row. It lets the DB
+        find matching rows without scanning the whole table — analogous to
+        a book index pointing at page numbers.
+
+        The cost: every INSERT, UPDATE that changes an indexed column, and
+        DELETE has to update the index too. More indexes mean slower
+        writes, more disk and cache pressure, and a planner that has more
+        choices to evaluate. Unused indexes are pure overhead.
+
+        Rule of thumb: index columns used in WHERE, JOIN, and ORDER BY,
+        especially high-cardinality ones. Drop indexes the planner never
+        picks.
+      common_mistakes: |
+        Indexing low-cardinality columns (boolean, status with three
+        values) — the planner often prefers a sequential scan anyway.
+      related_concepts: [b-tree, write-amplification, cardinality]
+    follow_ups:
+      - How do you detect an unused index in production?
+
+  - slug: btree-vs-hash
+    title: When would you choose a B-tree index over a hash index?
+    difficulty: medium
+    frequency: high
+    tags: [b-tree, hash, index-types]
+    source_repo: postgres-docs
+    source_url: https://www.postgresql.org/docs/current/indexes.html
+    source_section: "Index Types"
+    body: |
+      Postgres supports both B-tree and hash indexes. A new teammate asks
+      when to reach for hash. What is the practical answer?
+    answer:
+      hint: B-tree handles equality AND range; hash is equality-only with O(1) average lookup.
+      brief: |
+        **B-tree** is a sorted, balanced tree. It supports equality
+        (`= ?`), range (`<`, `>`, `BETWEEN`), prefix `LIKE 'abc%'`, and
+        `ORDER BY` because the leaves are already ordered. It is the
+        default for a reason.
+
+        **Hash** indexes map the key to a bucket and only support equality.
+        Average lookup is O(1), but you lose range queries, ordering, and
+        prefix search. In Postgres specifically, hash indexes became WAL-
+        logged and crash-safe only in version 10, and B-tree is almost
+        always competitive even for pure equality on typical workloads.
+
+        Reach for hash when you have a clear equality-only access pattern,
+        large keys where the constant-time lookup measurably helps, and
+        you have benchmarked. Otherwise, stay on B-tree.
+      tradeoffs: |
+        Specialty indexes (GIN, GiST, BRIN) cover full-text, geospatial,
+        and large sorted tables — B-tree and hash are not the only options.
+      related_concepts: [gin, gist, brin]
+    follow_ups:
+      - When would a GIN index outperform a B-tree?
+
+  - slug: composite-index-column-order
+    title: Does the column order in a composite index matter?
+    difficulty: medium
+    frequency: high
+    tags: [composite-index, multicolumn, query-planning]
+    source_repo: postgres-docs
+    source_url: https://www.postgresql.org/docs/current/indexes.html
+    source_section: "Multicolumn Indexes"
+    body: |
+      You create `CREATE INDEX ON orders (customer_id, created_at)`. Which
+      of these queries benefit, and which do not?
+
+      - `WHERE customer_id = ?`
+      - `WHERE customer_id = ? AND created_at > ?`
+      - `WHERE created_at > ?`
+    answer:
+      hint: A composite index is usable for a query that filters on a leading prefix of its columns.
+      brief: |
+        A composite (multi-column) index sorts rows by the first column,
+        then by the second within ties, and so on. It is only useful when
+        the query filters on a leading prefix of the index columns.
+
+        - `WHERE customer_id = ?` — uses the index (prefix of length 1).
+        - `WHERE customer_id = ? AND created_at > ?` — uses the index
+          fully and benefits the most.
+        - `WHERE created_at > ?` — cannot use this index efficiently
+          because `created_at` is not the leading column. You would need
+          a separate index on `(created_at)` or `(created_at, customer_id)`.
+
+        Order columns by selectivity and access pattern: usually the
+        equality predicate first, the range predicate last.
+      common_mistakes: |
+        Creating `(a, b)` and `(b, a)` "just in case". You usually want
+        one composite plus a separate single-column index on the second
+        leading column if both predicates appear alone.
+      related_concepts: [index-prefix, selectivity, multicolumn-index]
+    follow_ups:
+      - How does the order interact with ORDER BY?
+
+  - slug: covering-index-and-index-only-scan
+    title: What is a covering index and an index-only scan?
+    difficulty: medium
+    frequency: high
+    tags: [covering-index, index-only-scan, performance]
+    source_repo: postgres-docs
+    source_url: https://www.postgresql.org/docs/current/indexes.html
+    source_section: "Index-Only Scans and Covering Indexes"
+    body: |
+      A senior recommends adding an INCLUDE clause to an existing index to
+      "make the query an index-only scan". Explain what that means and
+      when it pays off.
+    answer:
+      hint: If the index has every column the query needs, the DB skips the heap fetch.
+      brief: |
+        A covering index contains every column referenced by the query —
+        both the predicate columns and the output columns. When that
+        happens the executor can answer the query entirely from the
+        index, skipping the heap (table) fetch, which is called an
+        index-only scan.
+
+        Postgres exposes this via `CREATE INDEX ... INCLUDE (col)` to add
+        non-key columns to the leaves without affecting the B-tree
+        ordering. The result: significantly less I/O on read-heavy
+        endpoints, at the price of a larger index and slower writes.
+
+        Index-only scans also require the visibility map to know the heap
+        page is all-visible; on heavily updated tables you may still pay
+        a visibility check.
+      tradeoffs: |
+        Wider indexes consume more memory and disk and slow writes. Only
+        add INCLUDE columns when the query is hot and the win is measured.
+      related_concepts: [include-clause, visibility-map, heap-fetch]
+    follow_ups:
+      - Why does an index-only scan sometimes still touch the heap?
+
+  - slug: partial-index
+    title: What is a partial index and when is it useful?
+    difficulty: medium
+    frequency: medium
+    tags: [partial-index, postgres, index-types]
+    source_repo: postgres-docs
+    source_url: https://www.postgresql.org/docs/current/indexes.html
+    source_section: "Partial Indexes"
+    body: |
+      Your `orders` table is 99% archived and the only queries against it
+      hit `WHERE status = 'open'`. A full index on `status` indexes
+      millions of rows you do not care about. How do you do better?
+    answer:
+      hint: Index only rows matching a WHERE predicate.
+      brief: |
+        A partial index is a regular index with a `WHERE` clause attached:
+
+        ```sql
+        CREATE INDEX idx_open_orders ON orders (id)
+        WHERE status = 'open';
+        ```
+
+        Only rows matching the predicate appear in the index. The index
+        is dramatically smaller, fits in cache, and updates are skipped
+        for rows that do not match — both reads and writes get cheaper.
+
+        The planner can use the partial index for any query whose WHERE
+        clause logically implies the index's predicate. Great fits:
+        soft-delete tables, status flags with a hot minority, audit logs
+        where only recent rows are queried.
+      common_mistakes: |
+        Forgetting to include the partial predicate (or one that implies
+        it) in the query — without it the planner cannot prove the index
+        is safe to use.
+      related_concepts: [planner-proof, sparse-data, soft-delete]
+    follow_ups:
+      - Why must the query's WHERE imply the index's WHERE?
+
+  - slug: functional-index
+    title: What is a functional (expression) index?
+    difficulty: medium
+    frequency: medium
+    tags: [expression-index, functional-index, postgres]
+    source_repo: postgres-docs
+    source_url: https://www.postgresql.org/docs/current/indexes.html
+    source_section: "Indexes on Expressions"
+    body: |
+      You run `SELECT * FROM users WHERE lower(email) = ?` and notice the
+      index on `email` is not used. Explain why and how to fix it.
+    answer:
+      hint: Wrap the column in a function and the regular column index is bypassed; create an index on the expression.
+      brief: |
+        A B-tree on `email` is sorted by raw email values. When you query
+        `WHERE lower(email) = ?` the planner cannot use that index
+        because the function call breaks the sort key — the index has no
+        idea where `'Bob@Example.com'` would land after lowercasing.
+
+        Fix with a functional (expression) index:
+
+        ```sql
+        CREATE INDEX ON users (lower(email));
+        ```
+
+        The index stores the lowercased value as the key, and any query
+        with `WHERE lower(email) = ?` can match.
+
+        Same pattern applies to JSON path extractors, date truncations,
+        and computed normalizations. The cost is recomputing the
+        expression on every write that changes the underlying column.
+      common_mistakes: |
+        Writing `WHERE lower(email) = lower(?)` but only indexing
+        `lower(email)` — that is fine. But indexing `email` and writing
+        `WHERE email = lower(?)` skips the index because the LHS is the
+        raw column. Match what you index.
+      related_concepts: [sargable, json-index, normalization]
+    follow_ups:
+      - What does "sargable" mean?
+
+  - slug: explain-analyze-basics
+    title: What does EXPLAIN ANALYZE tell you and how do you read it?
+    difficulty: medium
+    frequency: high
+    tags: [explain, query-plan, postgres]
+    source_repo: postgres-docs
+    source_url: https://www.postgresql.org/docs/current/indexes.html
+    source_section: "Examining Index Usage"
+    body: |
+      A slow query lands in your queue. Before changing anything you run
+      `EXPLAIN ANALYZE`. What are you looking at and what do the key
+      numbers mean?
+    answer:
+      hint: A tree of executor nodes with cost estimates, actual time, and row counts.
+      brief: |
+        `EXPLAIN` shows the planner's chosen execution tree without
+        running it — node types (Seq Scan, Index Scan, Nested Loop,
+        Hash Join), estimated cost, and estimated row counts.
+
+        `EXPLAIN ANALYZE` actually runs the query and adds `actual time`
+        and `actual rows` per node. The biggest diagnostic signal is the
+        gap between estimated rows and actual rows: a large mismatch
+        means the planner has stale or skewed statistics and may have
+        picked a bad plan.
+
+        Reading order: the tree is bottom-up. Leaves are scans, parents
+        combine them with joins or aggregates. Watch for Seq Scan over
+        large tables, Nested Loop with high outer-row counts, sorts
+        that spill to disk, and re-scanned subqueries.
+      common_mistakes: |
+        Comparing `cost=` numbers across queries — they are abstract
+        units only comparable within one plan.
+      related_concepts: [planner, statistics, analyze]
+    follow_ups:
+      - What does `ANALYZE` (without EXPLAIN) actually do?
+
+  - slug: when-an-index-hurts
+    title: When does adding an index actually make the system slower?
+    difficulty: medium
+    frequency: medium
+    tags: [write-amplification, index-cost, performance]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Database_index
+    source_section: "Performance considerations"
+    body: |
+      A senior pushes back on "let's just add an index" with "indexes have
+      a cost too". Make the case for when adding one is the wrong call.
+    answer:
+      hint: Write-heavy tables, low-cardinality columns, and queries the planner already handles well.
+      brief: |
+        Indexes are not free. They consume disk and cache memory, and
+        every INSERT and DELETE updates every index on the table. UPDATEs
+        update only indexes whose columns changed, but in Postgres a
+        non-HOT update still rewrites the row and touches all indexes
+        unless none of the indexed columns changed.
+
+        Cases where an index hurts:
+
+        - **Write-heavy tables** — append-only logs or queues where every
+          INSERT pays the index-maintenance tax.
+        - **Low-cardinality columns** — indexing a boolean rarely helps
+          because the planner picks a seq scan anyway.
+        - **Tiny tables** — the heap fits in one or two pages; a seq scan
+          beats any index lookup.
+        - **Redundant indexes** — `(a)` is already covered by `(a, b)`.
+        - **Skewed data** — index helps the rare value, hurts the common
+          value, planner flip-flops.
+
+        Always measure before and after, and prune indexes the planner
+        never picks.
+      common_mistakes: |
+        Adding a unique index to "validate" data without considering the
+        write cost on a hot append-only table.
+      related_concepts: [hot-update, planner, write-amplification]
+    follow_ups:
+      - What is a HOT update in Postgres and why does it matter for index cost?
+
+  - slug: index-only-scan-vs-bitmap-scan
+    title: Difference between an Index Scan, an Index-Only Scan, and a Bitmap Index Scan?
+    difficulty: hard
+    frequency: medium
+    tags: [scan-types, postgres, planner]
+    source_repo: postgres-docs
+    source_url: https://www.postgresql.org/docs/current/indexes.html
+    source_section: "Index Types / Combining Multiple Indexes"
+    body: |
+      An `EXPLAIN` shows different scan node types depending on the query.
+      Distinguish Index Scan, Index-Only Scan, and Bitmap Index Scan.
+    answer:
+      hint: Index Scan = walk index then fetch heap rows. Index-Only Scan = answer entirely from index. Bitmap Scan = build a bitmap of TIDs and fetch heap pages in order.
+      brief: |
+        **Index Scan** — walks the index for matching keys and fetches
+        each matching row from the heap one at a time. Good for small
+        result sets where the heap access is random but cheap.
+
+        **Index-Only Scan** — the index already contains every column the
+        query needs, so the executor never touches the heap (subject to
+        the visibility map). Lowest I/O of the three.
+
+        **Bitmap Index Scan** — builds a bitmap of matching heap tuple
+        ids, then a Bitmap Heap Scan fetches heap pages in physical
+        order. Better than Index Scan when many rows match because
+        sequential page reads beat random ones. Postgres can also OR/AND
+        bitmaps from multiple indexes, letting two narrow indexes
+        cooperate where neither alone would be picked.
+
+        The planner chooses based on estimated selectivity and the I/O
+        cost model.
+      related_concepts: [bitmap-heap-scan, selectivity, tid]
+    follow_ups:
+      - When does the planner combine two indexes with a bitmap AND?
+
+  - slug: composite-index-vs-two-indexes
+    title: One composite index on (a, b) or two single-column indexes — when does each win?
+    difficulty: medium
+    frequency: medium
+    tags: [composite-index, index-design, bitmap-and]
+    source_repo: postgres-docs
+    source_url: https://www.postgresql.org/docs/current/indexes.html
+    source_section: "Multicolumn Indexes / Combining Multiple Indexes"
+    body: |
+      You have queries that filter on `a` alone, on `b` alone, and on both.
+      Should you create `(a, b)`, `(b, a)`, two separate indexes, or all of
+      them?
+    answer:
+      hint: One composite for the common combined predicate; separate single-column indexes if the standalone predicates are also frequent and selective.
+      brief: |
+        A composite index `(a, b)` is highly efficient for `WHERE a = ?`
+        and `WHERE a = ? AND b = ?`, and unusable for `WHERE b = ?`
+        alone. So `(a, b)` plus a separate index on `(b)` covers all
+        three predicates without indexing the same data twice.
+
+        Two separate single-column indexes `(a)` and `(b)` are usable
+        individually, and Postgres can combine them with a bitmap AND for
+        the combined query — but the combined plan is usually slower than
+        a single composite because each bitmap scan reads a wider slice.
+
+        Decide by access pattern: if the combined predicate is hot, build
+        the composite. If standalone `b` queries are also hot, add a
+        single-column index on `b`. Avoid both `(a, b)` and `(a)`; the
+        former covers the latter.
+      tradeoffs: |
+        Composite indexes are tighter on disk than two separate ones for
+        the combined query, but bigger than a single-column index — and
+        less flexible for the column-not-in-prefix case.
+      related_concepts: [bitmap-and, redundant-index, selectivity]
+    follow_ups:
+      - Is `(a, b)` always strictly better than `(a)` alone for queries that only filter on `a`?

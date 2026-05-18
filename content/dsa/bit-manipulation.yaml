@@ -1,0 +1,426 @@
+section: dsa
+topic:
+  slug: bit-manipulation
+  name: Bit Manipulation
+  description: XOR tricks, bit counting, masks, two-pointer-on-bits patterns.
+  sort_order: 80
+
+resources: []
+
+questions:
+  - slug: single-number
+    title: Single Number - find the element that appears once (others twice).
+    difficulty: easy
+    frequency: high
+    tags: [bit-manipulation, xor]
+    companies: [amazon, microsoft, google]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/single-number/
+    source_section: "Single Number"
+    body: |
+      Given a non-empty array of integers where every element appears
+      twice except for one, find that single element. Solve in O(n)
+      time and O(1) extra space.
+    answer:
+      hint: XOR is associative, commutative, and self-cancelling.
+      brief: |
+        XOR every element together. Each pair cancels to 0
+        (`x ^ x == 0`), and `x ^ 0 == x`, so the final value is the
+        single element.
+
+        Time: O(n). Space: O(1).
+      deep: |
+        The three XOR properties that make this work:
+        - Commutative: `a ^ b == b ^ a` (order independent).
+        - Associative: `(a ^ b) ^ c == a ^ (b ^ c)` (grouping
+          independent).
+        - Self-inverse: `x ^ x == 0` and `x ^ 0 == x`.
+
+        Generalisation: if every element appears `k` times except one
+        that appears `m` times (`m != 0 mod k`), use bitwise count mod
+        `k` per bit (Single Number II for `k = 3`).
+      common_mistakes: |
+        - Using a HashSet (correct answer but violates O(1) space).
+        - Sorting and scanning pairs (O(n log n)).
+        - Returning 0 when accidentally XOR-ing with itself instead of
+          accumulating into a separate variable.
+      related_concepts: [xor, single-number-ii, single-number-iii]
+      code_snippets:
+        - language: java
+          caption: XOR fold
+          code: |
+            public int singleNumber(int[] nums) {
+              int x = 0;
+              for (int n : nums) x ^= n;
+              return x;
+            }
+    follow_ups:
+      - Single Number II (every other element appears three times).
+      - Single Number III (exactly two unique singletons among pairs).
+
+  - slug: number-of-1-bits
+    title: Number of 1 Bits - population count (Hamming weight).
+    difficulty: easy
+    frequency: medium
+    tags: [bit-manipulation, popcount]
+    companies: [microsoft, apple, amazon]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/number-of-1-bits/
+    source_section: "Number of 1 Bits"
+    body: |
+      Given an unsigned 32-bit integer `n`, return the number of `1`
+      bits in its binary representation (the Hamming weight).
+    answer:
+      hint: n & (n - 1) clears the lowest set bit each iteration.
+      brief: |
+        Loop while `n != 0`: do `n &= n - 1` and increment a counter.
+        Each iteration removes exactly one set bit.
+
+        Time: O(k) where k is the number of set bits (at most 32).
+        Space: O(1).
+      deep: |
+        Why `n & (n - 1)` removes the lowest set bit: subtracting 1
+        flips the lowest set bit to 0 and turns every bit below it
+        from 0 to 1. AND-ing with `n` zeros out that lowest set bit
+        and preserves everything above.
+
+        Alternatives: a 32-iteration shift loop (`n >>>= 1; count +=
+        n & 1`); or Java's built-in `Integer.bitCount(n)` (uses a
+        clever divide-and-conquer SWAR algorithm).
+      common_mistakes: |
+        - Using a signed right shift (`>>`) on negative inputs — wraps
+          around with sign-extension. Use `>>>` for logical shift.
+        - Modifying the parameter without considering Java's pass-by-
+          value semantics (works locally but might look like it
+          mutates the caller).
+      related_concepts: [popcount, brian-kernighan, swar]
+      code_snippets:
+        - language: java
+          caption: Brian Kernighan's algorithm
+          code: |
+            public int hammingWeight(int n) {
+              int count = 0;
+              while (n != 0) {
+                n &= n - 1;
+                count++;
+              }
+              return count;
+            }
+    follow_ups:
+      - Counting Bits for every number from 0 to n.
+      - Hamming distance between two integers.
+
+  - slug: counting-bits
+    title: Counting Bits - popcount for every number from 0 to n.
+    difficulty: easy
+    frequency: medium
+    tags: [bit-manipulation, dp, popcount]
+    companies: [amazon, google, microsoft]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/counting-bits/
+    source_section: "Counting Bits"
+    body: |
+      Given an integer `n`, return an array `ans` of length `n + 1`
+      where `ans[i]` is the number of 1 bits in `i`. Solve in O(n)
+      time without using `__builtin_popcount`.
+    answer:
+      hint: ans[i] = ans[i >> 1] + (i & 1) - DP based on dropping the lowest bit.
+      brief: |
+        DP recurrence: `ans[i] = ans[i >> 1] + (i & 1)`. The right
+        shift removes the lowest bit, whose value we then add back.
+        Iterate `i` from 1 to n.
+
+        Time: O(n). Space: O(n) for the output (no extra).
+      deep: |
+        Alternative recurrence: `ans[i] = ans[i & (i - 1)] + 1` —
+        based on Brian Kernighan's "clear the lowest set bit" trick.
+        Equivalent O(n).
+
+        The reason both work: every integer can be reduced to a
+        smaller integer plus the contribution of a single bit, and
+        the smaller integer's count was already computed in the loop.
+      common_mistakes: |
+        - Calling `Integer.bitCount` per element — O(n log n) and
+          breaks the spirit of the problem.
+        - Off-by-one on the array size (must be `n + 1`).
+      related_concepts: [dp, popcount, bit-manipulation]
+      code_snippets:
+        - language: java
+          caption: Right-shift DP
+          code: |
+            public int[] countBits(int n) {
+              int[] ans = new int[n + 1];
+              for (int i = 1; i <= n; i++) {
+                ans[i] = ans[i >> 1] + (i & 1);
+              }
+              return ans;
+            }
+    follow_ups:
+      - In-place variant that updates an existing array.
+      - Popcount via SWAR for a single integer.
+
+  - slug: reverse-bits
+    title: Reverse Bits of a 32-bit unsigned integer.
+    difficulty: easy
+    frequency: medium
+    tags: [bit-manipulation]
+    companies: [amazon, apple]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/reverse-bits/
+    source_section: "Reverse Bits"
+    body: |
+      Reverse the bits of a given 32-bit unsigned integer. For example,
+      input `0b00000010100101000001111010011100` should produce
+      `0b00111001011110000010100101000000`.
+    answer:
+      hint: Loop 32 times, shifting result left and OR-ing in the low bit of input.
+      brief: |
+        Initialise `result = 0`. Repeat 32 times: shift `result` left
+        by 1, OR with `n & 1`, then shift `n` right (logical).
+
+        Time: O(32) = O(1). Space: O(1).
+      deep: |
+        Faster constant-time variant: pairwise swap of adjacent bit
+        groups using masks of widening size — swap pairs (mask
+        `0x55555555`), then nibbles (`0x33333333`), then bytes
+        (`0x0F0F0F0F`), then 16-bit halves
+        (`0x00FF00FF`), then 32-bit halves. Five XOR/AND/shift
+        operations replace the 32-iteration loop.
+
+        If you'll call this many times with high cache pressure, the
+        SWAR variant is significantly faster.
+      common_mistakes: |
+        - Using `n >>` (arithmetic shift) instead of `n >>>` (logical)
+          on negative `int` inputs — sign-extends, scrambles result.
+        - Off-by-one in the loop (should be exactly 32 iterations).
+      related_concepts: [bit-reversal, swar, masks]
+      code_snippets:
+        - language: java
+          caption: 32-iteration shift loop
+          code: |
+            public int reverseBits(int n) {
+              int result = 0;
+              for (int i = 0; i < 32; i++) {
+                result = (result << 1) | (n & 1);
+                n >>>= 1;
+              }
+              return result;
+            }
+    follow_ups:
+      - SWAR (5-step pairwise swap) reverse.
+      - Reverse the bytes (not bits) of an integer.
+
+  - slug: missing-number
+    title: Missing Number - one missing in [0..n].
+    difficulty: easy
+    frequency: high
+    tags: [bit-manipulation, xor, math]
+    companies: [amazon, microsoft, google]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/missing-number/
+    source_section: "Missing Number"
+    body: |
+      Given an array `nums` containing `n` distinct numbers from the
+      range `[0, n]`, return the one number that is missing. Constant
+      extra space required.
+    answer:
+      hint: XOR all indices with all values - the missing number is what's left.
+      brief: |
+        Two equivalent O(n), O(1)-space approaches:
+
+        1. **XOR**: XOR `n` (the upper bound) with every index and
+           every value. Each present value cancels with its index;
+           the missing value remains.
+        2. **Sum**: expected sum is `n * (n + 1) / 2`; subtract the
+           actual sum.
+
+        Time: O(n). Space: O(1).
+      deep: |
+        XOR avoids overflow risk that the sum approach has on large
+        `n` (though for the constraint `n <= 10^4` this is a non-issue
+        in practice). Sum is more arithmetically intuitive.
+
+        Both rely on the structural fact "values match indices except
+        for the missing one".
+      common_mistakes: |
+        - Sorting the array (O(n log n)) when O(n) is possible.
+        - Allocating a `boolean[n+1]` (O(n) extra space).
+        - Sum approach with `int` accumulator and large `n` causing
+          overflow.
+      related_concepts: [xor, gauss-sum, single-number]
+      code_snippets:
+        - language: java
+          caption: XOR with indices
+          code: |
+            public int missingNumber(int[] nums) {
+              int x = nums.length;
+              for (int i = 0; i < nums.length; i++) {
+                x ^= i ^ nums[i];
+              }
+              return x;
+            }
+    follow_ups:
+      - Multiple missing numbers in [0..n].
+      - Find the duplicate AND the missing number (linked list cycle).
+
+  - slug: sum-of-two-integers
+    title: Sum of Two Integers without using + or -.
+    difficulty: medium
+    frequency: medium
+    tags: [bit-manipulation, full-adder]
+    companies: [amazon, google, microsoft]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/sum-of-two-integers/
+    source_section: "Sum of Two Integers"
+    body: |
+      Given two integers `a` and `b`, return their sum without using
+      the `+` or `-` operators.
+    answer:
+      hint: Sum without carry = XOR; carry = AND shifted left.
+      brief: |
+        Loop while `b != 0`:
+        - `carry = (a & b) << 1` — bits where both have 1 propagate
+          left.
+        - `a = a ^ b` — sum without carry.
+        - `b = carry` — process the carry next iteration.
+        Return `a`.
+
+        Time: O(1) (at most 32 iterations). Space: O(1).
+      deep: |
+        Conceptual mapping to a hardware full-adder: XOR computes the
+        sum bit, AND computes the carry bit, shift propagates the
+        carry to the next column. The loop runs until no carry
+        remains.
+
+        Java handles signed overflow correctly because `int` is 32-bit
+        two's complement and bitwise operators wrap around naturally.
+        Languages without modular signed arithmetic (e.g. Python) need
+        an explicit mask to a 32-bit window plus sign re-interpretation.
+      common_mistakes: |
+        - Using `+` or `-` accidentally in the loop body.
+        - Forgetting that `<<` on a signed int can shift into the sign
+          bit — fine in Java, broken in Python without masking.
+        - Infinite loop when `b` is negative due to incorrect shift
+          (the standard implementation is correct in Java; trust two's
+          complement).
+      related_concepts: [bit-manipulation, full-adder, twos-complement]
+      code_snippets:
+        - language: java
+          caption: Iterative carry propagation
+          code: |
+            public int getSum(int a, int b) {
+              while (b != 0) {
+                int carry = (a & b) << 1;
+                a ^= b;
+                b = carry;
+              }
+              return a;
+            }
+    follow_ups:
+      - "Subtract without using - (use two's complement, a + ~b + 1)."
+      - Multiply without using * (shifts and additions).
+
+  - slug: power-of-two
+    title: Power of Two - constant-time check.
+    difficulty: easy
+    frequency: medium
+    tags: [bit-manipulation, power-of-two]
+    companies: [amazon, microsoft]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/power-of-two/
+    source_section: "Power of Two"
+    body: |
+      Given an integer `n`, return true if it is a power of two,
+      otherwise false. Note that `n` may be negative; powers of two
+      are strictly positive.
+    answer:
+      hint: A power of two has exactly one set bit - `n & (n - 1) == 0`.
+      brief: |
+        Return `n > 0 && (n & (n - 1)) == 0`. The `n > 0` rules out 0
+        and negatives. The AND check verifies exactly one set bit.
+
+        Time: O(1). Space: O(1).
+      deep: |
+        `n & (n - 1)` clears the lowest set bit; if the result is 0,
+        `n` had only one set bit, i.e. is `2^k` for some `k >= 0`.
+
+        Variants:
+        - **Power of 4**: power of 2 AND the set bit is at an even
+          position (`n & 0x55555555 != 0`).
+        - **Power of 3**: no clean bit trick; check
+          `n > 0 && (1162261467 % n == 0)` (where 1162261467 = 3^19,
+          the largest 32-bit power of 3).
+      common_mistakes: |
+        - Forgetting the `n > 0` guard: `0 & -1 == 0` so 0 would
+          incorrectly report true; negatives produce confusing results.
+        - Using `Math.log` and checking integerness — floating-point
+          imprecision.
+      related_concepts: [bit-manipulation, power-of-three, power-of-four]
+      code_snippets:
+        - language: java
+          caption: Single-bit check
+          code: |
+            public boolean isPowerOfTwo(int n) {
+              return n > 0 && (n & (n - 1)) == 0;
+            }
+    follow_ups:
+      - Power of Four (same trick with parity mask).
+      - Largest power of 2 <= n.
+
+  - slug: bitwise-and-numbers-range
+    title: Bitwise AND of Numbers Range [left, right].
+    difficulty: medium
+    frequency: medium
+    tags: [bit-manipulation, common-prefix]
+    companies: [amazon, google]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/bitwise-and-of-numbers-range/
+    source_section: "Bitwise AND of Numbers Range"
+    body: |
+      Given two integers `left` and `right` that represent a range
+      `[left, right]`, return the bitwise AND of all numbers in this
+      range (inclusive).
+    answer:
+      hint: The result is the common binary prefix of left and right.
+      brief: |
+        Right-shift both `left` and `right` together, counting shifts,
+        until they become equal. The common value is their common
+        binary prefix; left-shift it back by the shift count to get
+        the AND.
+
+        Time: O(log right). Space: O(1).
+      deep: |
+        Why the AND collapses to the common prefix: somewhere between
+        `left` and `right`, every bit position below the highest
+        differing bit transitions through 0 (because consecutive
+        integers eventually overflow that bit). AND-ing across the
+        range zeroes out every such bit, leaving only the shared
+        high-order bits.
+
+        Equivalent one-liner using Kernighan: keep doing
+        `right &= right - 1` while `right > left` — each step zeroes
+        the lowest set bit until `right` collapses to the common
+        prefix.
+      common_mistakes: |
+        - Iterating from left to right and AND-ing each value — TLE
+          for large ranges.
+        - Forgetting to re-shift the prefix back to the original
+          position.
+        - Treating left as exclusive.
+      related_concepts: [bit-manipulation, common-prefix, brian-kernighan]
+      code_snippets:
+        - language: java
+          caption: Common-prefix via shifts
+          code: |
+            public int rangeBitwiseAnd(int left, int right) {
+              int shift = 0;
+              while (left != right) {
+                left >>= 1;
+                right >>= 1;
+                shift++;
+              }
+              return left << shift;
+            }
+    follow_ups:
+      - Bitwise OR of all numbers in a range.
+      - Count integers in [l, r] whose popcount equals k.

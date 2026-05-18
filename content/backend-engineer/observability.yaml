@@ -1,0 +1,772 @@
+section: backend-engineer
+topic:
+  slug: observability
+  name: Observability
+  description: Logs, metrics, traces, SLI/SLO/SLA, USE and RED methods, golden signals, OpenTelemetry.
+  sort_order: 80
+
+resources:
+  - title: "Google SRE Book - Monitoring Distributed Systems"
+    url: https://sre.google/sre-book/monitoring-distributed-systems/
+    description: Source of the "four golden signals" framework and white-box / black-box monitoring philosophy.
+  - title: "Google SRE Book - Service Level Objectives"
+    url: https://sre.google/sre-book/service-level-objectives/
+    description: Definitions of SLI, SLO, SLA, error budgets, and how to choose useful indicators.
+  - title: "OpenTelemetry - Observability Primer"
+    url: https://opentelemetry.io/docs/concepts/observability-primer/
+    description: Concepts page for OpenTelemetry covering the three signals and instrumentation model.
+  - title: "Observability (software) - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Observability_(software)
+    description: Canonical encyclopedia summary of the three pillars and observability vs monitoring.
+  - title: "OpenTelemetry - Wikipedia"
+    url: https://en.wikipedia.org/wiki/OpenTelemetry
+    description: Overview of OpenTelemetry as a CNCF observability framework merging OpenTracing and OpenCensus.
+
+questions:
+  - slug: three-pillars
+    title: "Logs, metrics, traces: what is each actually good for?"
+    difficulty: easy
+    frequency: high
+    tags: [observability, pillars, fundamentals]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Observability_(software)
+    source_section: "The Three Pillars of Observability"
+    body: |
+      A junior engineer asks you "isn't logging enough? Why do we also
+      need metrics and tracing?" Lay out what each pillar does and
+      where the others would have answered faster.
+    answer:
+      hint: Metrics for "is it bad", logs for "what happened", traces for "where".
+      brief: |
+        **Metrics** are point-in-time aggregates - counters, gauges,
+        histograms. Pre-defined at deploy time, low cardinality, cheap
+        to store at scale, easy to alert on. They tell you "p99 latency
+        is up 40% in the last 5 minutes." They can't tell you which
+        request was slow.
+
+        **Logs** are timestamped event records, structured or free-form.
+        They give context - "user 42 hit /checkout, payment gateway
+        returned 503." They are expensive at scale because cardinality
+        is unbounded, and a single user action may be split across
+        many log lines from many services.
+
+        **Traces** stitch a single request together across services as
+        a tree of spans, each with timing and attributes. They answer
+        "for slow request X, where exactly did time go?" - which
+        downstream service, which database call, which retry. Logs
+        describe what one process did; traces describe what one
+        request did through every process it touched.
+
+        You need all three. Metrics tell you something's wrong, traces
+        tell you where, logs tell you exactly what.
+      common_mistakes: |
+        - Putting high-cardinality data (user ID, request ID) into
+          metric labels - blows up your time series database.
+        - Logging in tight loops at INFO and discovering your log bill
+          is bigger than compute.
+      related_concepts: [cardinality, structured-logging, span]
+    follow_ups:
+      - When would events / wide-events replace classic logs?
+      - What is a "metric explosion" and how do you avoid it?
+
+  - slug: four-golden-signals
+    title: What are the four golden signals and why those four?
+    difficulty: medium
+    frequency: high
+    tags: [golden-signals, sre, monitoring]
+    source_repo: google-sre-book
+    source_url: https://sre.google/sre-book/monitoring-distributed-systems/
+    source_section: "The Four Golden Signals"
+    body: |
+      You're setting up monitoring for a new HTTP service from scratch.
+      What dashboards and alerts do you build first?
+    answer:
+      hint: Latency, traffic, errors, saturation - per service, per endpoint.
+      brief: |
+        The Google SRE book's four golden signals for a user-facing
+        system are:
+
+        - **Latency** - time to serve a request. Track successful and
+          failed latencies separately; a fast 500 is not a fast
+          response.
+        - **Traffic** - demand on the system (RPS, queries per second,
+          messages per second). Tells you whether a latency spike is
+          load-induced or not.
+        - **Errors** - rate of failing requests (HTTP 5xx, explicit
+          application errors, or wrong-but-200 responses).
+        - **Saturation** - how full the system is (CPU, memory, queue
+          depth, connection pool used). Predicts upcoming latency
+          degradation before users feel it.
+
+        Why those four: they cover the user experience (latency,
+        errors), the workload (traffic), and the resource headroom
+        (saturation). Together they let you answer "is the user
+        affected", "is the cause external load", and "are we about to
+        fall over."
+      tradeoffs: |
+        Golden signals describe the request-facing surface. They don't
+        cover background workers well - that's where USE or RED method
+        comes in.
+      related_concepts: [red-method, use-method, alerting]
+    follow_ups:
+      - Why measure latency for failures separately?
+      - How do you alert on saturation without paging on every spike?
+
+  - slug: red-method
+    title: How does the RED method help for request-driven services?
+    difficulty: medium
+    frequency: medium
+    tags: [red-method, monitoring, microservices]
+    source_repo: google-sre-book
+    source_url: https://sre.google/sre-book/monitoring-distributed-systems/
+    source_section: "The Four Golden Signals"
+    body: |
+      A teammate suggests "RED method" for every microservice. What
+      does that buy you and how is it different from the four golden
+      signals?
+    answer:
+      hint: Rate, Errors, Duration - applied uniformly per service.
+      brief: |
+        RED (Tom Wilkie's distillation, derived from the four golden
+        signals) prescribes three metrics per request-driven service:
+        **Rate** (requests per second), **Errors** (failed requests per
+        second), **Duration** (latency distribution, usually with
+        histograms for p50/p95/p99).
+
+        The contribution is uniformity: every service in a fleet gets
+        the same three metrics with the same names and tags, so a
+        single dashboard works for everything and you can compare
+        services apples-to-apples. It's a subset of the golden signals
+        (drops saturation) tailored for microservices where each
+        service is request-handling.
+
+        Use RED for any service that serves requests (HTTP, gRPC,
+        queue consumers if you treat each message as a request).
+        Saturation still matters - track it separately at the
+        infrastructure layer.
+      related_concepts: [golden-signals, prometheus, histogram]
+    follow_ups:
+      - How do you compute meaningful percentiles across many instances?
+      - Why are averages a trap for latency monitoring?
+
+  - slug: use-method
+    title: When is the USE method (Utilization/Saturation/Errors) the right lens?
+    difficulty: medium
+    frequency: medium
+    tags: [use-method, performance, resources]
+    source_repo: google-sre-book
+    source_url: https://sre.google/sre-book/monitoring-distributed-systems/
+    source_section: "The Four Golden Signals"
+    body: |
+      You've adopted RED for services. A senior engineer says you still
+      need USE method for capacity planning. What is USE, when is it
+      better, and how does it complement RED?
+    answer:
+      hint: Per resource - is it busy, queued, or erroring?
+      brief: |
+        USE (Brendan Gregg) is applied to **every resource** in the
+        system: CPU, memory, disk I/O, network interfaces, file
+        descriptors, database connections, thread pools, etc. For each,
+        track:
+
+        - **Utilization** - fraction of time the resource was busy.
+        - **Saturation** - degree of extra work queued, beyond what the
+          resource can immediately serve.
+        - **Errors** - error events.
+
+        It's resource-oriented; RED is request-oriented. USE tells you
+        "your database connection pool is at 95% utilization with 12
+        threads waiting" - the cause that RED's "duration went up"
+        symptom reflects.
+
+        Together they cover the stack: RED at every service boundary
+        for user-visible behavior, USE at every resource for capacity
+        and bottlenecks. Capacity planning, headroom checks, and
+        bottleneck hunts are USE territory.
+      related_concepts: [red-method, capacity-planning, bottleneck]
+    follow_ups:
+      - Why is saturation a leading indicator and utilization a lagging one?
+      - How do you decide which resources to instrument with USE?
+
+  - slug: sli-slo-sla
+    title: "SLI vs SLO vs SLA: what's the difference and how do they fit together?"
+    difficulty: medium
+    frequency: high
+    tags: [sli, slo, sla, sre]
+    source_repo: google-sre-book
+    source_url: https://sre.google/sre-book/service-level-objectives/
+    source_section: "Service Level Objectives"
+    body: |
+      Your PM says "we'll promise 99.99% availability in the contract."
+      Walk them through SLI, SLO, SLA - what each one is, who owns it,
+      and why "four nines in the SLA" is a strong claim to make.
+    answer:
+      hint: SLI measures, SLO targets, SLA contractually penalizes.
+      brief: |
+        **SLI (Service Level Indicator)** is a specific measurable
+        quantity: "ratio of HTTP requests answered with 2xx/3xx in
+        under 300ms to total valid requests." It's a fact about your
+        system right now, derived from telemetry.
+
+        **SLO (Service Level Objective)** is the target you set for the
+        SLI over a window: "99.9% of requests succeed within 300ms,
+        measured over rolling 30 days." Internal goal; engineering
+        plans and on-call thresholds anchor on it.
+
+        **SLA (Service Level Agreement)** is the external contract
+        with customers, usually looser than the SLO and tied to
+        consequences (credits, refunds) when missed. SLAs are written
+        by legal and sales; SLOs by engineering. You always run your
+        internal SLO tighter than your external SLA so you have buffer.
+
+        The **error budget** is `1 - SLO`. At 99.9% the budget is
+        0.1% of requests; ship features fast until you've spent the
+        budget, then freeze and improve reliability. It turns "should
+        we ship or stabilize?" into a numeric question.
+      common_mistakes: |
+        - Promising "100% uptime" in an SLA - mathematically a
+          guarantee of constant penalties.
+        - Setting an SLO no team can violate (e.g., 95% when you
+          actually run at 99.95%) - useless as a steering signal.
+      related_concepts: [error-budget, availability, percentile]
+    follow_ups:
+      - How does the error budget concept align dev and ops incentives?
+      - Why do most SLOs target the 99th percentile and not the average?
+
+  - slug: distributed-tracing
+    title: How does distributed tracing actually work end to end?
+    difficulty: hard
+    frequency: high
+    tags: [tracing, spans, context-propagation]
+    source_repo: opentelemetry
+    source_url: https://opentelemetry.io/docs/concepts/observability-primer/
+    source_section: "Traces"
+    body: |
+      Explain how a single user click that hits 8 microservices ends up
+      as one connected trace in Jaeger. What is propagated, by whom,
+      and how are spans related?
+    answer:
+      hint: Trace ID + span ID in headers, parent-child via span ID propagation.
+      brief: |
+        A trace is a directed tree of spans. Each span represents one
+        unit of work in one process - an HTTP handler, a database call,
+        a queue publish - with a start time, duration, attributes
+        (key-value tags), and events (timestamped log entries).
+
+        When request A arrives at service S1, the tracing SDK creates
+        a root span with a new **trace ID** and a **span ID**. When S1
+        calls S2 over HTTP, it injects those IDs into headers
+        (typically W3C `traceparent`). S2 extracts them, creates its
+        own span with the same trace ID and a new span ID, and sets
+        its parent to S1's span ID.
+
+        The same propagation happens for gRPC, message queues (in
+        message metadata), database drivers, etc. The collector
+        receives spans asynchronously from every service, joins them
+        on trace ID, and reconstructs the tree.
+
+        Sampling is critical - you can't store every span at scale.
+        Common strategies: head-based (sampling decision at the root,
+        propagated; predictable but blind to interesting tails) and
+        tail-based (collect everything briefly, keep traces that are
+        slow or errored; richer signal at higher cost).
+      common_mistakes: |
+        - Forgetting to propagate context across an async boundary
+          (thread pool, queue) - the trace splits into orphans.
+        - Sampling at 1% then wondering why no error trace is ever
+          captured.
+      related_concepts: [w3c-traceparent, jaeger, sampling, span]
+    follow_ups:
+      - How do tail-based sampling collectors decide what to keep?
+      - What goes wrong with tracing if one service forgets to propagate context?
+
+  - slug: structured-logging
+    title: Why structured logging instead of plain string logs?
+    difficulty: easy
+    frequency: high
+    tags: [structured-logging, json-logs]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Observability_(software)
+    source_section: "Logs"
+    body: |
+      A teammate writes `logger.info(f"user {user_id} did {action} on
+      {resource} took {ms}ms")`. You suggest structured logging instead.
+      Why does it matter operationally?
+    answer:
+      hint: Machine-parseable fields enable filtering, aggregation, and joins.
+      brief: |
+        A free-form log line forces every downstream consumer to regex
+        the message to extract fields. The regex breaks the moment the
+        format changes. Searching is full-text; aggregating ("p99
+        latency by action") is impossible without re-parsing.
+
+        Structured logs emit JSON (or similar) with explicit fields:
+        `{"event":"user_action","user_id":42,"action":"checkout",
+        "resource":"cart","duration_ms":140,"trace_id":"abc"}`. The
+        log pipeline indexes those fields directly. You can filter on
+        `action=checkout`, compute aggregates, and **join with traces
+        and metrics** using the same trace_id/user_id.
+
+        The other big win is correlation: include trace_id and
+        request_id on every log line and you can pivot from "an alert
+        fired" to "the exact log lines for the failing requests" to
+        "the full distributed trace" in one click.
+      common_mistakes: |
+        - Mixing structured and unstructured logs - the ingestion
+          pipeline can't index the unstructured ones.
+        - High-cardinality fields without thinking - logs scale
+          fine, but their indexes don't.
+      related_concepts: [trace-correlation, log-aggregation, json-logs]
+    follow_ups:
+      - How does structured logging interact with PII redaction?
+      - What's the right log level discipline (debug/info/warn/error)?
+
+  - slug: opentelemetry-overview
+    title: What does OpenTelemetry actually provide?
+    difficulty: medium
+    frequency: medium
+    tags: [opentelemetry, otel, instrumentation]
+    source_repo: opentelemetry
+    source_url: https://opentelemetry.io/docs/concepts/observability-primer/
+    source_section: "OpenTelemetry"
+    body: |
+      Your org has a mix of New Relic, Datadog, and homegrown Prometheus.
+      A platform team proposes standardizing on OpenTelemetry. What is
+      OTel and what specifically does it solve?
+    answer:
+      hint: "Vendor-neutral instrumentation - API, SDK, Collector."
+      brief: |
+        OpenTelemetry (OTel) is a CNCF observability framework created
+        by merging OpenTracing and OpenCensus. It defines a
+        vendor-neutral **API** and **SDK** for emitting the three
+        signals (traces, metrics, logs) in every major language, plus
+        the **OpenTelemetry Collector**, a process that receives,
+        processes, and exports telemetry to one or more backends.
+
+        The value proposition: you instrument your code once against
+        the OTel API. The collector then forwards data to whichever
+        backend(s) you want - Jaeger, Tempo, Prometheus, Datadog, New
+        Relic, Honeycomb - and you can swap backends or send to
+        multiple in parallel without touching application code.
+
+        Practically, OTel also ships auto-instrumentation for common
+        libraries (HTTP frameworks, database drivers, queues) so a lot
+        of telemetry appears without manual coding. The W3C
+        `traceparent` standard used for context propagation is itself
+        coordinated through the OTel community.
+      tradeoffs: |
+        OTel's surface is large and still evolving (logs API matured
+        most recently). Adopting it means committing to one
+        instrumentation layer even when its semantics or stability lag
+        a single-vendor SDK.
+      related_concepts: [otel-collector, w3c-traceparent, vendor-neutrality]
+    follow_ups:
+      - What does the OTel Collector buy you over direct exporters?
+      - Why is auto-instrumentation a double-edged sword for performance?
+
+  - slug: cardinality-explosion
+    title: Why does high cardinality kill metrics systems?
+    difficulty: hard
+    frequency: medium
+    tags: [cardinality, prometheus, metrics]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Observability_(software)
+    source_section: "Metrics"
+    body: |
+      A new dashboard adds `user_id` and `request_id` as labels on an
+      existing metric "for easier debugging." Your Prometheus host runs
+      out of memory two days later. Explain what went wrong.
+    answer:
+      hint: Every unique label combination is a separate time series.
+      brief: |
+        Time-series databases like Prometheus store one independent
+        series per unique combination of metric name and label values.
+        A counter `http_requests_total{method=POST, route=/checkout,
+        status=200}` is one series. Adding labels multiplies series:
+        cardinality of `route` times cardinality of `status` times
+        cardinality of every other label.
+
+        Adding `user_id` with millions of values means millions of
+        series per metric, each consuming RAM (indexes, sample
+        buffers). Adding `request_id` (effectively unbounded) means
+        cardinality is unbounded, and the database falls over.
+
+        Metrics are the wrong tool for "let me find this one request."
+        That's what traces and logs are for. Keep metric labels to
+        small, bounded dimensions: HTTP method, route, status code,
+        region, service name. Push high-cardinality context into
+        traces (where each trace is one record) and logs (where each
+        line is one record).
+      common_mistakes: |
+        - Putting customer ID, IP address, UUIDs, or full URLs as
+          metric labels.
+        - Allowing user input to flow into label values - now a
+          single request can create unbounded series.
+      related_concepts: [time-series, prometheus, label-design]
+    follow_ups:
+      - How do exemplars bridge metrics back to specific traces?
+      - When are histograms more useful than summary statistics?
+
+  - slug: alerting-on-symptoms
+    title: Why alert on symptoms (user-visible) instead of causes (resource)?
+    difficulty: medium
+    frequency: medium
+    tags: [alerting, sre, monitoring]
+    source_repo: google-sre-book
+    source_url: https://sre.google/sre-book/monitoring-distributed-systems/
+    source_section: "Symptoms vs. Causes"
+    body: |
+      Your on-call rotation gets paged on "CPU > 80%" three times a
+      night, every night, but users never notice. A senior SRE says
+      you're alerting wrong. What's the principle?
+    answer:
+      hint: Page on user pain, not on every internal anomaly.
+      brief: |
+        The Google SRE book argues for alerting on symptoms - the
+        thing the user actually experiences (high latency, elevated
+        error rate, SLO budget burn) - rather than on causes (CPU,
+        memory, replica lag, queue depth).
+
+        CPU at 80% is fine if users are still being served fast and
+        without errors. Causes are useful as **dashboards** for
+        debugging once a symptom alert fires, but they make terrible
+        pagers because they fire constantly without user impact,
+        training the on-call to ignore alerts. That's alert fatigue,
+        which is itself an SRE failure mode.
+
+        Concrete rule of thumb: page when the SLO error budget is
+        burning fast (e.g., consuming 2% of a 30-day budget in an
+        hour). Notify (Slack, email, ticket) for cause-based
+        anomalies that don't yet hurt users so an engineer can
+        investigate during working hours.
+      common_mistakes: |
+        - Pager on every metric threshold "to be safe" - leads to
+          alert fatigue and missed real incidents.
+        - No pager for slow SLO burn, only for binary outages - the
+          gradual death cases never page anyone.
+      related_concepts: [alert-fatigue, error-budget-burn, multi-window-alert]
+    follow_ups:
+      - How do multi-window, multi-burn-rate alerts work?
+      - Why is "alert on saturation" still useful even if it's a cause?
+
+  - slug: head-vs-tail-sampling
+    title: Head sampling vs tail sampling in distributed tracing - what is the tradeoff?
+    difficulty: hard
+    frequency: medium
+    tags: [tracing, sampling, opentelemetry]
+    source_repo: opentelemetry
+    source_url: https://opentelemetry.io/docs/specs/otel/trace/sdk/
+    source_section: "Sampler - Built-in Samplers"
+    body: |
+      Your tracing bill from 100% sampling is unsustainable. The
+      platform team proposes either head sampling at 1% or
+      deploying a tail-sampling collector. Explain how each works,
+      what gets captured, and what each one misses.
+    answer:
+      hint: Head decides at the root before the trace exists. Tail decides after seeing the whole trace.
+      brief: |
+        **Head sampling** makes the keep/drop decision at the
+        root span, before any work happens. The decision is
+        propagated via the W3C traceparent sampled bit, so every
+        downstream service honors it. Common variant:
+        TraceIdRatioBased(0.01) keeps 1% of traces deterministically
+        by hashing the trace ID.
+
+        Pros: zero buffering, predictable cost, decision is
+        consistent across all services in a trace.
+        Cons: completely blind to interesting tails. The 1% of
+        traces you keep are random - if a request 4 services
+        deep errors out, you have a 1% chance of having the
+        trace.
+
+        **Tail sampling** ships every span to a collector, which
+        buffers all spans of each trace until completion (or
+        timeout), then decides keep/drop based on properties of
+        the whole trace - "keep if any span errored", "keep if
+        total duration > 500 ms", "keep 1% of fast 200s plus
+        100% of slow or errored."
+
+        Pros: rich, targeted signal. You always have the bad
+        traces.
+        Cons: collector has to buffer N seconds of spans for
+        every trace - memory-heavy. You still pay the network
+        cost of every span leaving every service. Decision
+        latency: spans appear minutes late.
+      common_mistakes: |
+        - Head sampling at 0.1% then wondering why you never
+          see error traces.
+        - Tail sampling on a single-replica collector and
+          losing data when it restarts mid-trace.
+      tradeoffs: |
+        Head is simple and cheap; tail is rich and expensive.
+        Many teams run both - head sampling at 10% for the
+        baseline, plus tail sampling that always keeps errors
+        and slow traces.
+      related_concepts: [traceparent, traceidratiobased, parentbased, collector]
+    follow_ups:
+      - How does the OpenTelemetry collector tail processor decide when a trace is "complete"?
+      - Why does tail sampling not actually reduce the network cost from services?
+
+  - slug: alert-fatigue
+    title: Your on-call team is burning out from pages. What is alert fatigue and how do you fix it?
+    difficulty: medium
+    frequency: high
+    tags: [alerting, on-call, sre]
+    source_repo: google-sre-book
+    source_url: https://sre.google/workbook/alerting-on-slos/
+    source_section: "Alerting on SLOs - Burn Rate"
+    body: |
+      Three weeks into a new microservices migration, your team
+      is averaging 14 pages per night. Most resolve on their own
+      before anyone responds. The senior IC says "this is alert
+      fatigue." Explain the failure mode and the fix.
+    answer:
+      hint: Noisy pages train humans to ignore the pager. The fix is fewer, higher-precision alerts tied to user pain.
+      brief: |
+        Alert fatigue is the predictable result of a pager that
+        cries wolf. Every false page lowers the on-call's
+        confidence that the next page is real, slows response,
+        and eventually causes them to ignore or auto-dismiss
+        pages outright. Real incidents get lost in the noise.
+
+        Root causes:
+        - Threshold alerts on causes (CPU, memory, replica lag)
+          that fire frequently without user impact.
+        - Alerts that auto-resolve in 5 minutes - if it does
+          not need a human, it should not page a human.
+        - Alerts with no clear runbook - on-call cannot
+          actually act, so the page is just noise.
+        - Duplicate alerts: 200 pods alert separately for the
+          same upstream issue.
+
+        Fix patterns:
+        - Alert on **symptoms** (SLO burn, user-visible errors)
+          not causes.
+        - **Burn-rate alerts**: page only if the SLO error
+          budget is burning fast enough to exhaust in hours,
+          not weeks. Multi-window multi-burn-rate combines a
+          short-window fast-burn alert with a long-window
+          slow-burn alert.
+        - **Deduplication and grouping** at the alerting layer
+          (Alertmanager routes, severity tiers).
+        - **Strict page criteria**: requires human action, is
+          urgent, and has a runbook. Otherwise it is a ticket
+          or a Slack notification.
+        - Quarterly **alert audits**: which alerts fired, which
+          led to action, which were noise. Delete the bottom
+          quartile.
+      common_mistakes: |
+        - Tuning thresholds higher to silence the page without
+          fixing why it fires. The next outage is the one you
+          tuned above the threshold.
+        - Adding a "snooze for 1 hour" UI and considering the
+          problem solved.
+        - Sending all alerts at sev1 because "everything is
+          important."
+      tradeoffs: |
+        Fewer alerts means accepting some signals you would have
+        caught before. That is correct - the signal you missed
+        was probably also missed by an ignored page.
+      related_concepts: [burn-rate-alert, multi-window-alert, runbook, sev-tier]
+    follow_ups:
+      - How does a multi-window multi-burn-rate alert reduce false positives compared to a single threshold?
+      - Why is "auto-resolves before anyone looks" itself a signal that the alert is wrong?
+
+  - slug: push-vs-pull-monitoring
+    title: Push vs pull monitoring - Prometheus pulls, Datadog pushes. What is the tradeoff?
+    difficulty: medium
+    frequency: medium
+    tags: [monitoring, prometheus, push-pull]
+    source_repo: prometheus
+    source_url: https://prometheus.io/docs/introduction/comparison/
+    source_section: "Push vs Pull"
+    body: |
+      Your team is choosing between Prometheus (pull) and a SaaS
+      agent (push) for a new microservices stack. Explain how
+      each model works and where each one wins or breaks.
+    answer:
+      hint: Pull = central scraper polls targets. Push = each target sends metrics out. Each fails differently.
+      brief: |
+        **Pull (Prometheus)**: a central server discovers
+        targets via service discovery (Kubernetes API, Consul,
+        static config), then HTTP-scrapes a /metrics endpoint on
+        each at a fixed interval (15s typical). The target only
+        exposes a counter snapshot; the server records the delta.
+
+        Pros:
+        - Failed scrape itself is a signal ("target is down").
+        - Central control of scrape rate, target selection.
+        - Targets are stateless wrt the monitoring system.
+        - Easy to test - curl the /metrics endpoint.
+
+        Cons:
+        - Server must reach every target on the network. Hard
+          across NAT, firewalls, ephemeral functions, mobile.
+        - Short-lived jobs (cron, batch) end before scrape;
+          need a Pushgateway intermediary.
+        - Scraper is a single point that must scale with target
+          count.
+
+        **Push (StatsD, Datadog, OpenTelemetry push)**: each
+        process emits metrics to an agent or remote endpoint at
+        emission time or on a flush interval.
+
+        Pros:
+        - Works behind NAT, in serverless, in ephemeral jobs.
+        - No discovery needed - if the process can dial the
+          endpoint, it works.
+        - Backpressure-aware: the sender can buffer/drop on
+          its own.
+
+        Cons:
+        - "Target not pushing" is ambiguous - dead? unhealthy?
+          network blip? Loss of signal is harder to alarm on.
+        - High-cardinality footguns: a single misbehaving sender
+          can flood the backend.
+        - Authentication of senders is on you.
+      common_mistakes: |
+        - Forcing serverless functions into a pull model and
+          inventing brittle workarounds.
+        - Choosing push and forgetting that "no metric arrived"
+          could mean the metric is fine and the network broke.
+      tradeoffs: |
+        Pull suits long-lived services on a discoverable
+        network. Push suits ephemeral or unreachable workloads.
+        Many real stacks use both - Prometheus pull for the
+        steady cluster, push (Pushgateway, OTel collector) for
+        the tail.
+      related_concepts: [pushgateway, service-discovery, scrape-interval, statsd]
+    follow_ups:
+      - Why is "scrape failed" itself a useful signal that push-based systems struggle to replicate?
+      - How does the Prometheus Pushgateway fit short-lived jobs into a pull-based system?
+
+  - slug: log-retention-costs
+    title: Why are log retention costs the silent budget killer of observability?
+    difficulty: medium
+    frequency: medium
+    tags: [logging, cost, retention]
+    source_repo: opentelemetry
+    source_url: https://opentelemetry.io/docs/concepts/observability-primer/
+    source_section: "Logs - Volume and Retention"
+    body: |
+      Your CTO walks in: "Why is our logging bill larger than our
+      compute bill?" Explain why logs blow up cost faster than
+      metrics or traces and what levers actually reduce it.
+    answer:
+      hint: Logs scale with traffic and have unbounded cardinality. Storage and indexing both cost.
+      brief: |
+        Where the cost comes from:
+
+        1. **Volume scales with traffic, not service count**.
+           A 10x RPS service produces 10x more logs. Add
+           verbose levels (debug, trace) and it is 50x.
+        2. **Indexing is expensive**. Log backends (Splunk,
+           Elastic, Datadog) index every field for search. A
+           structured log with 30 fields means 30 indexed
+           columns per line.
+        3. **Retention is a multiplier**. 30-day retention is
+           4x more storage than 7-day, often at the same
+           cost per GB.
+        4. **High cardinality from request IDs, user IDs, URLs**
+           bloats indexes more than payload bytes.
+        5. **Replication and ingestion fees** in SaaS - many
+           vendors charge per GB ingested in addition to
+           stored.
+
+        Levers that actually work:
+
+        - **Sampling at source**: drop debug/info logs from
+          high-RPS hot paths, keep them on errors. 90% volume
+          reduction common.
+        - **Tiered retention**: hot tier (last 7 days, fully
+          indexed) + cold tier (90 days, S3, queryable
+          slowly). 5-10x cheaper.
+        - **Drop noisy fields**: do not index fields nobody
+          queries. Keep them in the payload, exclude from
+          index.
+        - **Move debugging detail to traces**: traces are
+          sampled; logs typically are not. Wide-event tracing
+          replaces a lot of structured logging.
+        - **Compression and ingestion at the agent**: gzip
+          before send, batch.
+        - **Aggressive log-level discipline**: INFO is for
+          things ops genuinely cares about, not every method
+          entry.
+      common_mistakes: |
+        - "Log everything just in case." The bill arrives
+          later and the data is too noisy to query.
+        - Indexing the request body. Once.
+        - Counting only storage cost and missing ingestion +
+          query + indexing fees.
+      tradeoffs: |
+        Cheaper logging means less retroactive debugging power.
+        The right balance is symptom-aware: sample low, sample
+        more on error, keep traces for the "where" detail.
+      related_concepts: [sampling, tiered-storage, wide-events, log-levels]
+    follow_ups:
+      - How does moving high-cardinality context from logs into traces lower cost?
+      - What is the difference between ingestion cost and storage cost in modern logging SaaS?
+
+  - slug: probabilistic-vs-deterministic-sampling
+    title: Probabilistic vs deterministic sampling in tracing - what is the difference?
+    difficulty: hard
+    frequency: medium
+    tags: [tracing, sampling, opentelemetry]
+    source_repo: opentelemetry
+    source_url: https://opentelemetry.io/docs/specs/otel/trace/sdk/
+    source_section: "Built-in Samplers - TraceIdRatioBased"
+    body: |
+      Your platform team configures "1% sampling" for traces. A
+      junior asks: "do we flip a coin per trace, or is it based
+      on the trace ID?" Explain probabilistic vs deterministic
+      sampling and why the distinction matters for distributed
+      systems.
+    answer:
+      hint: Probabilistic = random coin flip, decisions can disagree across services. Deterministic = hash of trace ID, every service agrees.
+      brief: |
+        **Probabilistic sampling**: at each sampling point, flip
+        a biased coin (e.g., random.nextDouble() < 0.01). Easy
+        to implement but in a distributed system every service
+        flips its own coin. If service A keeps and service B
+        drops, you get a partial trace - the worst of both
+        worlds.
+
+        **Deterministic sampling** (a.k.a. consistent
+        probabilistic sampling): the decision is a pure function
+        of the trace ID. OpenTelemetry's TraceIdRatioBased
+        hashes the trace ID and compares to a threshold:
+        `keep if (hash(traceId) / MAX) < ratio`. Every service
+        seeing the same trace ID computes the same answer with
+        no coordination. You get whole traces or no traces, never
+        half-traces.
+
+        Practical implication: you almost always want
+        deterministic sampling for distributed tracing.
+        Probabilistic is fine when there is only one process
+        making the decision (e.g., logs at a single service).
+
+        **ParentBased** wraps another sampler and respects the
+        upstream decision when the incoming traceparent has a
+        sample bit. This is what most production setups use:
+        ParentBased(TraceIdRatioBased(0.01)) means "if the
+        root already decided, honor it; otherwise hash and
+        decide."
+      common_mistakes: |
+        - Configuring different sample rates per service and
+          getting incoherent traces.
+        - Using probabilistic at every hop and being puzzled
+          why half your traces are missing children.
+        - Forgetting that head sampling = ratio chosen at the
+          root; downstream services should honor the parent.
+      tradeoffs: |
+        Deterministic sampling guarantees coherent traces but
+        the sample is not statistically independent across
+        traces - if a particular trace ID hashes into the keep
+        bucket, every span of it is kept. For statistical
+        analysis of trace populations that is fine; for "did I
+        see at least one example of error class X" it is
+        slightly biased.
+      related_concepts: [traceidratiobased, parentbased, traceparent, head-sampling]
+    follow_ups:
+      - Why does deterministic sampling require all services to use the same hash function?
+      - How does ParentBased combine with TraceIdRatioBased in a typical OpenTelemetry SDK config?

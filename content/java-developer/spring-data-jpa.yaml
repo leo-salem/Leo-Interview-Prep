@@ -1,0 +1,592 @@
+section: java-developer
+topic:
+  slug: spring-data-jpa
+  name: Spring Data JPA and Hibernate
+  description: Entities, repositories, transactions, fetch strategies, N+1, caching, locking.
+  sort_order: 95
+
+resources:
+  - title: "Spring Data JPA Reference"
+    url: https://docs.spring.io/spring-data/jpa/reference/jpa.html
+    description: Official Spring Data JPA reference for repositories, queries, EntityGraph, locking.
+  - title: "Jakarta Persistence (Wikipedia)"
+    url: https://en.wikipedia.org/wiki/Jakarta_Persistence
+    description: JPA specification overview - entities, JPQL, the API.
+  - title: "Hibernate (framework) (Wikipedia)"
+    url: https://en.wikipedia.org/wiki/Hibernate_(framework)
+    description: Hibernate ORM overview - Session, HQL, lazy loading.
+  - title: "Spring Framework (Wikipedia)"
+    url: https://en.wikipedia.org/wiki/Spring_Framework
+    description: Spring data access and transaction management.
+
+questions:
+  - slug: entity-and-repository-basics
+    title: What does `@Entity` mean, and what does extending `JpaRepository` give you?
+    difficulty: easy
+    frequency: high
+    tags: [entity, repository, jpa-basics]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Jakarta_Persistence
+    source_section: "Core Concepts; @Entity Annotation"
+    body: |
+      You annotate a POJO with `@Entity` and write an interface
+      `interface UserRepo extends JpaRepository<User, Long>`. Spring
+      gives you CRUD for free without any implementation. How?
+    answer:
+      hint: JPA marks a class as persistent; Spring Data generates the repo impl at runtime.
+      brief: |
+        `@Entity` (from `jakarta.persistence`) declares that the class
+        is a persistent entity - its instances are mapped to rows in a
+        relational table. Combined with `@Id`, `@Column`, `@OneToMany`
+        etc., it tells the JPA provider (typically Hibernate) how to
+        load and store instances.
+
+        `JpaRepository<T, ID>` is a Spring Data interface that extends
+        `PagingAndSortingRepository` and `CrudRepository`. At
+        application startup, Spring Data scans your repository
+        interfaces and **generates proxy implementations at runtime**
+        that delegate to the EntityManager. You get `save`, `findById`,
+        `findAll`, `delete`, paging, sorting, and **derived queries**
+        (method names like `findByEmail` are parsed into JPQL).
+
+        For custom queries, add `@Query("...")` with JPQL or native
+        SQL, or extend with a custom fragment interface and
+        implementation.
+      related_concepts: [entity-manager, repository-proxy, derived-queries]
+      code_snippets:
+        - language: java
+          caption: Minimal entity + repository
+          code: |
+            @Entity
+            class User {
+              @Id @GeneratedValue Long id;
+              String email;
+              // getters, constructors...
+            }
+
+            interface UserRepo extends JpaRepository<User, Long> {
+              Optional<User> findByEmail(String email);
+              @Query("select u from User u where u.active = true")
+              List<User> findActive();
+            }
+    follow_ups:
+      - How does Spring Data parse a derived query method name?
+      - When do you need `@Modifying` on a `@Query`?
+
+  - slug: transactional-propagation
+    title: Explain `@Transactional` propagation - what do REQUIRED, REQUIRES_NEW, NESTED mean?
+    difficulty: hard
+    frequency: high
+    tags: [transactional, propagation, spring]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Spring_Framework
+    source_section: "Transaction Management"
+    body: |
+      Method A is `@Transactional` and calls method B which is also
+      `@Transactional(REQUIRES_NEW)`. What happens on failure of B?
+      Does A roll back?
+    answer:
+      hint: REQUIRED joins; REQUIRES_NEW suspends; NESTED uses savepoints.
+      brief: |
+        Propagation controls how a `@Transactional` method interacts
+        with an existing transaction:
+
+        - **REQUIRED** (default) - join the caller's transaction, or
+          start one if none. Most common.
+        - **REQUIRES_NEW** - suspend any existing transaction, start a
+          fresh independent one. Commits/rollbacks of the inner do not
+          affect the outer. Used for audit logs you want to persist
+          even if the caller fails.
+        - **NESTED** - use a JDBC savepoint inside the outer
+          transaction. Inner rollback rolls back to the savepoint;
+          outer can still commit. Not supported by JPA on all providers.
+        - **SUPPORTS** - join if present, else run non-transactionally.
+        - **NOT_SUPPORTED** - suspend if present, run without a tx.
+        - **MANDATORY** - require an existing tx, else fail.
+        - **NEVER** - fail if a tx is present.
+
+        Critical gotcha: Spring's `@Transactional` is implemented via
+        AOP proxy. **Self-invocation** (`this.b()` from within `a()`)
+        bypasses the proxy - the propagation is ignored. Inject a self
+        reference or split into two beans.
+      common_mistakes: |
+        - Calling `@Transactional` method from another method in the
+          same bean - proxy not applied.
+        - Marking checked exceptions thrown from inside - by default
+          only RuntimeExceptions trigger rollback. Use
+          `rollbackFor = Exception.class`.
+        - REQUIRES_NEW everywhere "for safety" - acquires a second DB
+          connection per call; you can deadlock or exhaust the pool.
+      related_concepts: [aop-proxy, self-invocation, savepoint]
+      code_snippets:
+        - language: java
+          caption: Self-invocation pitfall
+          code: |
+            @Service
+            class Svc {
+              @Transactional
+              public void a() {
+                b(); // calls THIS.b - proxy bypassed, no new tx
+              }
+              @Transactional(propagation = REQUIRES_NEW)
+              public void b() { ... }
+            }
+    follow_ups:
+      - How do you actually get REQUIRES_NEW to apply when calling within the same class?
+      - Why does rollback default only to unchecked exceptions?
+
+  - slug: lazy-vs-eager-loading
+    title: Lazy vs eager loading - what's the right default and why?
+    difficulty: medium
+    frequency: high
+    tags: [lazy-loading, eager-loading, fetch-type]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Hibernate_(framework)
+    source_section: "Features - Lazy loading"
+    body: |
+      `@ManyToOne` defaults to EAGER. `@OneToMany` defaults to LAZY.
+      Both defaults can hurt - which way?
+    answer:
+      hint: Lazy by default everywhere; explicit fetching at the query site.
+      brief: |
+        - **Lazy** - the association is replaced with a proxy; the
+          collection or related entity loads on first access. Saves
+          memory and avoids unnecessary joins.
+        - **Eager** - the association is loaded with the parent in the
+          initial query. Convenient but expensive: every `findById`
+          drags in the whole graph.
+
+        JPA defaults:
+        - `@ManyToOne` and `@OneToOne` -> EAGER (often wrong; one-by-one
+          ownership rarely means "always load with parent").
+        - `@OneToMany` and `@ManyToMany` -> LAZY (sensible).
+
+        Best practice: mark **everything LAZY** and fetch what you need
+        at the query level via `JOIN FETCH` or `@EntityGraph`. Eager
+        associations spread surprises across the codebase - a tiny
+        `findById` ends up firing a hundred queries.
+
+        Pitfall of lazy: `LazyInitializationException` if you access
+        the proxy after the session/transaction closes - typically in
+        a controller serializing the entity to JSON. Solutions: fetch
+        eagerly at query time, use DTO projections, or open-in-view
+        (controversial).
+      common_mistakes: |
+        - Leaving `@ManyToOne` at default EAGER and being surprised by
+          N+1 or huge result sets.
+        - Solving LazyInitializationException with
+          `spring.jpa.open-in-view=true` - hides queries, lets them
+          run in serialization phase.
+      related_concepts: [n-plus-1, entity-graph, dto-projection]
+      code_snippets:
+        - language: java
+          caption: Lazy everywhere, fetch at query
+          code: |
+            @Entity
+            class Order {
+              @ManyToOne(fetch = FetchType.LAZY) Customer customer;
+              @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
+              List<LineItem> items;
+            }
+
+            interface OrderRepo extends JpaRepository<Order, Long> {
+              @Query("select o from Order o " +
+                     "join fetch o.customer " +
+                     "join fetch o.items " +
+                     "where o.id = :id")
+              Optional<Order> findFullById(@Param("id") Long id);
+            }
+    follow_ups:
+      - Why is open-in-view considered an anti-pattern?
+      - What's the difference between JOIN and JOIN FETCH?
+
+  - slug: n-plus-1-problem
+    title: What is the N+1 query problem and how do you fix it?
+    difficulty: hard
+    frequency: high
+    tags: [n-plus-1, performance, lazy-loading]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Hibernate_(framework)
+    source_section: "Features - Lazy loading"
+    body: |
+      You load 100 Orders and iterate over them accessing
+      `order.getCustomer()`. The log shows 101 SQL queries.
+    answer:
+      hint: 1 query for the list, N queries (one per row) for lazy associations.
+      brief: |
+        **N+1** happens when you fetch a list of N parents (1 query),
+        then for each parent access a lazy association that triggers
+        its own query (N more queries). Total: N+1, all sequential. It
+        is the most common JPA performance bug.
+
+        Fixes:
+        - **JOIN FETCH in JPQL** - explicitly fetch the association in
+          the same query: `select o from Order o join fetch o.customer`.
+        - **@EntityGraph on the repository method** - declarative:
+          `@EntityGraph(attributePaths = {"customer", "items"})`.
+        - **Batch fetching** - Hibernate `@BatchSize(size = 50)` or
+          `hibernate.default_batch_fetch_size` - groups lazy loads
+          into IN-clause batches: 1 + ceil(N/50) queries instead of
+          1+N.
+        - **Subselect fetching** - `@Fetch(SubSelect)` - one extra
+          query that re-runs the parent query as a subquery.
+        - **DTO projection** - select only the columns you need into a
+          constructor expression or a Spring Data projection
+          interface; bypasses the entity graph entirely.
+
+        Cartesian explosion warning: `JOIN FETCH` on multiple
+        collections multiplies rows. Use one collection per query or
+        switch to `@EntityGraph` + Hibernate's distinct-pass-through
+        hint.
+      common_mistakes: |
+        - Detecting N+1 only in production - enable
+          `hibernate.generate_statistics` or use a tool like Hypersistence
+          Optimizer/datasource-proxy in tests.
+        - Adding `@Fetch(EAGER)` to fix N+1 - moves the problem; every
+          query now pays the cost.
+        - JOIN FETCH on two collections in one query - row explosion.
+      related_concepts: [join-fetch, entity-graph, batch-fetching, dto]
+      code_snippets:
+        - language: java
+          caption: EntityGraph and JOIN FETCH
+          code: |
+            interface OrderRepo extends JpaRepository<Order, Long> {
+
+              @EntityGraph(attributePaths = {"customer", "items"})
+              List<Order> findByStatus(Status s);
+
+              @Query("select distinct o from Order o " +
+                     "left join fetch o.items where o.status = :s")
+              List<Order> findWithItems(@Param("s") Status s);
+            }
+    follow_ups:
+      - How does `@BatchSize` actually generate the SQL?
+      - When is a DTO projection clearly better than EntityGraph?
+
+  - slug: persistence-context-and-dirty-checking
+    title: What is the persistence context and how does dirty checking work?
+    difficulty: medium
+    frequency: high
+    tags: [persistence-context, dirty-checking, first-level-cache]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Hibernate_(framework)
+    source_section: "Session & Persistence Context"
+    body: |
+      You load an entity, modify a field, and don't call `save`. On
+      commit, the change is written. Magic? No - it's dirty checking.
+    answer:
+      hint: The session tracks entity state; on flush it diffs and emits UPDATEs.
+      brief: |
+        The **persistence context** (Hibernate Session, JPA
+        EntityManager) is a per-transaction first-level cache of
+        managed entity instances. Inside one persistence context, an
+        entity loaded by ID is **unique** - you get the same Java
+        reference every time.
+
+        **Dirty checking**: when Hibernate loads an entity, it
+        snapshots its state. At **flush time** (commit, JPQL query
+        execution, or explicit `flush()`), it compares each managed
+        entity against its snapshot and issues UPDATE statements for
+        any changed fields. You don't need `save` for modifications -
+        just mutate the managed entity inside an active transaction.
+
+        Entity states:
+        - **Transient** - just `new`-ed, not in the context.
+        - **Managed** (persistent) - in the context; changes tracked.
+        - **Detached** - was managed, context closed; changes not
+          tracked until reattached via `merge`.
+        - **Removed** - marked for deletion at flush.
+
+        First-level cache is **mandatory and free** - one per
+        transaction. Don't confuse it with the optional second-level
+        cache (cross-transaction, opt-in).
+      common_mistakes: |
+        - Calling `save()` on a managed entity expecting it to
+          "register" the change - it's a no-op (already managed).
+        - Modifying a detached entity and expecting persistence -
+          re-attach with `merge` first.
+        - Memory bloat in long transactions - persistence context
+          grows; periodic `flush()` + `clear()` is needed for batch.
+      related_concepts: [first-level-cache, flush, merge, entity-states]
+    follow_ups:
+      - When does an implicit flush happen?
+      - What's the difference between merge and persist?
+
+  - slug: first-vs-second-level-cache
+    title: First-level vs second-level cache - what's the difference?
+    difficulty: medium
+    frequency: medium
+    tags: [cache, first-level, second-level, hibernate]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Hibernate_(framework)
+    source_section: "Features"
+    body: |
+      Hibernate has two caches. They serve different purposes and have
+      very different correctness implications.
+    answer:
+      hint: L1 is per-session, mandatory. L2 is per-SessionFactory, opt-in.
+      brief: |
+        **First-level (L1) cache** - the persistence context itself.
+        Scoped to a single Session/EntityManager (typically one
+        transaction). Always on. Guarantees object identity within the
+        transaction. Cleared when the session closes.
+
+        **Second-level (L2) cache** - shared across sessions for the
+        whole `SessionFactory` (application-wide). Opt-in per entity
+        via `@Cache(usage = ...)`. Stores entity data (not
+        Hibernate-managed instances) by ID. Backed by a provider
+        (Ehcache, Caffeine, Infinispan, Hazelcast).
+
+        L2 sub-caches:
+        - **Entity cache** - by primary key.
+        - **Collection cache** - cached collection IDs (opt-in
+          separately).
+        - **Query cache** - results of identical queries (use
+          sparingly; invalidation is hard).
+
+        Cache concurrency strategies:
+        - `READ_ONLY` - immutable data.
+        - `NONSTRICT_READ_WRITE` - stale reads OK.
+        - `READ_WRITE` - soft locks, consistent within a node.
+        - `TRANSACTIONAL` - JTA-backed, strongest, slowest.
+
+        L2 is dangerous in a multi-app or multi-node setup without
+        distributed invalidation - changes by other writers leave L2
+        stale. Many teams skip L2 and rely on a dedicated cache layer
+        (Redis) at the service layer instead.
+      tradeoffs: |
+        L2 hits avoid SQL, but invalidation correctness and clustered
+        coherence are non-trivial. Often a separate Redis cache at the
+        service layer is simpler.
+      related_concepts: [query-cache, ehcache, caffeine, cache-coherence]
+    follow_ups:
+      - Why is query cache often a footgun?
+      - How do you invalidate L2 from another node?
+
+  - slug: optimistic-locking
+    title: How does `@Version` optimistic locking work?
+    difficulty: medium
+    frequency: high
+    tags: [optimistic-locking, version, concurrency]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Jakarta_Persistence
+    source_section: "Core Concepts"
+    body: |
+      Two users open the same record, both edit, both save. Without
+      locking, the second save silently overwrites the first - the
+      lost-update anomaly.
+    answer:
+      hint: A version column on every UPDATE; mismatch -> OptimisticLockException.
+      brief: |
+        A field annotated `@Version` (typically a `long` or
+        `Timestamp`) is automatically incremented on every UPDATE.
+        Hibernate adds `AND version = ?` to the WHERE clause of every
+        update. If another transaction updated the row between your
+        read and write, the version no longer matches, the UPDATE
+        affects zero rows, and Hibernate throws
+        `OptimisticLockException` (or its Spring equivalent
+        `ObjectOptimisticLockingFailureException`).
+
+        Optimistic = no DB lock held during user think-time, only the
+        version check at commit. Cheap and scalable when conflicts are
+        rare.
+
+        Recovery patterns:
+        - Catch and prompt the user to reload and reapply changes
+          ("the record was changed by someone else").
+        - Automatic retry with re-read (only safe for idempotent
+          updates).
+
+        Optimistic locking checks at the row level. For "first writer
+        wins on any field" semantics within a long conversation,
+        consider explicit detached-version checks or aggregate-level
+        version columns.
+      common_mistakes: |
+        - Catching OptimisticLockException and swallowing it - data
+          loss returns.
+        - Mutating @Version manually - undefined.
+        - Forgetting that a successful merge increments the version,
+          so a subsequent merge in the same conversation must re-read.
+      related_concepts: [lost-update, pessimistic-locking, idempotency]
+      code_snippets:
+        - language: java
+          caption: Version field
+          code: |
+            @Entity
+            class Account {
+              @Id Long id;
+              BigDecimal balance;
+              @Version long version;
+            }
+            // UPDATE account SET balance=?, version=version+1
+            // WHERE id=? AND version=?
+    follow_ups:
+      - When should you use a timestamp version vs a long?
+      - What HTTP status code typically maps to OptimisticLockException?
+
+  - slug: pessimistic-locking
+    title: When do you need pessimistic locking and how does it work?
+    difficulty: hard
+    frequency: medium
+    tags: [pessimistic-locking, lock-mode, concurrency]
+    source_repo: spring-data
+    source_url: https://docs.spring.io/spring-data/jpa/reference/jpa.html
+    source_section: "Locking"
+    body: |
+      Optimistic locking is cheap but punts conflicts to the user.
+      Sometimes you need to actually prevent concurrent access at the
+      DB level.
+    answer:
+      hint: SELECT ... FOR UPDATE; lock held for the transaction.
+      brief: |
+        **Pessimistic locking** acquires a database row lock during the
+        SELECT, preventing other transactions from reading (PESSIMISTIC_READ)
+        or writing (PESSIMISTIC_WRITE) the row until the holder
+        commits or rolls back. Implementation typically uses
+        `SELECT ... FOR UPDATE`.
+
+        JPA `LockModeType`:
+        - **PESSIMISTIC_READ** - shared lock; others can read, not
+          write.
+        - **PESSIMISTIC_WRITE** - exclusive lock; others can't read or
+          write.
+        - **PESSIMISTIC_FORCE_INCREMENT** - exclusive + bumps
+          @Version.
+
+        Use when:
+        - The conflict rate is high - retry storms with optimistic
+          would hammer the DB.
+        - The critical section is short (no user think-time).
+        - You're implementing a queue, counter, or sequence at the row
+          level.
+
+        Risks:
+        - **Deadlock** - two transactions lock the same rows in
+          different orders. Always lock in a consistent order; set a
+          lock timeout.
+        - **Throughput** - other transactions wait, latency rises.
+        - **Long transactions** - never hold a pessimistic lock across
+          user input.
+      tradeoffs: |
+        Optimistic: cheap, scales, but punts to the user. Pessimistic:
+        serializes contention safely but reduces throughput and risks
+        deadlocks. Pick by conflict rate and section length.
+      related_concepts: [select-for-update, deadlock, lock-timeout]
+      code_snippets:
+        - language: java
+          caption: PESSIMISTIC_WRITE in Spring Data
+          code: |
+            interface AccountRepo extends JpaRepository<Account, Long> {
+              @Lock(LockModeType.PESSIMISTIC_WRITE)
+              @QueryHints(@QueryHint(name = "jakarta.persistence.lock.timeout", value = "3000"))
+              Optional<Account> findById(Long id);
+            }
+    follow_ups:
+      - How do you avoid deadlocks with multiple locks?
+      - When would PESSIMISTIC_READ vs PESSIMISTIC_WRITE differ on Postgres vs Oracle?
+
+  - slug: jpql-vs-native-vs-criteria
+    title: JPQL vs native SQL vs Criteria API - when to use which?
+    difficulty: medium
+    frequency: medium
+    tags: [jpql, native-query, criteria]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Jakarta_Persistence
+    source_section: "Query Language"
+    body: |
+      Spring Data lets you write `@Query("...")` in JPQL or native SQL,
+      build queries with the Criteria API, or use Specifications. Each
+      has a niche.
+    answer:
+      hint: JPQL for typed entity queries, native for vendor features, Criteria for dynamic.
+      brief: |
+        - **JPQL** (Jakarta Persistence Query Language) - SQL-like
+          syntax that operates on entities and their fields, not
+          tables and columns. Portable across databases. Type-checked
+          at parse time. The default choice.
+        - **Native SQL** - real SQL strings; bypass JPQL. Use for
+          vendor-specific features (window functions, CTEs, JSON
+          operators) or hand-tuned queries. Must map columns back to
+          entities or DTOs.
+        - **Criteria API** - programmatic, type-safe query builder
+          using metamodel classes. Verbose but ideal for **dynamic
+          queries** where the WHERE clause depends on optional filters.
+        - **Spring Data Specifications** - thin wrapper over Criteria
+          that composes nicely; good for dynamic search endpoints.
+        - **QueryDSL** - third-party fluent type-safe query DSL; many
+          teams prefer it over Criteria.
+
+        Modern Spring Data also supports **interface and class
+        projections** for narrow result types (return only the fields
+        you need) and **Query by Example** for simple equality filters
+        from a probe entity.
+      related_concepts: [criteria-api, specification, querydsl, projections]
+      code_snippets:
+        - language: java
+          caption: Three flavors
+          code: |
+            // JPQL
+            @Query("select o from Order o where o.status = :s")
+            List<Order> findByStatus(@Param("s") Status s);
+
+            // Native
+            @Query(value = "select * from orders where created_at >= now() - interval '7 days'",
+                   nativeQuery = true)
+            List<Order> findRecent();
+
+            // Criteria (sketch)
+            CriteriaBuilder cb = em.getCriteriaBuilder();
+            CriteriaQuery<Order> cq = cb.createQuery(Order.class);
+            Root<Order> root = cq.from(Order.class);
+            cq.where(cb.equal(root.get("status"), Status.PAID));
+    follow_ups:
+      - How do you map a native query result to a DTO?
+      - When does Criteria beat JPQL?
+
+  - slug: open-session-in-view
+    title: What is OSIV (Open Session In View) and why is it controversial?
+    difficulty: hard
+    frequency: medium
+    tags: [osiv, lazy-loading, anti-pattern]
+    source_repo: spring-data
+    source_url: https://docs.spring.io/spring-data/jpa/reference/jpa.html
+    source_section: "Transactions"
+    body: |
+      Spring Boot enables `spring.jpa.open-in-view=true` by default.
+      Most experienced JPA devs immediately turn it off.
+    answer:
+      hint: Keeps the Hibernate session open for the whole HTTP request, hiding lazy loads.
+      brief: |
+        **OSIV** keeps the Hibernate session (persistence context)
+        open from the start of an HTTP request through view rendering.
+        Lazy associations accessed during JSON serialization or
+        template rendering still find an open session and don't throw
+        `LazyInitializationException`.
+
+        Why it's enabled by default: it makes Boot apps "just work"
+        for newcomers and demos.
+
+        Why teams disable it:
+        - **Hidden N+1** - lazy loads fire in the serialization phase
+          where you can't see them; SQL runs outside any explicit
+          service-layer transaction.
+        - **Connection held longer** - the DB connection is bound to
+          the request for its full lifetime (a per-request thread holds
+          one connection from the pool), reducing pool effective
+          capacity.
+        - **No transaction = no rollback** - SELECTs in the rendering
+          phase aren't in a managed transaction.
+        - **Hides bad design** - if your controller needs lazy data,
+          your service should have fetched it.
+
+        Disable with `spring.jpa.open-in-view=false`. Force the design
+        to fetch what the controller needs via DTO projections or
+        explicit JOIN FETCH/EntityGraph.
+      tradeoffs: |
+        OSIV is convenient at small scale, dangerous at scale.
+        Explicit DTOs are more code but make queries visible and
+        bounded.
+      related_concepts: [lazy-initialization-exception, dto-projection, n-plus-1]
+    follow_ups:
+      - How do DTO projections help here?
+      - What's the difference between OSIV and Open Entity Manager In View?

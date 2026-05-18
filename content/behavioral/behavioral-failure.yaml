@@ -1,0 +1,1044 @@
+section: behavioral
+topic:
+  slug: behavioral-failure
+  name: Behavioral - Failure & Mistakes
+  description: Behavioral prompts about failure, regret, missed commitments, and mistakes. Each question includes STAR scaffolds, model answers, common mistakes, and follow-up pressure questions.
+  sort_order: 35
+
+questions:
+  - slug: project-that-failed
+    title: Tell me about a project that failed.
+    difficulty: medium
+    frequency: high
+    tags: [failure, learning, accountability, ownership]
+    companies: [amazon, meta, google, stripe]
+    source_repo: amazon-lp
+    source_url: https://www.amazon.jobs/content/en/our-workplace/leadership-principles
+    source_section: "Amazon Leadership Principles - Ownership, Learn and Be Curious"
+    body: |
+      The classic. The worst answer is "I've never had one
+      fail". The interviewer wants honest self-assessment and
+      evidence of learning.
+    answer:
+      hint: STAR. Pick a real failure where YOU contributed. Name your specific contribution. Show what you do differently now.
+      brief: |
+        Situation: I led an internal tool to give product
+        managers a self-serve way to launch A/B experiments
+        without engineering involvement. Pitched it as
+        saving ~2 engineer-days per experiment.
+
+        Task: I scoped, designed, and shipped it over four
+        months as the primary engineer.
+
+        Action: I built what I thought PMs wanted based on
+        three conversations with PMs I knew well. I did not
+        run a structured discovery. I built a clean UI, a
+        validated config language, and a one-click deploy.
+        I launched with internal training and Slack
+        announcement.
+
+        Result: After three months, adoption was at 8% of
+        eligible experiments. PMs kept routing experiments
+        through engineering anyway. When I dug in, the real
+        blockers I'd missed: PMs didn't trust their own
+        config without engineering eyes on it, our existing
+        approval flow required eng sign-off so the
+        self-serve path didn't save the step anyway, and
+        the tool didn't integrate with their existing
+        Notion-based experiment planning. I killed the
+        tool, wrote a postmortem, and got engineering
+        time refunded back to other work.
+
+        Learning: I had built the tool I'd want as an
+        engineer, not the tool PMs would adopt. Now I do
+        five structured user interviews and a two-week
+        prototype with at least one user BEFORE committing
+        to a build. On my next internal tool the
+        prototype caught two assumptions that would have
+        killed adoption again - we shipped a different
+        product as a result.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "Whose fault was it?" -> Mine. I picked the
+          project, I made the scoping calls, I built it.
+          The PMs I interviewed gave me the input I
+          asked for - my questions were leading.
+          Blaming the PMs would have been deflection
+          and wrong.
+
+        - "Why did you keep going for three months?" ->
+          I should have called it earlier. By month two
+          I had enough signal that PMs weren't even
+          looking at the early demos. I kept going
+          because I'd publicly committed and sunk-cost
+          beat the discomfort of admitting it. That's
+          the specific muscle I've worked on since -
+          I now hold myself to a 4-week 'is the
+          hypothesis still alive' checkpoint.
+
+        - "Did you tell your manager early?" -> I told
+          her in our 1:1 around month two that adoption
+          looked weak. She asked if I was thinking
+          about killing it; I deflected. She gave me
+          the space to keep going. In hindsight she
+          was waiting for me to make the call. I should
+          have made it then.
+      common_mistakes: |
+        - "I've never had a project fail" - dishonest
+          or unambitious.
+        - "It failed because the PMs didn't adopt it" -
+          victim story.
+        - Humble-brag failures ("I worked too hard").
+        - No behavior change - story without "here's
+          what I do differently".
+        - Stories so old (college internship) they
+          don't reflect current judgment.
+        - Vague learning ("I learned to communicate
+          better") - too generic to be real.
+      tradeoffs: |
+        Amazon LPs: Ownership (took the failure),
+        Customer Obsession (PMs were the customer I
+        misread), Learn and Be Curious (structural
+        learning). Meta: "growth signal".
+      related_concepts: [user-research, sunk-cost, killing-projects, structured-discovery]
+    follow_ups:
+      - Whose fault was it?
+      - Why did you keep going for three months?
+      - Did you tell your manager early?
+      - Have you killed your own project since then?
+
+  - slug: decision-you-regret
+    title: Tell me about a decision you made that you regret.
+    difficulty: medium
+    frequency: high
+    tags: [failure, regret, judgment, learning]
+    companies: [amazon, stripe, meta]
+    source_repo: pragmatic-engineer
+    source_url: https://blog.pragmaticengineer.com/
+    source_section: "The Pragmatic Engineer - tech decision retros"
+    body: |
+      Tests whether you have hindsight you've actually
+      internalized, vs decisions you still defend defensively.
+    answer:
+      hint: STAR. Pick a decision where you can articulate WHY you made it (it wasn't dumb at the time) AND what you'd do differently with the information you have now.
+      brief: |
+        Situation: Two years ago I chose to introduce a
+        third-party background-job library across our
+        services rather than adopt the standard one our
+        platform team had built and was supporting.
+
+        Task: I needed to pick a job runner for a new
+        service I was building, and the platform option had
+        a feature gap (delayed jobs with arbitrary
+        scheduling) that the third-party covered out of
+        the box.
+
+        Action: I evaluated both for two days, picked the
+        third-party, integrated it, and wrote a short
+        memo explaining why. I did flag to the platform
+        team that we'd diverged and offered to feed back
+        what we learned.
+
+        Result: It worked fine for our service. But over
+        the next year, two adjacent teams adopted the
+        same third-party library citing my service as
+        precedent. When the library's maintenance got
+        spotty and we had to patch a security issue
+        ourselves, three services were affected instead
+        of just one. The platform team eventually built
+        the delayed-jobs feature anyway. The migration
+        back cost about six engineer-weeks across the
+        three teams.
+
+        Learning: I had optimized for my own service's
+        immediate need and underweighted the precedent
+        I was setting. Now when I'm tempted to diverge
+        from a platform standard, I ask 'what happens if
+        five other teams follow my lead?' If the answer
+        is bad, I either don't diverge or I make the
+        divergence explicitly non-precedent (write it
+        into the memo, tell adjacent teams not to copy).
+
+        I still think the original two-day evaluation
+        was right; the regret is the precedent
+        management, not the technology choice.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "Why didn't you just push the platform team to
+          build the feature?" -> I considered it but
+          their roadmap was full and the delay would
+          have pushed my service launch a quarter. The
+          honest answer is I wasn't patient enough -
+          and the patience would have been worth it.
+          That's a specific calibration I've changed.
+
+        - "What if the library had stayed maintained?"
+          -> Then I'd be telling this as a success
+          story, which is part of why decisions are
+          hard to evaluate without the outcome. But
+          the systemic point - precedent matters more
+          than I weighted - holds regardless of how
+          the library aged.
+
+        - "Have you done this again since?" -> Once. A
+          year later I chose a different observability
+          library than the platform standard, but this
+          time I wrote 'this is an experiment for one
+          service, do not adopt without consulting me'
+          in the memo. No teams adopted. I killed the
+          experiment after a quarter when it wasn't
+          better. Same call, but contained.
+      common_mistakes: |
+        - "I regret being too thorough" - non-regret.
+        - "I regret X but it was actually the right
+          call" - shows no internalized learning.
+        - Blaming external factors for the regret.
+        - Decisions so old or so trivial they don't
+          show current judgment.
+        - "I never regret decisions, I make the best
+          call with the info I had" - either dishonest
+          or unreflective.
+      tradeoffs: |
+        Amazon LPs: Ownership, Are Right A Lot (Amazon
+        explicitly says 'seek diverse perspectives and
+        work to disconfirm your beliefs'), Think Big
+        (precedent thinking). Stripe: "rigor".
+      related_concepts: [precedent-setting, platform-standards, hindsight, decision-calibration]
+    follow_ups:
+      - Why didn't you push the platform team harder?
+      - What if the library had stayed maintained?
+      - Have you done this again since?
+      - How do you distinguish hindsight from genuine learning?
+
+  - slug: missed-a-deadline
+    title: Tell me about a time you missed a deadline.
+    difficulty: medium
+    frequency: high
+    tags: [failure, deadline, accountability, learning]
+    companies: [amazon, meta, stripe, google]
+    source_repo: cracking-coding-interview
+    source_url: https://www.crackingthecodinginterview.com/
+    source_section: "Cracking the Coding Interview - behavioral chapter, missed-deadline prompts"
+    body: |
+      Tests honesty about commitment, early signal-raising, and
+      what you do differently to estimate better next time.
+    answer:
+      hint: STAR. Pick a real miss with stakes. Show when you knew, when you flagged, and the calibration change since.
+      brief: |
+        Situation: I committed to delivering a new pricing
+        API by end of Q2 to support a marketing campaign
+        already scheduled.
+
+        Task: I estimated six weeks of work and gave
+        myself an eight-week window for safety.
+
+        Action: Week three I hit a dependency I hadn't
+        scoped - the upstream service we needed had an
+        authentication change in flight that wasn't
+        documented. Resolving it added an estimated two
+        weeks. I made a mistake here: I told myself I'd
+        make up the time and didn't flag immediately. By
+        week six I had to admit I wasn't going to make
+        the original date. I flagged to my PM and
+        manager that day with three options: ship the
+        partial API by Q2 end with two endpoints missing,
+        slip by two weeks for full delivery, or descope
+        the missing endpoints permanently. The PM took
+        option two and renegotiated the marketing date
+        with two weeks notice. We shipped on the new
+        date.
+
+        Result: Missed the original commitment by two
+        weeks; hit the renegotiated date. Marketing
+        campaign moved successfully. The PM told me
+        later that the two-week notice gave her enough
+        time to handle the relationship gracefully -
+        last-minute would have damaged trust with
+        marketing leadership.
+
+        Learning: My specific calibration change - I
+        now flag any slippage within 48 hours of
+        recognizing it, even if I think I can recover.
+        The early flag costs me ego but saves the team.
+        I also added 'unknown integration dependencies'
+        as an explicit risk line in my estimates, with
+        a 30% buffer assigned to it specifically.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "Why didn't you flag at week three?" -> Honest
+          answer: ego. I thought I could absorb the
+          dependency cost. The three weeks I spent
+          'absorbing' were three weeks the PM didn't
+          have the information she needed to plan. That
+          cost the team more than the slippage itself.
+
+        - "What if you'd missed the renegotiated date
+          too?" -> I'd have flagged again the moment I
+          knew. Once you've used the 'I can recover'
+          card and then can't, your credibility is at
+          stake. Better to come in with another scope
+          cut than to miss twice.
+
+        - "Has your estimation improved since?" -> Yes,
+          measurably. I track my estimates vs actuals
+          in a personal log. My median miss used to be
+          ~40%; over the last year it's ~15%. The
+          improvement came almost entirely from flagging
+          integration risks explicitly.
+      common_mistakes: |
+        - "I've never missed a deadline" - either
+          dishonest or you only commit to easy things.
+        - Blaming the team or dependencies without
+          owning your part in the planning.
+        - No early-flag in the story - just "we missed".
+        - No calibration change - "I learned to work
+          harder".
+        - Stories where you "made it on time" by
+          burning the team out.
+      tradeoffs: |
+        Amazon LPs: Earn Trust (early flag), Deliver
+        Results (renegotiated and hit), Ownership.
+        Meta: "deliver" rubric. Google: "execution"
+        rubric.
+      related_concepts: [estimation, early-signal-raising, dependency-risk, scope-negotiation]
+    follow_ups:
+      - Why didn't you flag at week three?
+      - What if you'd missed the renegotiated date too?
+      - Has your estimation actually improved since?
+      - What if your manager had pushed you to absorb the slip silently?
+
+  - slug: caused-an-outage
+    title: Tell me about a time you caused an outage.
+    difficulty: hard
+    frequency: high
+    tags: [failure, incident, mistakes, accountability]
+    companies: [amazon, stripe, datadog, meta]
+    source_repo: post-mortems
+    source_url: https://github.com/danluu/post-mortems
+    source_section: "danluu/post-mortems - public incident stories"
+    body: |
+      Tests honesty about your own role, blameless framing
+      applied to yourself, and the structural changes you
+      drove afterward.
+    answer:
+      hint: STAR. Own the action clearly. Show mitigation steps, the blameless postmortem you wrote on yourself, and structural fixes.
+      brief: |
+        Situation: I deployed a config change to our
+        feature-flag service intended to roll a new flag
+        to 5% of traffic. The change actually rolled it
+        to 100% due to a typo in the percentage field.
+
+        Task: The new flag enabled a code path with a
+        latency regression. p99 latency tripled across
+        our top-level service. I was on-call.
+
+        Action: I noticed the latency alert within two
+        minutes of the deploy. My immediate reaction was
+        to read the alert carefully rather than the
+        deploy I'd just done - cost me about three
+        minutes. Then I correlated, realized it was my
+        change, and rolled back. Rollback completed at
+        seven minutes. Customer impact: ~five minutes
+        of degraded latency, no errors. After stable, I
+        sent the incident notification with my name on
+        it explicitly. I wrote the postmortem the next
+        day. The contributing factors were not just my
+        typo: our config-change deploy had no preview
+        or validation step, our percentage field
+        accepted any number including 100 when the
+        intent was to roll 5, and we had no automated
+        rollback on alert.
+
+        Result: I owned three of the four action items.
+        The config-change tooling now has a preview
+        step showing the diff and impact estimate, the
+        percentage field is validated against a per-flag
+        max, and we added auto-rollback on a defined
+        SLO breach. Two months later a colleague
+        deployed a similar bad config; the preview
+        caught it before it shipped.
+
+        Learning: My personal lesson was the three
+        minutes I spent NOT suspecting my own deploy.
+        Now my first move in any incident I just
+        deployed into is to consider rollback before
+        diagnosis. The system lessons were more
+        valuable than my individual lesson - which is
+        the point.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "How did you feel?" -> Terrible. Five minutes
+          of customer impact is on a different scale
+          than your own embarrassment, but the
+          embarrassment is real and worth naming. I
+          told the team in retro that I'd appreciated
+          their not piling on - the blameless framing
+          let me focus on the fix rather than my own
+          defensiveness.
+
+        - "What if rollback hadn't worked?" -> I'd have
+          escalated to my on-call partner immediately
+          and we'd have considered forced traffic
+          shifts. I had the runbook open for the next
+          escalation level. Knowing the next step before
+          the current step fails is the discipline.
+
+        - "Did your manager hold this against you?" ->
+          No - the team takes deploys-cause-incidents
+          as a system issue more than a person issue,
+          which was earned by a series of postmortems
+          before mine. I think she actually trusted me
+          more after because of how I handled the
+          postmortem, not less.
+      common_mistakes: |
+        - Subtle blame-shift ("the tooling let me do
+          it") without owning your action.
+        - Pure self-flagellation with no system fix.
+        - No mitigation step - "I waited for it to
+          recover".
+        - Pretending it had no impact.
+        - Stories where the action items never shipped.
+      tradeoffs: |
+        Amazon LPs: Ownership (owned publicly), Earn
+        Trust (didn't deflect), Dive Deep (root cause
+        + contributing factors), Insist on Highest
+        Standards (structural fixes). Stripe: "blameless
+        culture".
+      related_concepts: [incident-response, blameless-postmortem-on-self, rollback-discipline, system-vs-person-fix]
+    follow_ups:
+      - How did you feel?
+      - What if rollback hadn't worked?
+      - Did your manager hold this against you?
+      - Have you caused an outage since?
+
+  - slug: code-review-miss
+    title: Tell me about a time you approved a code review and shipped a bug because of it.
+    difficulty: medium
+    frequency: medium
+    tags: [failure, code-review, mistakes, accountability]
+    companies: [google, meta, stripe]
+    source_repo: pragmatic-engineer
+    source_url: https://blog.pragmaticengineer.com/
+    source_section: "The Pragmatic Engineer - code review patterns"
+    body: |
+      Tests humility about your own reviewing limits and
+      whether you changed your review practice as a result.
+    answer:
+      hint: STAR. Own the miss. Show what the review missed, why (not as excuse), and what you do differently in reviews now.
+      brief: |
+        Situation: A teammate sent a PR refactoring our
+        idempotency-key handling in the payments service.
+        I reviewed it the same morning - about 15 minutes -
+        and approved.
+
+        Task: I was the only reviewer because it was a
+        'cleanup' PR labeled as low risk.
+
+        Action: I read for style, structure, and obvious
+        correctness. I did not run the change locally or
+        trace through the edge case of a key collision
+        across retries - the test suite passed and the
+        change looked clean. After deploy we had a
+        customer report of duplicate charges. The
+        refactor had subtly changed the key derivation
+        for one error-recovery path, so the same logical
+        retry got a new key and was treated as a fresh
+        charge. Around 40 customers affected before we
+        caught it.
+
+        Result: We rolled back, refunded the duplicates,
+        and apologized to affected customers. I owned
+        my piece of the postmortem - my review missed
+        an edge case I'd have caught with five more
+        minutes of attention specifically on the key
+        derivation. The structural fix included a
+        property-based test for idempotency-key
+        stability across error paths.
+
+        Learning: Two specific review changes for me. One,
+        any PR touching idempotency, money, or auth
+        gets at minimum 30 minutes of focused review,
+        independent of how short the diff is - I label
+        my own calendar 'critical review' for these so I
+        don't context-switch. Two, for that class of PR
+        I now require a second reviewer; I asked our
+        team to add it to our review policy and they
+        agreed. The policy survived me leaving the team.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "Wasn't it the author's fault?" -> The author
+          made the change, but review exists because we
+          assume any single engineer can miss things.
+          When the system that's supposed to catch
+          mistakes catches none, the reviewer owns part
+          of it. Both of us learned; both of us did
+          postmortem actions.
+
+        - "Why did you give it 15 minutes?" -> The PR
+          was labeled cleanup, I trusted the author,
+          tests passed. All of those are reasons but
+          none are excuses for the class of system the
+          PR touched. The honest answer is I was
+          calibrating risk on author and label, not on
+          system blast-radius. Now I calibrate the
+          other way.
+
+        - "Has this happened again?" -> Not on
+          idempotency or money. I did miss a smaller
+          concurrency bug in a review about a year
+          later; caught it within an hour of merge
+          because I came back to it after taking a
+          break - which is now my discipline for any
+          medium-risk PR.
+      common_mistakes: |
+        - "It was the author's fault" - misses the
+          shared-ownership point of review.
+        - No change in review practice - just "I learned
+          to be more careful".
+        - Vague "I missed something" without naming what
+          and why.
+        - Stories so trivial the bug didn't matter.
+        - Defensiveness in the postmortem framing.
+      tradeoffs: |
+        Amazon LPs: Ownership, Insist on Highest
+        Standards (structural review policy), Earn Trust
+        (didn't shift blame). Google: "engineering
+        excellence" rubric. Stripe: "rigor".
+      related_concepts: [code-review-rigor, risk-by-system, review-policy, shared-ownership]
+    follow_ups:
+      - Wasn't it actually the author's fault?
+      - Why did you give it only 15 minutes?
+      - Has this happened again?
+      - What if your team had rejected the new review policy?
+
+  - slug: working-harder-vs-smarter
+    title: Tell me about a time you were working hard but not making progress.
+    difficulty: medium
+    frequency: medium
+    tags: [failure, learning, judgment, mistakes]
+    companies: [amazon, stripe, meta]
+    source_repo: pragmatic-engineer
+    source_url: https://blog.pragmaticengineer.com/
+    source_section: "The Pragmatic Engineer - effort vs outcome"
+    body: |
+      Tests whether you can recognize when persistence becomes
+      stubbornness, and whether you change approach instead of
+      doubling down.
+    answer:
+      hint: STAR. Show the moment you noticed effort wasn't translating, what you tried, when you stopped, and the alternative that worked.
+      brief: |
+        Situation: I was three weeks into optimizing a
+        slow analytics query that ran nightly for our
+        finance team. The query was 18 minutes, target
+        was 5.
+
+        Task: I'd taken it on as a self-directed
+        improvement. No hard deadline.
+
+        Action: For three weeks I tried query rewrites,
+        index changes, materialized-view experiments,
+        and partition tuning. Each change moved the
+        needle by 10-15%. I was clearly working hard -
+        my Slack was full of late-night threads about
+        EXPLAIN output. I kept going because each
+        small win felt like signal. The thing that
+        broke me out of it was a teammate asking in
+        standup what I was working on; when I said
+        'still on the query' for the third week, I
+        heard myself. I stopped, stepped back, and
+        asked: what would the finance team accept if
+        the query was a fresh design? Turned out they
+        only needed the data daily and could tolerate
+        staleness up to 12 hours. With that constraint
+        I built a pre-aggregated daily snapshot in two
+        days. Query went from 18 minutes to under 200ms
+        because it was now a key lookup, not a
+        computation.
+
+        Result: Three weeks of optimization got 30%
+        improvement; two days of redesign got 5,000x
+        improvement. I shipped the snapshot, deprecated
+        the old query, and wrote a short retro on what
+        I'd learned.
+
+        Learning: When small wins keep coming but the
+        target stays distant, the approach is probably
+        wrong. I now build in an explicit checkpoint:
+        if I'm more than a week in and the target is
+        more than 2x away, I have to step back and
+        consider re-framing the problem before
+        continuing.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "Why didn't you ask sooner?" -> Pride and the
+          dopamine of small wins. Three weeks felt like
+          progress because the graph was moving the
+          right direction. The graph was on the wrong
+          axis. The lesson is to ask not just 'is
+          progress happening' but 'is the rate good
+          enough to hit the target in a reasonable
+          time'.
+
+        - "What if the finance team had needed real-
+          time data?" -> Then the snapshot wouldn't
+          have worked and I'd have been back to query
+          optimization. But I should have asked about
+          their actual freshness need at the start.
+          That's the discipline - confirm the
+          requirement before optimizing within it.
+
+        - "Have you done this again since?" -> Caught
+          myself doing it about six months later on a
+          test-suite optimization. The one-week
+          checkpoint kicked in; I asked a colleague to
+          rubber-duck and we redesigned the suite
+          structure instead of micro-optimizing tests.
+      common_mistakes: |
+        - "I worked 16-hour days and made it work" -
+          glorifies overwork; not the lesson.
+        - No moment of stepping back - just "I kept
+          going and eventually it worked".
+        - Blaming the original problem rather than your
+          approach.
+        - No behavior change since.
+        - Stories where you actually never stopped
+          working harder.
+      tradeoffs: |
+        Amazon LPs: Are Right A Lot (recognized the
+        framing was wrong), Invent and Simplify (the
+        redesign), Bias for Action (two days vs three
+        weeks). Stripe: "rigor".
+      related_concepts: [effort-vs-outcome, reframing, checkpoint-discipline, requirements-first]
+    follow_ups:
+      - Why didn't you ask sooner?
+      - What if finance had needed real-time?
+      - Have you done this again since?
+      - When SHOULD you double down on hard work?
+
+  - slug: took-blame-not-your-fault
+    title: Tell me about a time you took blame for something that wasn't entirely your fault.
+    difficulty: hard
+    frequency: medium
+    tags: [failure, accountability, leadership, ownership]
+    companies: [amazon, stripe, meta]
+    source_repo: amazon-lp
+    source_url: https://www.amazon.jobs/content/en/our-workplace/leadership-principles
+    source_section: "Amazon Leadership Principles - Earn Trust"
+    body: |
+      Tests whether you take public ownership when you have
+      shared responsibility, and protect the team. Be careful
+      not to sound like a martyr.
+    answer:
+      hint: STAR. Show why public ownership was the right call (you led, you reviewed, you had information), how you handled the actual responsibilities privately, and the system fix.
+      brief: |
+        Situation: A junior on my team shipped a database
+        migration that locked a critical table for 12
+        seconds during peak traffic, causing a brief
+        partial outage. I had reviewed the migration PR
+        and approved it.
+
+        Task: The post-incident report needed an owner of
+        record.
+
+        Action: I took the public ownership. The
+        post-incident notification said 'I led this work
+        and approved the migration without flagging the
+        lock-time risk'. I did not name the junior. In
+        a 1:1 with her I was honest: 'you wrote the code,
+        I approved it, but the public framing protects
+        you because you're early in your career and an
+        incident attached to your name early is hard to
+        shake. The price for me is small; the price for
+        you would be larger.' I also gave her direct
+        coaching feedback - what she'd missed and how to
+        catch it next time - which is the part I'd have
+        had to do anyway whether or not the public
+        framing named her. The postmortem action items
+        included a migration-checklist that required
+        explicit lock-time estimation; I owned that
+        action.
+
+        Result: Migration checklist shipped within two
+        weeks and has been used on every migration
+        since. The junior was promoted six months
+        later. She told me later that the protection
+        had mattered - she'd been worried about how
+        the team would see her.
+
+        Learning: Public ownership at the senior level
+        protects the people you lead. Private
+        accountability conversations still happen but
+        without the political consequences of the
+        public framing.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "Isn't that dishonest?" -> No - I genuinely
+          did approve the PR and miss the lock-time
+          issue. I had the information and the
+          experience to catch it. Saying 'I approved
+          this' is true. The framing emphasis is on
+          my contribution rather than hers, but no
+          fact in the report was false.
+
+        - "What if your manager wanted to name the
+          junior?" -> I would have pushed back in
+          writing with the contributing-factors
+          framing. Most engineering managers
+          appreciate when a lead absorbs the blast
+          radius. If mine had insisted, I'd have
+          stood by the public framing and accepted
+          the cost.
+
+        - "How is this different from being a doormat?"
+          -> A doormat takes blame for things they
+          had no influence over, repeatedly, with no
+          structural fix. I took shared blame on
+          something I had real input into, did so
+          once for a specific reason, and pushed for
+          the structural fix that prevented
+          recurrence. The difference is intent,
+          proportion, and follow-through.
+      common_mistakes: |
+        - Martyr story with no structural fix.
+        - Taking public blame and then privately
+          trash-talking the IC.
+        - Taking blame for things you actually had no
+          influence over.
+        - No coaching follow-up for the IC.
+        - "It was actually their fault but I let them
+          off" - implies you were generous rather than
+          accountable.
+      tradeoffs: |
+        Amazon LPs: Earn Trust, Ownership, Hire and
+        Develop the Best (protected and coached the IC).
+        Stripe: "extreme ownership". Meta: "trust"
+        signal.
+      related_concepts: [blame-absorption, public-vs-private-accountability, protecting-juniors, structural-fix]
+    follow_ups:
+      - Isn't that dishonest?
+      - What if your manager had wanted to name the IC?
+      - How is this different from being a doormat?
+      - Have you ever NOT taken blame when you should have?
+
+  - slug: let-teammates-down
+    title: Tell me about a time you let a teammate down.
+    difficulty: medium
+    frequency: medium
+    tags: [failure, accountability, learning, mistakes]
+    companies: [amazon, atlassian, meta]
+    source_repo: cracking-coding-interview
+    source_url: https://www.crackingthecodinginterview.com/
+    source_section: "Cracking the Coding Interview - teamwork behavioral prompts"
+    body: |
+      Tests empathy, honest self-assessment of how you affect
+      others, and whether you've changed.
+    answer:
+      hint: STAR. Pick a real interpersonal miss with a real teammate. Show the conversation where you owned it and what you changed.
+      brief: |
+        Situation: A teammate was leading the design of a
+        new caching layer. He asked me for review on the
+        design doc with a one-week timeline before his
+        design meeting.
+
+        Task: I'd committed to reviewing.
+
+        Action: I let it sit. I was busy with my own
+        delivery, the doc was 18 pages, and I kept
+        thinking 'I'll get to it tomorrow'. Two days
+        before his meeting he pinged me. I gave him 30
+        minutes of review the morning of the meeting -
+        too late to incorporate anything substantive.
+        At the meeting he visibly struggled with one
+        section that I would have flagged if I'd
+        reviewed properly; another senior raised the
+        concern and the design meeting ended without
+        approval. He had to re-run it a week later.
+
+        After the meeting I asked him for a 1:1, owned
+        the miss directly: 'I committed to review, I
+        didn't, and your meeting paid the price. I'm
+        sorry. Here's what I'll do differently.' I
+        didn't make excuses. He was visibly relieved
+        I'd named it - I think he'd been bracing for
+        me to deflect.
+
+        Result: I reviewed the doc properly that
+        afternoon. The re-run design meeting approved
+        the design. We worked together fine after; the
+        direct acknowledgment let us reset.
+
+        Learning: Two changes. One, I now treat 'will
+        you review by X' as a hard commitment - if I
+        can't keep it I tell the person within 24
+        hours of recognizing the slip, with an
+        alternative (different timeline, suggest
+        another reviewer). Two, I no longer accept
+        review commitments without time-blocking them
+        on my calendar. Vague commitments are how
+        teammates get let down.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "Couldn't you have just told him you were
+          busy?" -> Yes, and I should have. The
+          failure was specifically pretending I'd
+          still get to it rather than naming the
+          conflict. Vague commitments protect my
+          short-term comfort and damage the other
+          person's planning.
+
+        - "How did you avoid this happening again?" ->
+          The calendar block discipline is the
+          mechanical fix. The deeper fix is asking
+          myself, when someone requests review, 'do
+          I actually have the time, or am I saying
+          yes because saying no is uncomfortable?'
+          Honest no beats reluctant yes.
+
+        - "Did your manager know?" -> I told her in
+          our next 1:1 - not to seek absolution but
+          because I'd been the bottleneck on her
+          team's design meeting. She appreciated the
+          flag and we talked through my workload to
+          prevent the same shape of conflict.
+      common_mistakes: |
+        - "I let the team down by shipping late" -
+          impersonal, not really about a teammate.
+        - No direct conversation with the affected
+          person.
+        - Excuses ("I was busy") without owning the
+          commitment failure.
+        - No behavior change.
+        - Stories where the teammate left the team
+          without you ever addressing it.
+      tradeoffs: |
+        Amazon LPs: Earn Trust (acknowledged directly),
+        Ownership, Insist on Highest Standards
+        (calendar discipline). Atlassian: "team-first".
+      related_concepts: [commitment-discipline, vague-yes, calendar-blocks, direct-acknowledgment]
+    follow_ups:
+      - Couldn't you have just told him you were busy?
+      - How did you avoid this happening again?
+      - Did your manager know?
+      - Have you let down a teammate since?
+
+  - slug: estimate-wildly-off
+    title: Tell me about a time your estimate was wildly off.
+    difficulty: medium
+    frequency: high
+    tags: [failure, estimation, learning, mistakes]
+    companies: [amazon, meta, stripe, google]
+    source_repo: pragmatic-engineer
+    source_url: https://blog.pragmaticengineer.com/
+    source_section: "The Pragmatic Engineer - estimation in practice"
+    body: |
+      Tests honesty about estimation, the diagnosis of WHY
+      you were off, and the calibration improvement.
+    answer:
+      hint: STAR. Big miss, specific reasons (not just 'it was hard'), and what you do differently.
+      brief: |
+        Situation: I estimated four weeks to add a new
+        OAuth provider integration to our auth service.
+
+        Task: Standard well-understood feature, I'd done
+        similar work before.
+
+        Action: I broke the work into sub-tasks and gave
+        each a rough estimate that summed to about three
+        weeks; I padded to four for confidence. I started
+        in week one. What I underestimated: the provider's
+        sandbox documentation was outdated and three of
+        their endpoints behaved differently than the docs
+        said, our internal token-storage abstraction
+        needed a migration to support their refresh-token
+        format, and the existing test infrastructure
+        couldn't mock their flow so I had to add a new
+        mocking layer. Each of those was a half-week to
+        a week of unplanned work. Total: nine weeks. I
+        flagged at week five when I knew I wouldn't make
+        eight.
+
+        Result: Shipped at nine weeks. The PM was patient
+        because the early-flag at week five gave her
+        time to renegotiate with the stakeholder. I
+        wrote up a self-retro on the estimate miss.
+
+        Learning: Three specific changes. One, for any
+        third-party integration I now allocate explicit
+        unknown-budget of at least 30% of total
+        estimate, on top of normal padding. Two, I do a
+        one-day spike against the actual third-party
+        sandbox before estimating - cheaper than
+        discovering the doc lies in week three. Three,
+        I list category-of-risk explicitly in the
+        estimate doc: docs accuracy, infra changes
+        needed, test infrastructure needed - so the
+        risks are visible to me and reviewers.
+
+        Tracking: over the last 18 months my median
+        estimate miss has dropped from ~80% on
+        third-party work to ~20%. The spike discipline
+        is the biggest single contributor.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "Why didn't you do the spike originally?" ->
+          I thought I knew the shape of the work from
+          prior OAuth integrations. The trap is that
+          'I've done this before' makes you skip the
+          discovery you'd do for unfamiliar work. Now
+          familiar-looking work also gets a spike if
+          it touches a new external dependency.
+
+        - "What if your PM had insisted on the
+          original date?" -> I'd have presented the
+          scope-cut option - ship with one missing
+          flow, fast-follow with the rest. There's
+          almost always a scope-cut option; the
+          conversation just has to happen.
+
+        - "Are you still bad at estimating?" -> I'm
+          better but still bad at brand-new domains.
+          For anything I haven't done before I give
+          a range with a 3x ratio between low and
+          high, and explicitly flag low confidence.
+          That's better than pretending I know.
+      common_mistakes: |
+        - "I've gotten better at estimating" without
+          specifics on how.
+        - Blaming the work for being hard ("it turned
+          out to be more complex").
+        - No early flag in the story.
+        - No diagnostic of WHY you were off.
+        - Stories where 'wildly off' is 20% - not
+          wildly off.
+      tradeoffs: |
+        Amazon LPs: Are Right A Lot (calibration),
+        Earn Trust (early flag), Ownership (drove
+        improvement), Deliver Results. Stripe: "rigor".
+      related_concepts: [estimation, spike-discipline, unknown-budget, calibration-tracking]
+    follow_ups:
+      - Why didn't you do a spike originally?
+      - What if your PM had insisted on the original date?
+      - Are you still bad at estimating?
+      - How do you estimate work in a brand-new domain?
+
+  - slug: persisted-too-long-wrong-path
+    title: Tell me about a time you persisted too long on the wrong path.
+    difficulty: medium
+    frequency: medium
+    tags: [failure, judgment, learning, accountability]
+    companies: [amazon, stripe, datadog]
+    source_repo: pragmatic-engineer
+    source_url: https://blog.pragmaticengineer.com/
+    source_section: "The Pragmatic Engineer - sunk cost and abandoning approaches"
+    body: |
+      Tests sunk-cost awareness and the muscle of abandoning
+      an approach you've invested in.
+    answer:
+      hint: STAR. Show the moment you SHOULD have abandoned, why you didn't, the eventual abandonment, and the cost.
+      brief: |
+        Situation: I was leading a project to migrate our
+        notification service from polling to event-driven
+        using a particular message broker.
+
+        Task: Eight-week plan, my preferred technology
+        choice.
+
+        Action: By week three I was hitting persistent
+        issues with the broker's delivery guarantees not
+        matching what we'd assumed from the docs. By
+        week four I had a workaround. By week five the
+        workaround had a bug, and by week six I had a
+        second workaround on the first. Each week I
+        told myself we were close. A senior engineer on
+        my team asked at our week-six standup 'are we
+        sure this is the right tool?' I dismissed it
+        because I was deep into the integration. At
+        week eight - when I should have been shipping
+        - I had a stable but fragile system that
+        depended on two workarounds we'd need to
+        maintain.
+
+        I called a half-day with my tech lead and walked
+        through honestly: the workarounds were buying
+        us correctness today but tech-debt that would
+        compound. We had two options - ship and live
+        with the debt, or restart with a different
+        broker we'd evaluated and dismissed early. I
+        argued for restart even though it meant
+        publicly admitting the eight weeks. He agreed.
+        Restart with the other broker took five weeks
+        and shipped with no workarounds.
+
+        Result: Total elapsed: 13 weeks instead of 8.
+        But the resulting system is still in production
+        three years later with no incidents. The
+        original would have been a constant ops cost.
+
+        Learning: My senior engineer's week-six
+        question was the moment I should have stopped.
+        I now treat 'is this still the right approach'
+        questions from senior teammates as a forcing
+        function - if I can't answer it with confidence
+        and concrete data within the day, I have to
+        actually re-evaluate, not defend. Also: when I'm
+        stacking workarounds, that's signal the
+        approach is wrong, not signal I'm clever.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "Why didn't you stop at week six?" -> Sunk
+          cost and ego. I had advocated for the tool
+          publicly; restarting was an admission. The
+          honest framing - that I'd have shipped a
+          worse system to avoid the admission - is
+          uncomfortable but it's the truth. The fix is
+          treating the sunk cost as actually sunk and
+          asking the forward-looking question only.
+
+        - "How did your tech lead react?" -> He
+          appreciated the honesty. He told me later
+          that the right call was hard to make and
+          even harder to make publicly, and that he
+          trusted me more for having made it. The
+          fear of looking bad for restarting was
+          worse than the actual reaction.
+
+        - "Have you stacked workarounds since?" -> I've
+          caught myself starting to about twice. The
+          discipline is asking, when I write a
+          workaround, 'is this the second one for
+          this issue? Third?' If yes, I stop and
+          reconsider the approach. It's caught me
+          early both times.
+      common_mistakes: |
+        - "I persisted and it worked out" - not the
+          question.
+        - No moment of recognizing the wrong path.
+        - Blaming the tooling without owning the
+          choice.
+        - No behavior change since.
+        - Stories where you persisted without anyone
+          questioning it - either it wasn't really
+          wrong or you weren't visible enough to be
+          challenged.
+      tradeoffs: |
+        Amazon LPs: Are Right A Lot (eventually
+        recalibrated), Earn Trust (admitted
+        publicly), Ownership (took the cost),
+        Have Backbone (overrode own ego). Stripe:
+        "rigor".
+      related_concepts: [sunk-cost, abandoning-approaches, workaround-stacking, ego-vs-outcome]
+    follow_ups:
+      - Why didn't you stop at week six?
+      - How did your tech lead react?
+      - Have you stacked workarounds since?
+      - When SHOULD you persist through a hard period?

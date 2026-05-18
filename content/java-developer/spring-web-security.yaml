@@ -1,0 +1,309 @@
+section: java-developer
+topic:
+  slug: spring-web-security
+  name: Spring - Web, Security, Filters, Tx
+  description: Bean lifecycle, transaction propagation edge cases, circular dependencies, AOP pitfalls, Hibernate N+1.
+  sort_order: 45
+
+questions:
+  - slug: bean-lifecycle
+    title: Walk through the full Spring bean lifecycle.
+    difficulty: hard
+    frequency: high
+    tags: [spring, bean-lifecycle, ioc]
+    companies: [amazon, google]
+    answer:
+      hint: Instantiate -> populate -> aware callbacks -> init -> use -> destroy.
+      brief: |
+        Phases (singleton scope):
+
+        1. **Instantiation** — constructor called (constructor-arg DI happens here).
+        2. **Property population** — setter/field DI (`@Autowired` on fields).
+        3. **Aware callbacks** — if the bean implements `BeanNameAware`,
+           `BeanFactoryAware`, `ApplicationContextAware`, they fire.
+        4. **BeanPostProcessor.postProcessBeforeInitialization** —
+           every registered BPP gets a shot; this is where AOP proxies
+           are wrapped, `@Value` resolved, etc.
+        5. **Init callback** — `@PostConstruct`, then
+           `InitializingBean.afterPropertiesSet()`, then a custom
+           `init-method`.
+        6. **BeanPostProcessor.postProcessAfterInitialization** — last
+           chance to wrap (this is actually where the AOP proxy is
+           returned).
+        7. **In use** — bean is ready.
+        8. **Destruction (on context close)** — `@PreDestroy`, then
+           `DisposableBean.destroy()`, then custom `destroy-method`.
+      deep: |
+        Why post-processors matter: `@Transactional`, `@Async`,
+        `@Cacheable` are all implemented by `BeanPostProcessor`s that
+        wrap your bean in a proxy AFTER initialization. The bean you
+        receive at injection time is the proxy, not the raw instance.
+
+        Lifecycle for `prototype` beans is different: Spring does NOT
+        manage destruction. You're responsible for cleanup.
+      common_mistakes: |
+        - Calling other beans from a constructor — they may not be
+          fully initialized yet.
+        - Doing blocking I/O in `@PostConstruct` — startup hangs.
+        - Mixing `@PostConstruct` with `InitializingBean` — both run
+          in the same lifecycle slot, surprising order.
+      real_world_examples: |
+        - Hibernate session factory init does heavy work in
+          `@PostConstruct`; if the DB is unreachable on startup,
+          your app refuses to come up — sometimes the right behavior,
+          sometimes not.
+      related_concepts: [bean-post-processor, aop, proxy, prototype-scope]
+    follow_ups:
+      - What's the difference between BeanFactoryPostProcessor and BeanPostProcessor?
+      - When are AOP proxies actually applied?
+
+  - slug: transaction-propagation
+    title: Explain transaction propagation modes (REQUIRED, REQUIRES_NEW, etc.) with real scenarios.
+    difficulty: hard
+    frequency: high
+    tags: [spring, transactions, propagation]
+    companies: [amazon, stripe, microsoft]
+    answer:
+      hint: REQUIRES_NEW suspends the outer txn; REQUIRED joins it.
+      brief: |
+        - **REQUIRED** (default) — join existing transaction or start
+          a new one. Most code wants this.
+        - **REQUIRES_NEW** — suspend the outer, start a brand-new
+          independent transaction. Used for audit logs / outbox
+          writes that must persist even if the outer rolls back.
+        - **NESTED** — savepoint within the outer transaction. If the
+          nested fails, only it rolls back; outer continues.
+        - **SUPPORTS** — join if exists, otherwise run non-
+          transactionally.
+        - **MANDATORY** — must be inside an existing transaction
+          (throws otherwise).
+        - **NEVER** — must NOT be inside one.
+        - **NOT_SUPPORTED** — suspend the outer, run without a txn.
+      deep: |
+        Concrete REQUIRES_NEW scenario:
+
+        ```
+        @Transactional
+        public void chargeAndAudit(Order o) {
+          stripe.charge(o);
+          paymentRepo.save(...);
+          auditService.recordCharge(o);   // REQUIRES_NEW
+          if (something) throw new BusinessException();  // outer rolls back
+        }
+
+        @Transactional(propagation = REQUIRES_NEW)
+        public void recordCharge(Order o) { ... }
+        ```
+
+        The audit row commits independently — useful for forensics
+        when the outer business txn fails. Without REQUIRES_NEW,
+        the audit would roll back too.
+      common_mistakes: |
+        - **Self-invocation** — calling `this.recordCharge()` from
+          inside `chargeAndAudit()` bypasses the proxy, so the new
+          propagation rule is IGNORED. Inject the bean into itself,
+          or use a separate bean, or use AopContext.currentProxy().
+        - Using REQUIRES_NEW for performance — it costs a new
+          connection from the pool while the outer is suspended.
+          Under load you can deadlock if pool size < transactions in
+          flight.
+        - NESTED requires a JDBC driver that supports savepoints.
+          Not all do.
+      real_world_examples: |
+        - Stripe-style payment + audit splits.
+        - Outbox table writes inside REQUIRED so they roll back with
+          the business state.
+        - Logging tables explicitly NOT_SUPPORTED so they're not
+          subject to txn timeouts.
+      tradeoffs: |
+        Default REQUIRED works 90% of the time and is easiest to
+        reason about. REQUIRES_NEW solves real problems but
+        introduces deadlock + connection-pool risk.
+      related_concepts: [outbox, savepoint, connection-pool, aop]
+    follow_ups:
+      - What does REQUIRES_NEW do to your connection pool?
+      - Why doesn't self-invocation respect @Transactional?
+
+  - slug: circular-dependencies
+    title: How does Spring handle circular bean dependencies?
+    difficulty: hard
+    frequency: medium
+    tags: [spring, ioc, circular-dependency]
+    answer:
+      hint: Three-level cache lets a partially-constructed singleton be referenced.
+      brief: |
+        Spring resolves circular dependencies between **setter/field-
+        injected singletons** via a three-level cache:
+
+        - **singletonObjects** — fully initialized.
+        - **earlySingletonObjects** — exposed but not finished.
+        - **singletonFactories** — factory references so AOP proxies
+          can be created on demand.
+
+        Bean A starts; needs B; Spring starts B; B needs A; Spring
+        returns the early reference of A from the singletonFactories
+        cache; B finishes; A finishes. Works.
+
+        For **constructor injection**, this can't work — you can't
+        construct A without B and B without A. Spring throws
+        `BeanCurrentlyInCreationException`.
+      common_mistakes: |
+        - Relying on circular deps "because Spring handles it" — it's
+          a smell; usually means two classes have too much
+          responsibility and should be merged or split via a third.
+        - Mixing constructor + setter injection just to escape a
+          circular dep — fix the design instead.
+        - Spring Boot 2.6+ disables circular-dep resolution by
+          default; enable explicitly with
+          `spring.main.allow-circular-references=true` (and feel bad
+          about it).
+      real_world_examples: |
+        - Services where ServiceA needs ServiceB.publishEvent() and
+          ServiceB needs ServiceA.loadConfig() — extract config
+          loading into a third bean.
+      related_concepts: [constructor-injection, application-context, bean-post-processor]
+
+  - slug: aop-pitfalls
+    title: What are the common pitfalls of Spring AOP?
+    difficulty: hard
+    frequency: high
+    tags: [spring, aop, proxy, transactional]
+    companies: [amazon, microsoft]
+    answer:
+      brief: |
+        Spring AOP uses **proxies** (JDK dynamic proxy for interfaces,
+        CGLIB for concrete classes). Pitfalls:
+
+        1. **Self-invocation** — `this.method()` calls bypass the
+           proxy. `@Transactional`, `@Async`, `@Cacheable`,
+           `@Retryable` ALL fail silently on internal calls.
+        2. **Private/final methods** — can't be proxied (final can't
+           be subclassed by CGLIB). `@Transactional` on a private
+           method is ignored.
+        3. **Constructor calls** — the proxy isn't ready during
+           construction; calls from constructor bypass advice.
+        4. **Static methods** — not proxied. Period.
+        5. **CGLIB proxies fail on final classes** — `Kotlin data
+           class` is final by default; needs `open` or
+           `kotlin-spring` plugin.
+        6. **Multiple advice ordering** — `@Order` must be explicit
+           when multiple aspects apply, or you get
+           non-deterministic order.
+      deep: |
+        Diagnostic trick: if `@Transactional` "isn't working", inject
+        the bean into itself (no circular dep issue because Spring
+        proxies it):
+
+        ```java
+        @Service
+        public class FooService {
+          @Autowired private FooService self;
+
+          public void outer() {
+            self.transactional();   // goes through proxy
+          }
+
+          @Transactional
+          public void transactional() { ... }
+        }
+        ```
+      common_mistakes: |
+        - "@Async doesn't run async" → probably self-invocation.
+        - "@Cacheable doesn't cache" → same.
+        - "@Transactional doesn't roll back on checked exceptions" →
+          checked exceptions don't trigger rollback by default; add
+          `rollbackFor = Exception.class`.
+        - Wrapping a final class with @Transactional — silently
+          doesn't apply.
+      real_world_examples: |
+        - Almost every production Spring app has hit "@Async didn't
+          run async" at least once.
+      related_concepts: [transactional, async, cacheable, cglib, jdk-proxy]
+    follow_ups:
+      - When does Spring use JDK dynamic proxy vs CGLIB?
+      - How would you make AOP work on a private method?
+      - What does `@EnableAsync(mode = ASPECTJ)` give you?
+
+  - slug: n-plus-one
+    title: What is the N+1 query problem in Hibernate and how do you fix it?
+    difficulty: medium
+    tags: [cross-reference, hibernate, n-plus-1]
+    related_to: ["java-developer/spring-data-jpa/n-plus-1-problem"]
+    answer:
+      brief: |
+        Canonical treatment lives at java-developer/spring-data-jpa/n-plus-1-problem.
+
+  - slug: open-session-in-view
+    title: What is Open Session In View and why is it controversial?
+    difficulty: hard
+    tags: [cross-reference, hibernate, osiv]
+    related_to: ["java-developer/spring-data-jpa/open-session-in-view"]
+    answer:
+      brief: |
+        Canonical treatment lives at java-developer/spring-data-jpa/open-session-in-view.
+
+  - slug: hibernate-flush
+    title: When does Hibernate flush, and why does that matter?
+    difficulty: hard
+    frequency: medium
+    tags: [hibernate, flush, transaction]
+    answer:
+      hint: Before queries that might see the unflushed change, before commit, and on demand.
+      brief: |
+        Hibernate's persistence context (1st-level cache) batches
+        changes. They're flushed (sent as SQL) at three triggers:
+
+        1. **Before a query** whose result could be affected by
+           pending changes (auto-flush mode).
+        2. **Before transaction commit**.
+        3. **Explicit `session.flush()`**.
+
+        Implication: a `save()` does NOT immediately hit the DB. If
+        you `save()` then run native SQL that queries the same table,
+        the native SQL bypasses the persistence context — and may not
+        see your unflushed insert. Set `FlushModeType.AUTO` or call
+        `flush()` explicitly.
+      common_mistakes: |
+        - Mixing JPA and native JDBC in the same transaction without
+          flushing — native code doesn't see pending JPA changes.
+        - Asserting on a saved entity's auto-generated ID before the
+          flush has run (sometimes works due to generator strategy,
+          sometimes returns null).
+        - Disabling auto-flush to "speed things up" and then being
+          surprised when subsequent queries miss data.
+      related_concepts: [persistence-context, transaction, jpa, dirty-checking]
+
+  - slug: spring-security-filter-chain
+    title: How does Spring Security's filter chain work?
+    difficulty: hard
+    frequency: medium
+    tags: [spring-security, filters, authentication]
+    companies: [amazon, microsoft]
+    answer:
+      brief: |
+        Spring Security registers a single servlet filter
+        (`DelegatingFilterProxy`) that delegates to a
+        `SecurityFilterChain` — an ordered list of small filters,
+        each doing one job:
+
+        - `SecurityContextPersistenceFilter` — load auth from session
+        - `HeaderWriterFilter` — security headers (CSP, X-Frame, etc.)
+        - `CsrfFilter` — CSRF token check
+        - `UsernamePasswordAuthenticationFilter` — handle login
+          form submit
+        - `BearerTokenAuthenticationFilter` — JWT
+        - `ExceptionTranslationFilter` — convert
+          AuthenticationException / AccessDeniedException to HTTP
+          responses
+        - `FilterSecurityInterceptor` — actual authorization check
+
+        You configure the chain in `SecurityFilterChain` beans;
+        modern Spring Security (5.7+) prefers the lambda DSL over
+        `WebSecurityConfigurerAdapter`.
+      common_mistakes: |
+        - Adding a custom filter without specifying position —
+          ordering matters a lot.
+        - Forgetting that `permitAll()` still runs CSRF + other
+          filters; for truly anonymous endpoints, use a separate
+          SecurityFilterChain with low priority.
+      related_concepts: [delegating-filter-proxy, csrf, jwt, oauth2]

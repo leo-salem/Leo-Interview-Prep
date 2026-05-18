@@ -1,0 +1,177 @@
+section: low-level-design
+topic:
+  slug: design-patterns-deep
+  name: Design Patterns - Beyond SOLID
+  description: Builder, adapter, decorator, state, chain of responsibility - patterns you actually use.
+  sort_order: 20
+
+questions:
+  - slug: builder-pattern
+    title: When to use the Builder pattern?
+    difficulty: easy
+    frequency: medium
+    tags: [patterns, builder, construction]
+    answer:
+      hint: Many optional parameters; immutable target.
+      brief: |
+        Use Builder when:
+
+        - The class has many constructor parameters (especially
+          optional ones).
+        - You want the constructed object to be immutable.
+        - Construction has steps that benefit from a fluent API.
+
+        Java's standard pattern: static inner Builder class with
+        fluent setters returning `this`, terminal `build()` method
+        constructs the immutable target.
+      common_mistakes: |
+        - Builder for a 3-field class - over-engineering. Use a
+          constructor or record.
+        - Builders that allow `build()` without required fields - move
+          required fields to the Builder constructor.
+        - Mutable target object - defeats the point. Make the target
+          final + private setters used only at construction.
+      real_world_examples: |
+        - `StringBuilder` itself.
+        - `HttpRequest.newBuilder()` in `java.net.http`.
+        - Lombok's `@Builder`.
+        - Protocol Buffers' generated builders.
+      tradeoffs: |
+        Win: readable construction, immutability, ergonomic for
+        optional params. Cost: extra class per target, more code.
+      related_concepts: [factory, immutability, fluent-api]
+      code_snippets:
+        - language: java
+          caption: Classic builder
+          code: |
+            public final class User {
+              private final String name;
+              private final int age;
+              private final String email;
+
+              private User(Builder b) {
+                this.name = b.name; this.age = b.age; this.email = b.email;
+              }
+              public static Builder builder(String name) { return new Builder(name); }
+
+              public static class Builder {
+                private final String name;          // required
+                private int age = 0;                // optional
+                private String email;               // optional
+
+                private Builder(String name) { this.name = name; }
+                public Builder age(int a)     { this.age = a; return this; }
+                public Builder email(String e){ this.email = e; return this; }
+                public User build()           { return new User(this); }
+              }
+            }
+
+  - slug: adapter-pattern
+    title: When to use the Adapter pattern?
+    difficulty: easy
+    frequency: medium
+    tags: [patterns, adapter]
+    answer:
+      hint: Bridge two incompatible interfaces.
+      brief: |
+        You have an existing interface `Target` that your code consumes,
+        and an existing class `Adaptee` with the right behavior but the
+        wrong interface. The **Adapter** implements `Target` and
+        translates calls to `Adaptee`.
+
+        Most common today: wrapping a third-party API to match an
+        internal abstraction. Lets you swap the third-party later
+        without touching call sites.
+      real_world_examples: |
+        - `java.util.Arrays.asList()` adapts an array to a `List` view.
+        - Spring's `HandlerAdapter` adapts various controller styles
+          to the dispatcher's expected interface.
+        - JDBC drivers adapt vendor protocols to the JDBC interface.
+      related_concepts: [decorator, facade, wrapper]
+    follow_ups:
+      - How is Adapter different from Decorator?
+      - When is the Facade pattern a better choice?
+
+  - slug: decorator-pattern
+    title: When to use the Decorator pattern?
+    difficulty: medium
+    frequency: medium
+    tags: [patterns, decorator]
+    answer:
+      hint: Add behavior without subclassing.
+      brief: |
+        Wrap an object in another that implements the same interface
+        and adds behavior before/after delegating. Stack decorators to
+        compose features at runtime without an explosion of subclasses.
+
+        Canonical Java example: `BufferedReader(new InputStreamReader(
+        new FileInputStream(f)))`. Each layer adds a feature
+        (decoding, buffering) without `BufferedFileInputStreamReader`
+        existing as a class.
+      common_mistakes: |
+        - Too many decorator layers - debugging the stack becomes
+          painful.
+        - Decorating with state that should be in the base type -
+          leaks abstraction.
+      real_world_examples: |
+        - `java.io` streams (the classic example).
+        - Spring's transaction proxy decorates your bean to add
+          begin/commit.
+        - HTTP middleware (request/response wrappers).
+      tradeoffs: |
+        Win: composition over inheritance, runtime configurability.
+        Cost: stack traces become deeper; "I/O" no longer points at a
+        single class.
+      related_concepts: [composition, adapter, proxy]
+
+  - slug: state-pattern
+    title: When to use the State pattern?
+    difficulty: medium
+    frequency: medium
+    tags: [patterns, state-machine]
+    answer:
+      hint: Behavior changes substantially based on internal state.
+      brief: |
+        Instead of a `switch (state)` inside every method, give each
+        state its own class implementing a `State` interface. The
+        context holds a reference to the current state and delegates
+        all behavior to it. Transitions are state-class methods that
+        swap the context's state.
+
+        Especially good when transitions follow a finite state machine
+        (order lifecycle, document workflow, connection state).
+      common_mistakes: |
+        - Using state pattern for a 2-state boolean - over-engineering.
+          Use an `if` and move on.
+        - Letting state classes know about each other's internals -
+          breaks encapsulation.
+      real_world_examples: |
+        - Order status: PENDING -> PAID -> SHIPPED -> DELIVERED.
+        - TCP connection states.
+        - Game character AI (idle / patrol / attack).
+      related_concepts: [strategy, state-machine, finite-automata]
+    follow_ups:
+      - How is State different from Strategy?
+      - When would you reach for an FSM library instead?
+
+  - slug: chain-of-responsibility
+    title: When to use the Chain of Responsibility pattern?
+    difficulty: medium
+    frequency: low
+    tags: [patterns, middleware]
+    answer:
+      hint: Request flows through a sequence of handlers; each can stop or pass.
+      brief: |
+        A linked sequence of handlers. Each handler decides whether to
+        process the request, pass it on, or both. Caller doesn't know
+        which handler does the work.
+
+        Most modern web frameworks' middleware (Express, ASP.NET, Spring
+        filters, Servlet filters) is this pattern: each middleware can
+        terminate, transform, or pass the request to the next.
+      real_world_examples: |
+        - Servlet `FilterChain` - auth filter, logging filter, etc.
+        - Spring Security `SecurityFilterChain`.
+        - Express.js middleware.
+        - SLF4J / Log4j appender chains.
+      related_concepts: [middleware, interceptor, pipeline]

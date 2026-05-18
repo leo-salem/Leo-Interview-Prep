@@ -1,0 +1,404 @@
+section: system-design
+topic:
+  slug: spof-and-redundancy
+  name: SPOF and Redundancy
+  description: Identifying SPOFs, N+1, multi-AZ, multi-region, failover, split brain, quorum.
+  sort_order: 130
+
+resources:
+  - title: "Wikipedia - Single point of failure"
+    url: https://en.wikipedia.org/wiki/Single_point_of_failure
+    description: Definition, identification, IT examples, redundancy as mitigation
+  - title: "donnemartin/system-design-primer - Availability patterns"
+    url: https://github.com/donnemartin/system-design-primer
+    description: Failover (active-passive, active-active), replication, LB-as-SPOF
+  - title: "Wikipedia - High availability"
+    url: https://en.wikipedia.org/wiki/High_availability
+    description: Redundancy principles, parallel redundancy formula
+
+questions:
+  - slug: spof-definition
+    title: What is a single point of failure?
+    difficulty: easy
+    frequency: high
+    tags: [spof, fundamentals, reliability]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Single_point_of_failure
+    source_section: "Single point of failure - Overview"
+    body: |
+      Define SPOF formally and give a non-IT and an IT example so
+      the concept is grounded.
+    answer:
+      hint: It's any component whose failure stops the entire system.
+      brief: |
+        Per Wikipedia, a SPOF is "a part of a system that would stop
+        the entire system from working if it were to fail." The
+        defining trait is the absence of backup - if it dies, the
+        system dies.
+
+        Non-IT example from Wikipedia: a tree care company with a
+        single woodchipper. If the chipper breaks, no jobs get
+        finished - the whole operation halts.
+
+        IT examples: a single web server, a single database master
+        with no replica, a single load balancer, the only router
+        connecting your office to the internet, the only DNS
+        provider for your domain.
+
+        Detecting SPOFs is mostly a tracing exercise: pick any user
+        flow and ask "if this component dies right now, does the
+        flow still complete?" For every "no," you have a SPOF.
+      related_concepts: [redundancy, blast-radius, fault-tolerance]
+    follow_ups:
+      - Is your CI/CD pipeline a SPOF for production? When does it matter?
+
+  - slug: identifying-spofs
+    title: How do you systematically identify SPOFs in an existing system?
+    difficulty: medium
+    frequency: medium
+    tags: [spof, architecture-review, reliability]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Single_point_of_failure
+    source_section: "Single point of failure - Identification"
+    body: |
+      You inherit a system. Walk through how you'd map and rank its
+      single points of failure.
+    answer:
+      hint: Diagram every dependency, then ask "what if this one box dies?" for each.
+      brief: |
+        Per Wikipedia: "Assessment involves recognizing critical
+        components whose malfunction triggers total system
+        breakdown."
+
+        Practical approach:
+
+        1. **Draw the architecture** - every service, database, LB,
+           DNS, IdP, queue, external API. Show dependencies as
+           arrows.
+        2. **Walk one user flow at a time** - "checkout" is more
+           informative than "render homepage." For each component
+           in the flow ask: how many independent instances exist?
+        3. **Look up the layers** - hardware (one rack, one power
+           bus), virtualization (one hypervisor), region (one AWS
+           AZ), provider (one cloud), team (one person who knows
+           the runbook).
+        4. **Check the support tier too** - your monitoring, paging,
+           deployment, and secrets management can all be SPOFs that
+           don't break prod directly but disable your response.
+        5. **Rank by blast radius x likelihood** - the DB primary
+           is a bigger deal than the search index. Fix expensively-
+           shared SPOFs first.
+
+        Wikipedia notes "User error" remains "the most consistent
+        SPOF in complex systems" - and that one is fixed by process
+        and tooling, not redundancy.
+      common_mistakes: |
+        Only considering hardware. A single ops engineer who knows
+        how to deploy is a SPOF. A single AWS account with no break-
+        glass is a SPOF. A signing key on one laptop is a SPOF.
+      related_concepts: [fmea, dependency-mapping, runbooks]
+    follow_ups:
+      - How do you find SPOFs your dependency diagram doesn't show?
+
+  - slug: n-plus-one-redundancy
+    title: What does N+1 redundancy mean and when is it not enough?
+    difficulty: medium
+    frequency: medium
+    tags: [redundancy, n-plus-one, capacity]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/High_availability
+    source_section: "High availability - Redundancy schemes"
+    body: |
+      Define N+1 redundancy, contrast with 2N, and give a case
+      where N+1 isn't sufficient.
+    answer:
+      hint: N+1 means one spare on top of N working units.
+      brief: |
+        **N+1** - run one more unit than you strictly need to serve
+        the load. If peak traffic needs 4 instances, run 5. The
+        extra one absorbs the loss of any single component without
+        degradation.
+
+        **2N** - run double the required capacity, typically split
+        into two independent banks. Tolerates losing an entire bank
+        (e.g., a full AZ).
+
+        **2N+1** - both at once: two banks, each with N+1.
+
+        When N+1 isn't enough:
+
+        - **Correlated failures** - if all your "instances" are in
+          one rack, one PDU failure takes all of them. Per the HA
+          article, the parallel redundancy formula only works "through
+          independent failure modes." N+1 in one AZ is one rack
+          fire from zero.
+        - **Multi-failure windows** - during a rolling deploy you've
+          already lost one node. A second concurrent failure leaves
+          you under-capacity. Use N+2 if your deploy duration is
+          long relative to MTBF.
+        - **Maintenance** - taking a node down for patching is
+          equivalent to a failure. N+1 means you can't patch one
+          and survive an unrelated failure.
+
+        Picking N+1 vs 2N is a cost vs reliability dial: 2N roughly
+        doubles your infrastructure bill.
+      related_concepts: [multi-az, capacity-planning, blast-radius]
+    follow_ups:
+      - Where does Kubernetes' "PodDisruptionBudget" fit in this picture?
+
+  - slug: multi-az
+    title: What does multi-AZ buy you and what does it not?
+    difficulty: medium
+    frequency: high
+    tags: [redundancy, multi-az, cloud, aws]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Single_point_of_failure
+    source_section: "Single point of failure - Redundancy as mitigation"
+    body: |
+      Cloud "Availability Zones" are pitched as the basic unit of
+      redundancy. What failure modes do they cover, what failure
+      modes do they NOT cover, and what does that mean for your
+      design?
+    answer:
+      hint: Multi-AZ survives a datacenter outage. It does not survive a region or provider outage.
+      brief: |
+        Per Wikipedia on SPOF mitigation, redundancy operates at
+        multiple levels: "Component level: spare parts," "System
+        level: multiple machines with load balancers," and "Site
+        level: geographically replicated clusters for disaster
+        recovery."
+
+        AZs sit between "system level" and "site level." An AZ is a
+        physically isolated datacenter (separate power, cooling,
+        network) within a region. AZs in the same region are within
+        a few ms of each other so sync replication is viable.
+
+        Multi-AZ covers:
+
+        - Single rack / hypervisor / switch failures
+        - A whole datacenter going down (fire, power, flood)
+        - Loss of one AZ's network or storage
+
+        Multi-AZ does NOT cover:
+
+        - Region-wide outages (us-east-1 control plane bugs, BGP
+          mistakes affecting the whole region)
+        - Cloud-provider-wide outages (rare but they happen)
+        - Logical failures (bad deploy, schema migration that
+          corrupts data) - those propagate to all AZs
+        - DNS, IAM, or other global services going down
+
+        That's why critical workloads layer: multi-AZ for normal
+        HA, multi-region for disaster recovery, and sometimes multi-
+        provider for the truly paranoid.
+      related_concepts: [multi-region, dr, blast-radius]
+    follow_ups:
+      - What's the difference between an "active-active multi-region" and "warm DR" setup?
+
+  - slug: multi-region
+    title: When do you actually need multi-region, and what does it cost?
+    difficulty: hard
+    frequency: medium
+    tags: [redundancy, multi-region, dr, latency]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "Availability patterns"
+    body: |
+      Multi-region is expensive and complex. Walk through the
+      reasons you'd actually pay for it, and what the architectural
+      cost looks like.
+    answer:
+      hint: "Three reasons - regional DR, low-latency global users, regulatory data residency."
+      brief: |
+        Multi-region buys you three distinct things:
+
+        1. **Disaster recovery from regional outages** - the cloud
+           provider's us-east-1 goes down, you fail over to us-west-2.
+        2. **Latency for global users** - a European user hits a
+           European region in 30ms instead of crossing the Atlantic
+           in 150ms.
+        3. **Data residency** - EU user data stored only in EU
+           (GDPR), US in US, etc.
+
+        Architectural costs:
+
+        - **Cross-region replication** is async at WAN latency.
+          Strong consistency across regions is nearly impossible
+          without unacceptable write latency - so you embrace
+          eventual consistency.
+        - **Write conflicts** - active-active multi-region with
+          writes everywhere requires conflict resolution (CRDTs,
+          last-write-wins, or app-level merging).
+        - **Cost** - bandwidth between regions is the expensive
+          line item.
+        - **Operational complexity** - twice the deploys, twice the
+          monitoring, region-aware routing.
+
+        The SDP framing: failover "adds more hardware and additional
+        complexity" with "potential data loss if the active fails
+        before any newly written data can be replicated."
+
+        Pattern selection: warm-standby (cheaper, slower failover)
+        for DR-only needs; active-active for latency/global; pilot-
+        light (data replicated, compute idle) when budget is tight.
+      tradeoffs: |
+        Most companies should NOT be multi-region. The complexity
+        bill is real, and a multi-AZ design in one region already
+        delivers 99.99%+. Only go multi-region when you've
+        identified a real regional-outage or latency or regulatory
+        requirement.
+      related_concepts: [active-active, warm-standby, pilot-light, crdt]
+    follow_ups:
+      - How does DynamoDB Global Tables handle multi-region writes?
+
+  - slug: failover-mechanisms
+    title: How does automated failover actually work?
+    difficulty: hard
+    frequency: medium
+    tags: [failover, ha, redundancy]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "Availability patterns - Failover"
+    body: |
+      Take a stateful primary/standby pair (e.g., Postgres). Walk
+      through exactly what happens when the primary dies, end to end.
+    answer:
+      hint: Detect, decide, promote, redirect - and don't drop writes in flight.
+      brief: |
+        Per the System Design Primer: in active-passive failover,
+        "heartbeats are sent between the active and the passive
+        server on standby. If the heartbeat is interrupted, the
+        passive server takes over the active's IP address and
+        resumes service."
+
+        Step by step:
+
+        1. **Detect** - a coordinator (Patroni, etcd-backed manager,
+           cloud RDS controller) watches the primary's heartbeat.
+           After N missed beats, it declares the primary dead.
+        2. **Decide** - among the replicas, pick the most up-to-
+           date one. If you have multiple coordinators, run
+           consensus (Raft) so they agree on the choice.
+        3. **Fence the old primary** - if it's still alive but
+           unreachable, prevent it from accepting writes (STONITH:
+           "Shoot The Other Node In The Head"). Otherwise you get
+           split brain.
+        4. **Promote** - the new primary stops being read-only and
+           starts accepting writes.
+        5. **Redirect** - update the VIP, DNS record, or service
+           discovery so clients talk to the new primary.
+        6. **Rebuild** - the old primary comes back as a replica
+           after sync.
+
+        SDP warning: "Potential data loss if the active fails before
+        any newly written data can be replicated to the passive."
+        With async replication, the in-flight write window can be
+        lost on failover.
+      common_mistakes: |
+        Skipping the fencing step. If both old and new primary
+        accept writes simultaneously, you've got divergent state
+        that's painful or impossible to merge.
+      related_concepts: [stonith, fencing, raft, leader-election]
+    follow_ups:
+      - How does Postgres synchronous_commit help (and hurt) failover?
+
+  - slug: split-brain
+    title: What is split brain and how do you prevent it?
+    difficulty: hard
+    frequency: medium
+    tags: [split-brain, consensus, redundancy]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Single_point_of_failure
+    source_section: "Single point of failure - Redundancy"
+    body: |
+      The failure mode redundancy *creates*: two nodes both
+      believing they're the leader at the same time. Define split
+      brain and the standard defenses.
+    answer:
+      hint: Split brain happens when a network partition leaves both halves thinking they're the only survivor.
+      brief: |
+        A network partition cuts a redundant cluster into two
+        groups. Each group can no longer see the other. If both
+        groups assume the other is dead and elect a new leader,
+        you now have two leaders accepting writes - "split brain."
+        Worse than no leader: divergent state that's hard or
+        impossible to merge afterward.
+
+        Standard defenses:
+
+        - **Quorum** - require a majority of nodes to elect a
+          leader. In a 3-node cluster, you need 2 votes. A
+          partition that isolates 1 node cannot form a quorum, so
+          it can't act. Only the majority side keeps accepting
+          writes.
+        - **Fencing (STONITH)** - the new leader physically kills
+          the old one (force-reboot, cut storage access) before
+          taking over. Hardware-level guarantee that the old one
+          can't write.
+        - **Witness / arbiter** - in 2-node setups, add a tiny
+          third "witness" node just to break ties. Common in
+          MongoDB and SQL Server.
+        - **Lease-based leadership** - the leader holds a time-
+          bounded lease and must renew it. If it can't reach the
+          lease store, it must step down before its lease expires.
+
+        The deepest defense is consensus: Raft, Paxos, or ZAB. They
+        mathematically guarantee at most one leader per term, at
+        the cost of needing a majority to make progress.
+      common_mistakes: |
+        Even-numbered clusters. A 2-node setup has no majority
+        possible - every partition is 1-1. Use 3 or 5. Same reason
+        Kubernetes etcd is always run with an odd number.
+      related_concepts: [quorum, raft, paxos, fencing]
+    follow_ups:
+      - Why is a 4-node Raft cluster no more reliable than a 3-node one?
+
+  - slug: quorum
+    title: What is a quorum and how does it relate to consistency and availability?
+    difficulty: hard
+    frequency: medium
+    tags: [quorum, consensus, consistency]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Single_point_of_failure
+    source_section: "Single point of failure - Redundancy"
+    body: |
+      Quorum keeps showing up - in Raft, in Dynamo-style R/W tuning,
+      in ZooKeeper. Pin down what it formally means and the W + R > N
+      trick.
+    answer:
+      hint: Quorum is the minimum number of nodes that must agree for an operation to count.
+      brief: |
+        A quorum is the minimum number of nodes (votes) required for
+        an operation to be considered authoritative. For a cluster
+        of N nodes, the typical quorum is `floor(N/2) + 1` - a
+        strict majority.
+
+        Why a majority: any two majority subsets must overlap by at
+        least one node. That overlap is what guarantees a new
+        leader sees the last committed write, and what prevents
+        split brain.
+
+        In Dynamo-style quorum reads/writes, you tune three
+        numbers:
+
+        - **N** - replication factor (e.g., 3 copies)
+        - **W** - write quorum (writes must succeed on W replicas)
+        - **R** - read quorum (reads must contact R replicas)
+
+        The rule `W + R > N` guarantees that any read overlaps
+        with the latest write by at least one replica. So a
+        configuration like N=3, W=2, R=2 gives strong-ish
+        consistency while tolerating one replica down. N=3, W=1,
+        R=1 is fast and AP but eventually consistent (writes can
+        miss reads).
+
+        Tradeoff: high quorums = strong consistency but lower
+        availability (any quorum-sized failure stops you). Low
+        quorums = fast and available but stale reads are possible.
+      tradeoffs: |
+        Quorum costs latency - every write waits for W ACKs, every
+        read waits for R responses. Larger N protects against more
+        failures but raises the quorum threshold proportionally.
+      related_concepts: [raft, dynamo-style, sloppy-quorum, hinted-handoff]
+    follow_ups:
+      - What's a "sloppy quorum" in Dynamo and what does it sacrifice?

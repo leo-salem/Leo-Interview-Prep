@@ -1,0 +1,951 @@
+section: java-developer
+topic:
+  slug: jvm-production-forensics
+  name: JVM Production Forensics
+  description: Post-mortem investigation of JVM incidents - heap dumps, thread dumps, classloader leaks, metaspace OOMs, native memory, and what each artifact reveals.
+  sort_order: 100
+
+resources:
+  - title: "Eclipse MAT Documentation"
+    url: https://www.eclipse.org/mat/documentation/
+    description: Official Memory Analyzer Tool docs covering dominator tree, retained/shallow heap, leak suspects, and histogram views for hprof post-mortem analysis.
+  - title: "JDK 21 Troubleshooting - Diagnostic Tools"
+    url: https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html
+    description: Authoritative reference for jcmd, jmap, jstack, jstat, jhsdb, JFR and Native Memory Tracking on a running or crashed JVM.
+  - title: "JVM Anatomy Quarks (Aleksey Shipilev)"
+    url: https://shipilev.net/jvm/anatomy-quarks/
+    description: Deep short essays on JVM internals - useful for understanding what an artifact actually reflects about runtime behavior.
+  - title: "Java Class Loader - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Java_Classloader
+    description: Background on classloader hierarchy and delegation, foundational for diagnosing classloader leaks in webapp redeploys.
+
+questions:
+  - slug: heap-dump-capture-strategy
+    title: How do you capture a heap dump from a production JVM that is misbehaving?
+    difficulty: medium
+    frequency: high
+    tags: [forensics, heap-dump, jmap, jcmd]
+    source_repo: oracle-jdk21-troubleshoot
+    source_url: https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html
+    source_section: "jcmd / jmap / HeapDumpOnOutOfMemoryError"
+    body: |
+      It is 3 AM. A pod is OOMing every 40 minutes and the team is
+      ready to bump heap and go back to bed. Before you do, you want
+      a heap dump. Walk through your options: what command would you
+      actually run, what JVM flags should already have been set, and
+      what are the side effects on the running process?
+
+          $ jcmd 7060 GC.heap_dump filename=/var/dumps/app.hprof
+          7060:
+          Heap dump file created [842 MB in 4.13 seconds]
+    answer:
+      hint: Three real options - jcmd, jmap, and -XX:+HeapDumpOnOutOfMemoryError. Each freezes the JVM.
+      brief: |
+        Three viable capture mechanisms:
+
+        1. jcmd PID GC.heap_dump filename=app.hprof - modern,
+           preferred. Internally triggers a full GC by default so the
+           dump only contains live objects. Add -all to skip the GC.
+        2. jmap -dump:live,format=b,file=app.hprof PID - legacy
+           equivalent. The :live qualifier matters: without it the
+           dump includes unreachable objects awaiting collection,
+           inflating size and noise.
+        3. -XX:+HeapDumpOnOutOfMemoryError plus
+           -XX:HeapDumpPath=/var/dumps/ - the JVM auto-dumps on the
+           OOM that kills it. This is the single most valuable flag
+           to have on every prod JVM.
+
+        Side effects to plan for: capturing a 16 GB heap is a
+        stop-the-world pause of tens of seconds. Disk space must be
+        at least heap size. On Kubernetes, the dump path must live
+        on a PersistentVolume or you lose it when the pod restarts.
+      deep: |
+        For a recurring OOM, the timing matters. A dump taken when
+        usage is at 40% tells you nothing useful. You want the dump
+        captured close to the failure - which is exactly what
+        HeapDumpOnOutOfMemoryError gives you, for free, automatically,
+        at the worst possible moment.
+
+        Alternatives when the JVM is already wedged or crashed:
+        - jhsdb jmap --binaryheap --pid PID against a hung process
+        - jhsdb jmap --binaryheap --exe java --core core.NNNN
+          against a kernel-generated core dump
+        - kill -3 PID writes a thread dump to stdout but no heap
+          dump - common confusion among juniors.
+
+        The "live" qualifier internally calls GC. If you suspect
+        the leak involves objects that the GC genuinely cannot
+        reclaim (Finalizer queue clog, reference processing
+        backlog), take a full dump as well so you can see both
+        populations.
+      common_mistakes: |
+        - Capturing without :live and then drowning in transient
+          allocations.
+        - No HeapDumpPath set, so the dump lands in the working
+          directory of a container that exits before anyone can grab
+          the file.
+        - Running jmap on a healthy peer pod and analyzing that,
+          then concluding nothing is wrong.
+      tradeoffs: |
+        jcmd is preferred for new code but jmap is what most ops
+        runbooks still reference. The output format is identical so
+        analysis tools do not care.
+      related_concepts: [hprof, full-gc, stop-the-world, mat]
+    follow_ups:
+      - How would you capture a heap dump from a JVM running inside a Kubernetes pod with no shell access?
+      - Why might GC.heap_dump return success but produce a truncated file?
+
+  - slug: mat-dominator-tree-narrative
+    title: Walk me through how you would use Eclipse MAT to find a leak in a 12 GB heap dump.
+    difficulty: hard
+    frequency: high
+    tags: [forensics, mat, dominator-tree, heap-analysis]
+    source_repo: eclipse-mat
+    source_url: https://www.eclipse.org/mat/documentation/
+    source_section: "Dominator Tree and Leak Suspects"
+    body: |
+      You have a 12 GB hprof on your laptop. The team thinks it is a
+      leak but no-one is sure where. Open MAT and tell me exactly
+      what you click, in order, and what you are looking for.
+
+          Class Name                              | Shallow Heap | Retained Heap
+          ----------------------------------------+--------------+---------------
+          char[]                                  |  1,204,832   |  1,204,832
+          java.lang.String                        |    602,416   |  1,807,248
+          com.acme.cache.SessionCache             |        128   |  9,420,118,440
+          java.util.HashMap$Node[]                |    402,200   |  4,103,228,448
+    answer:
+      hint: Leak Suspects first, then Dominator Tree, then path-to-GC-roots on the prime suspect.
+      brief: |
+        Standard investigative flow:
+
+        1. Run the Leak Suspects Report (auto-generated on first
+           open). It groups dominators by retained heap and tells
+           you "suspect 1 occupies 78% of the heap." Two-thirds of
+           investigations end here.
+        2. Open the Dominator Tree. Sort by Retained Heap descending.
+           The top objects are the ones whose removal would actually
+           free memory.
+        3. On the top suspect, right-click -> Path to GC Roots ->
+           exclude weak/soft/phantom references. This gives you the
+           chain of strong references keeping the object alive -
+           that chain is the leak path.
+        4. Cross-check with the Histogram view grouped by class
+           loader to see if a single loader holds suspicious amounts.
+
+        In the snippet above the smoking gun is SessionCache
+        retaining 9.4 GB through a HashMap node array - a classic
+        unbounded cache leak.
+      deep: |
+        The dominator tree answers "if I deleted this object, how
+        much would actually be freed?" That is the single most
+        useful question in leak analysis. A normal tree-view of
+        references would tell you a String references its char[]
+        and conclude nothing.
+
+        Useful MAT queries beyond the GUI flow:
+        - SELECT * FROM INSTANCEOF java.lang.ClassLoader - shows
+          every classloader. Suspicious if you see 20 instances of
+          the same WebappClassLoader in a Tomcat dump.
+        - OQL: SELECT s.value.toString() FROM
+          java.lang.String s WHERE s.value.@length > 1000 - large
+          strings, often base64 blobs cached unintentionally.
+        - Duplicate Classes report - same class loaded by multiple
+          loaders, the canonical signature of a classloader leak.
+
+        MAT works on a parsed index, not the raw hprof, so the
+        first open of a 12 GB dump takes 10 minutes and produces
+        several GB of .index files. Keep them; reopening is fast.
+      common_mistakes: |
+        - Sorting the histogram by shallow heap and concluding
+          char[] is the leak. char[] is always the top entry by
+          shallow size; it tells you nothing.
+        - Following references "into" the object instead of out -
+          you want to know who is holding the object, not what it
+          holds.
+        - Forgetting -Xmx on MAT itself. Opening a 12 GB dump
+          requires several GB of analyzer heap; default 1 GB OOMs.
+      tradeoffs: |
+        MAT is desktop-only and offline. For huge dumps the
+        alternative is heapdump-tool or a streaming analyzer, but
+        the MAT UX is unmatched for ad-hoc investigation.
+      related_concepts: [retained-heap, shallow-heap, gc-roots, oql]
+    follow_ups:
+      - What is the difference between shallow heap and retained heap and why does it matter?
+      - How would you find the leak if every dominator at the top is a JVM internal like char or byte arrays?
+
+  - slug: retained-vs-shallow-heap
+    title: Retained heap versus shallow heap - explain the difference using an example.
+    difficulty: medium
+    frequency: medium
+    tags: [forensics, retained-heap, shallow-heap, mat]
+    source_repo: eclipse-mat
+    source_url: https://www.eclipse.org/mat/documentation/
+    source_section: "Concepts - Shallow vs Retained Size"
+    body: |
+      In a MAT histogram you see this row for a single object:
+
+          Class            | Shallow Heap | Retained Heap
+          -----------------+--------------+---------------
+          HashMap          |       48 B   |   840 MB
+
+      Why is retained 18 million times shallow, and what does each
+      number mean for your investigation?
+    answer:
+      hint: Shallow is just the object header and fields. Retained is everything you would free by deleting it.
+      brief: |
+        Shallow heap is the memory occupied by the object's own
+        fields - for a HashMap, that is the header, the size int,
+        the threshold int, the reference to the table array.
+        Roughly 48 bytes. Nothing more.
+
+        Retained heap is the sum of shallow heap for the object
+        plus every object dominated by it - i.e. every object that
+        would become garbage if this object disappeared. The 840
+        MB tells you: this HashMap exclusively keeps 840 MB alive.
+        Drop the map, GC reclaims 840 MB.
+
+        For leak hunting, retained heap is the metric you sort on.
+        Shallow heap is what shows up first if you mis-sort.
+      deep: |
+        Domination is a graph-theoretic concept. Object X dominates
+        Y if every reference path from a GC root to Y passes
+        through X. If Y is referenced from two unrelated places,
+        neither dominates it; only their common ancestor does.
+
+        That means retained heap is not double-counted across
+        objects: the dominator tree partitions live memory. Summing
+        all top-level dominators equals total live heap, exactly.
+
+        Why this matters for diagnosis: an object can have huge
+        outgoing references and still small retained size if its
+        children are also held by other roots. A SessionCache with
+        small retained heap means "this cache shares its contents
+        with the main object store, removing the cache will not
+        free memory." A large retained heap means "this cache is
+        the sole owner - delete it and reclaim the memory."
+      common_mistakes: |
+        - Confusing "size of all reachable objects" with retained
+          heap. Reachable double-counts; retained does not.
+        - Treating shallow heap as a useful leak metric. It only
+          matters when you literally have billions of one type of
+          object.
+      related_concepts: [dominator-tree, gc-roots, mat]
+    follow_ups:
+      - Why is summing retained heap across top-level dominators safe but summing across arbitrary objects is not?
+      - How does a soft reference change the domination relationship?
+
+  - slug: three-thread-dumps-ten-seconds
+    title: Why do experienced engineers take three thread dumps ten seconds apart?
+    difficulty: medium
+    frequency: high
+    tags: [forensics, thread-dump, jstack, deadlock]
+    source_repo: oracle-jdk21-troubleshoot
+    source_url: https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html
+    source_section: "jstack / Thread.print"
+    body: |
+      Your senior on-call says "grab three dumps, ten seconds apart,
+      then we will look." Why three? Why ten seconds? What signal
+      are you trying to extract from comparing them?
+
+          $ for i in 1 2 3; do jstack 7060 > dump-$i.txt; sleep 10; done
+    answer:
+      hint: One dump is a snapshot; three dumps reveal motion - or the lack of it.
+      brief: |
+        A single thread dump is a frozen frame. It cannot
+        distinguish between "thread is briefly waiting on a lock"
+        and "thread has been waiting for an hour." Three dumps,
+        spaced by an interval longer than typical request latency,
+        let you compare:
+
+        - Threads in the same state with the same stack across
+          all three dumps are stuck. That is your bug.
+        - Threads in different states or different stacks are
+          working normally.
+        - A pool where every thread is BLOCKED on the same monitor
+          across all three is contended on that monitor.
+        - A pool where every thread is RUNNABLE on the same line
+          of code is a hot CPU loop, not a deadlock.
+
+        Ten seconds is the practical compromise: long enough that
+        any reasonable request has finished and any blocked thread
+        is clearly blocked, short enough that you collect during
+        the same incident.
+      deep: |
+        Static thread-dump triage:
+        - If any thread is in state BLOCKED waiting for a monitor
+          held by another thread that is also BLOCKED on a monitor
+          held by the first, the JVM prints "Found one Java-level
+          deadlock" at the bottom. jstack -l detects this for you.
+        - WAITING threads with parking to wait for
+          java.util.concurrent.locks.* are usually fine - they are
+          blocked on application-level signals like a queue.
+        - Many threads RUNNABLE on SocketRead0 means downstream is
+          slow, not your service.
+        - Many threads RUNNABLE inside a hot method across all
+          three dumps - profile that method.
+
+        Tooling beyond raw text: fastthread.io, samurai, and the
+        IntelliJ Thread Dump Analyzer cluster threads by stack
+        similarity so you do not eyeball 800 threads by hand.
+      common_mistakes: |
+        - Taking one dump, seeing 80% of threads "BLOCKED", and
+          declaring contention. They might be in a perfectly normal
+          steady-state wait on the request queue.
+        - Comparing dumps from different JVMs (autoscaler spun up
+          a new pod between dump 2 and 3).
+      tradeoffs: |
+        Thread dumps are nearly free - one safepoint, milliseconds
+        of pause. Take more than you think you need; storage is
+        cheap.
+      related_concepts: [thread-states, deadlock, monitor-contention]
+    follow_ups:
+      - How do you distinguish lock contention from genuine deadlock from a single dump?
+      - What information does jstack -l add that plain jstack does not?
+
+  - slug: reading-thread-states
+    title: A thread is in state TIMED_WAITING (parking) - what does that actually tell you?
+    difficulty: medium
+    frequency: medium
+    tags: [forensics, thread-states, jstack]
+    source_repo: oracle-jdk21-troubleshoot
+    source_url: https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html
+    source_section: "Thread States in jstack Output"
+    body: |
+      Decode this stack and explain what the thread is doing,
+      whether it is a problem, and how you would verify.
+
+          "pool-3-thread-7" #142 prio=5 os_prio=0 tid=0x00007f... nid=0x4a21 waiting on condition [0x00007f...]
+             java.lang.Thread.State: TIMED_WAITING (parking)
+                  at jdk.internal.misc.Unsafe.park(Native Method)
+                  - parking to wait for  <0x00000007aabb1c40> (a java.util.concurrent.SynchronousQueue$TransferStack)
+                  at java.util.concurrent.locks.LockSupport.parkNanos(LockSupport.java:252)
+                  at java.util.concurrent.SynchronousQueue$TransferStack.awaitFulfill(...)
+                  at java.util.concurrent.ThreadPoolExecutor.getTask(ThreadPoolExecutor.java:1066)
+                  at java.util.concurrent.ThreadPoolExecutor.runWorker(...)
+    answer:
+      hint: This is an idle worker waiting for work, not a stuck thread.
+      brief: |
+        The five non-NEW states you will actually see:
+
+        - RUNNABLE - executing or willing to execute. Says nothing
+          about whether it is doing useful work; SocketRead0 shows
+          as RUNNABLE even though it is blocked in the kernel.
+        - BLOCKED - waiting to acquire an intrinsic monitor (a
+          synchronized block). Genuine lock contention.
+        - WAITING - blocked on Object.wait, LockSupport.park, or
+          Thread.join with no timeout.
+        - TIMED_WAITING - same as WAITING but with a timeout
+          (sleep, wait(ms), parkNanos).
+        - TERMINATED - finished.
+
+        The given stack is a ThreadPoolExecutor worker calling
+        getTask() -> SynchronousQueue.awaitFulfill() -> parkNanos.
+        Translation: an idle worker waiting up to keepAliveTime
+        for the next task. This is healthy. A pool with all 200
+        threads in this exact stack just means low load.
+      deep: |
+        Diagnostic patterns by state population:
+
+        - 90% of threads BLOCKED on one monitor address: serial
+          bottleneck. Find the synchronized block and remove or
+          shorten the critical section.
+        - 90% RUNNABLE deep inside JDBC or HTTP client: downstream
+          stall. Your JVM is healthy; the database or remote
+          service is the suspect.
+        - WAITING on a CountDownLatch or Phaser: orchestrated
+          coordination. Look at who should be counting down.
+        - TIMED_WAITING on a queue poll: idle worker. Boring.
+
+        The key reading skill is the line beneath the state:
+        "parking to wait for <0xADDRESS>". That address identifies
+        the lock object. Multiple threads parking on the same
+        address means they share the same lock - genuine
+        contention. Different addresses with the same stack means
+        each is waiting on its own queue and there is no
+        contention, just low load.
+      common_mistakes: |
+        - Counting BLOCKED threads and panicking, without checking
+          whether they are blocked on the same monitor.
+        - Treating "RUNNABLE" as "doing work" - many RUNNABLE
+          threads are blocked on syscalls and consume no CPU.
+      related_concepts: [thread-pool, synchronized, locksupport]
+    follow_ups:
+      - Why is SocketRead0 reported as RUNNABLE even though the kernel has parked the thread?
+      - How would you tell apart "all threads idle waiting for work" from "all threads deadlocked on an empty queue"?
+
+  - slug: classloader-leak-webapp-redeploy
+    title: A Tomcat webapp leaks memory on every redeploy. Walk me through a classloader leak investigation.
+    difficulty: hard
+    frequency: medium
+    tags: [forensics, classloader, metaspace, leak]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Java_Classloader
+    source_section: "Classloader Hierarchy and Webapp Servers"
+    body: |
+      A team redeploys their Spring webapp to Tomcat without
+      restarting the JVM. After ~15 redeploys, the JVM dies with
+      OutOfMemoryError: Metaspace. Explain the mechanism and how
+      you would prove it from a heap dump.
+
+          MAT: Duplicate Classes report
+          -----------------------------
+          com.acme.service.OrderService    - loaded by 14 classloaders
+          org.apache.catalina.loader.ParallelWebappClassLoader@... (x14)
+    answer:
+      hint: One outside reference to one webapp class pins the entire WebappClassLoader, and every class it loaded, forever.
+      brief: |
+        How redeploy is supposed to work: Tomcat creates a fresh
+        WebappClassLoader, loads the webapp's classes into it,
+        runs the app. On redeploy it discards the old loader and
+        every Class object loaded by it should become unreachable
+        and metaspace freed.
+
+        How redeploy actually leaks: any reference from outside
+        the webapp (a thread the app started, a ThreadLocal a
+        request handler set, a JDBC driver registered with the
+        DriverManager, a JMX MBean, a shutdown hook, a static cache
+        in a JDK class) to anything inside the webapp pins the
+        entire ClassLoader and every Class it loaded - the Class
+        object holds a strong reference to its loader.
+
+        Each redeploy adds one orphan WebappClassLoader to the
+        heap. Each loader keeps a copy of every class. 14
+        redeploys later, metaspace is full.
+
+        Proof from a heap dump: MAT's Duplicate Classes report
+        shows the same class loaded by N WebappClassLoaders. Then
+        path-to-GC-roots on one of the orphan loaders to find the
+        external reference still pinning it.
+      deep: |
+        The most common culprits, ranked:
+
+        1. ThreadLocal values from request threads - the request
+           thread comes from Tomcat's pool, lives across redeploys,
+           and its ThreadLocalMap pins everything the value
+           references including the value's class and that class's
+           loader.
+        2. JDBC drivers registered with java.sql.DriverManager.
+           The driver class is webapp-loaded; DriverManager lives
+           in the bootstrap classloader and keeps a reference.
+        3. Threads the webapp started but never stopped - the
+           Thread holds its context classloader.
+        4. MBeans the webapp registered and forgot to unregister.
+        5. Static fields in JDK or library classes caching webapp
+           objects: java.beans.Introspector cache,
+           javax.imageio.ImageIO providers.
+
+        Tomcat does try to remediate (ThreadLocal cleanup, driver
+        deregistration on stop) but cannot catch everything. The
+        clean answer is "restart the JVM on every deploy" - which
+        is exactly what containers and immutable infra give you for
+        free.
+      common_mistakes: |
+        - Bumping -XX:MaxMetaspaceSize. Buys you redeploys until it
+          fails again at a higher number. Does not fix anything.
+        - Assuming metaspace OOM = "too many classes" and blaming
+          a fat dependency. The class count grows linearly per
+          redeploy, regardless of fat-ness.
+        - Forgetting that a class object has a strong reference
+          back to its loader. The leak is bidirectional.
+      tradeoffs: |
+        Hot redeploy was a 2000s optimisation for slow JVM startup.
+        With modern startup times and container orchestration,
+        "redeploy" should mean "restart the JVM with new code." The
+        whole class of leaks disappears.
+      related_concepts: [webapp-classloader, threadlocal, metaspace, gc-roots]
+    follow_ups:
+      - Why does setting -XX:MaxMetaspaceSize delay the failure but not fix it?
+      - How does Tomcat's ParallelWebappClassLoader differ from a child-first delegation policy?
+
+  - slug: metaspace-oom-root-cause
+    title: OutOfMemoryError - Metaspace. Where do you start when heap shows 30% used?
+    difficulty: hard
+    frequency: medium
+    tags: [forensics, metaspace, classloader, oom]
+    source_repo: oracle-jdk21-troubleshoot
+    source_url: https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html
+    source_section: "Native Memory Tracking and Class Statistics"
+    body: |
+      Production alert fires: OutOfMemoryError: Metaspace. The
+      heap dashboard shows old gen at 30%. There is no obvious
+      memory pressure. What is actually going on and how do you
+      diagnose it?
+
+          $ jcmd 7060 GC.class_stats
+          Index    Super  InstSize  InstCount  TotalSize ClassName
+              1        -        16     283441    4535056 java.lang.String
+              2        -        24      40121     963408 com.acme.proxy.OrderService$$EnhancerByCGLIB$$abc12345
+              3        -        24      40118     962832 com.acme.proxy.OrderService$$EnhancerByCGLIB$$def67890
+              ...
+    answer:
+      hint: Metaspace holds class metadata, not instances. Something is generating new classes every request.
+      brief: |
+        Metaspace is separate from the heap and stores class
+        metadata: method bytecode, constant pool, klass structures.
+        Heap usage tells you nothing about metaspace. OOM Metaspace
+        with healthy heap means classes are accumulating.
+
+        Three root causes, in order of frequency:
+
+        1. Dynamic class generation: CGLib proxies, ASM, Javassist,
+           Groovy, JSP recompilation, or any framework that
+           generates a fresh class per call. The class_stats output
+           above is the smoking gun - thousands of
+           OrderService$$EnhancerByCGLIB$$<hash> classes, one per
+           generated proxy.
+        2. Classloader leak from webapp redeploys (covered
+           separately) - the leaker pattern is "few classes per
+           leak, many loaders."
+        3. A library that loads classes per request: an
+           ill-configured ScriptEngine, on-the-fly JSON-to-POJO
+           code generation, certain DI containers in dev mode.
+
+        Diagnostic commands:
+        - jcmd PID GC.class_stats - count instances per class
+        - jcmd PID VM.metaspace - breakdown by loader
+        - jstat -gcmetacapacity PID 1s - is metaspace growing
+          monotonically?
+      deep: |
+        Class metadata is unloaded only when its defining
+        classloader becomes unreachable. The JDK's bootstrap and
+        system loaders never go away, so classes they load are
+        permanent. Webapp/CGLib/etc loaders are reclaimable - but
+        only if every Class they defined is unreferenced.
+
+        For CGLib-style leaks, the fix is to enable proxy caching
+        in the framework (Spring's default is fine; problems show
+        up with custom AOP), or to wrap the proxy factory so it
+        returns existing proxies for the same target signature.
+
+        For the diagnostic side, JFR's ClassLoadingStatistics
+        event over 10 minutes shows the load rate. A healthy app
+        loads classes at startup and then asymptotically. If you
+        see linear-with-time load count, you have a leak in
+        progress.
+
+        Compressed class space is a sub-region of metaspace for
+        64-bit JVMs (-XX:CompressedClassSpaceSize). If
+        OutOfMemoryError says "Compressed class space" rather
+        than just "Metaspace", the diagnosis is identical but the
+        knob to bump (temporarily, while you fix the real bug) is
+        different.
+      common_mistakes: |
+        - Looking at heap dumps and not seeing the problem -
+          metaspace contents do not appear in hprof at all unless
+          you take a full class-stats dump.
+        - Restarting and assuming "it was just transient."
+          Metaspace leaks always recur on a schedule.
+      related_concepts: [metaspace, cglib, compressed-class-space, jfr]
+    follow_ups:
+      - How is metaspace different from the old PermGen and why was it changed?
+      - What does jcmd VM.metaspace tell you that GC.class_stats does not?
+
+  - slug: direct-memory-leak-nio
+    title: Diagnose a slow OutOfMemoryError - Direct buffer memory.
+    difficulty: hard
+    frequency: medium
+    tags: [forensics, direct-memory, nio, native-memory]
+    source_repo: oracle-jdk21-troubleshoot
+    source_url: https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html
+    source_section: "Native Memory Tracking - Internal Categories"
+    body: |
+      Your Netty-based service dies with:
+
+          java.lang.OutOfMemoryError: Cannot reserve 4194304 bytes of direct buffer memory
+              (allocated: 1073737912, limit: 1073741824)
+
+      The JVM heap is fine - 200 MB used out of 4 GB. Explain what
+      direct buffer memory is, why this OOM is different, and how
+      you would investigate.
+    answer:
+      hint: Direct buffers live outside the heap and are freed by GC of their wrapper. If GC does not run, they accumulate.
+      brief: |
+        DirectByteBuffer allocates memory via Unsafe.allocateMemory
+        (malloc), not on the Java heap. The buffer is freed when
+        a Cleaner attached to the buffer's PhantomReference runs -
+        which happens during GC of the wrapper object.
+
+        Three failure modes:
+
+        1. Slow garbage collector + many short-lived direct
+           buffers - allocation outpaces GC. Wrappers are tiny
+           (small heap pressure), GC is rare, native memory
+           explodes.
+        2. Genuine leak - someone holds a reference to a
+           DirectByteBuffer forever (cached in a static, in a
+           pool that never returns).
+        3. The limit -XX:MaxDirectMemorySize is being hit (defaults
+           to ~heap size) but the app actually needs more.
+
+        Diagnostic tools:
+        - JFR has a Direct Buffer Statistics event since JDK 11.
+        - jcmd PID VM.native_memory summary (requires
+          -XX:NativeMemoryTracking=summary at startup) breaks down
+          native memory by category, including Internal which
+          contains direct buffers.
+        - Heap dump: search for instances of
+          java.nio.DirectByteBuffer and sum their capacity. If the
+          total is huge, you have references the GC cannot
+          reclaim.
+      deep: |
+        Why frameworks use direct buffers: zero-copy I/O. The
+        kernel can read/write directly into the buffer without an
+        intermediate copy through the heap. Netty allocates them
+        aggressively for socket reads.
+
+        Netty's PooledByteBufAllocator pools direct buffers to
+        avoid the alloc/free cost. If the pool grows unbounded
+        (typically because reference counts are wrong - someone
+        forgot to release()) you leak. Netty has -Dio.netty.
+        leakDetection.level=PARANOID which logs the alloc site of
+        leaked buffers - turn it on in staging.
+
+        Workarounds that mask the problem:
+        - Increasing -XX:MaxDirectMemorySize. Buys time, does not
+          fix.
+        - Calling System.gc() on a schedule. Forces direct buffer
+          cleanup. Considered hacky but effective in legacy code.
+        - Migrating from direct to heap buffers. Removes the OOM
+          class but kills zero-copy performance.
+      common_mistakes: |
+        - Looking at the heap dump and concluding nothing is wrong.
+          Direct memory does not appear in hprof - you see the
+          empty wrapper, not the megabytes of native bytes behind
+          it.
+        - Assuming Xmx limits all JVM memory. RSS = heap +
+          metaspace + code cache + direct + native (JNI, threads,
+          GC structures).
+      tradeoffs: |
+        Direct buffers are unambiguously faster for I/O. The cost
+        is operational complexity: another memory pool to monitor,
+        another OOM to debug.
+      related_concepts: [nio, netty, native-memory, cleaner]
+    follow_ups:
+      - Why does System.gc() sometimes fix a direct memory exhaustion?
+      - How does Netty's leak detector identify the allocation site of a leaked ByteBuf?
+
+  - slug: native-memory-tracking
+    title: How do you investigate a JVM whose RSS is twice the heap size?
+    difficulty: hard
+    frequency: medium
+    tags: [forensics, nmt, native-memory, rss]
+    source_repo: oracle-jdk21-troubleshoot
+    source_url: https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html
+    source_section: "Native Memory Tracking"
+    body: |
+      Your container is killed by the cgroup OOM killer. JVM is
+      configured with -Xmx2g but RSS at death is 4.8 GB. The heap
+      is healthy. Where is the other 2.8 GB?
+
+          $ jcmd 7060 VM.native_memory summary
+          Total: reserved=5512MB, committed=4798MB
+              Java Heap (reserved=2048MB, committed=2048MB)
+              Class (reserved=1085MB, committed=88MB)
+              Thread (reserved=820MB, committed=820MB)
+              Code (reserved=246MB, committed=121MB)
+              GC (reserved=198MB, committed=198MB)
+              Compiler (reserved=8MB, committed=8MB)
+              Internal (reserved=1100MB, committed=1100MB)
+    answer:
+      hint: RSS contains heap, metaspace, code cache, thread stacks, GC structures, JNI, and direct memory. Enable NMT to attribute the difference.
+      brief: |
+        Heap is only one component of a JVM's RSS. Enable Native
+        Memory Tracking at startup with
+        -XX:NativeMemoryTracking=summary (5-10% overhead), then
+        query with jcmd PID VM.native_memory summary.
+
+        Reading the snippet above:
+        - Java Heap 2 GB - expected, matches -Xmx2g.
+        - Thread 820 MB - 800 threads with 1 MB stacks each. Way
+          too many. Default -Xss is 1 MB on Linux x64; reducing
+          thread count is the right fix, not -Xss256k.
+        - Internal 1.1 GB - includes direct buffers and JNI
+          allocations. This is the likely culprit.
+        - Class 88 MB committed - healthy metaspace.
+
+        Standard NMT workflow:
+        1. Set -XX:NativeMemoryTracking=summary on startup.
+        2. After warmup: jcmd PID VM.native_memory baseline
+        3. Run for a while, then jcmd PID VM.native_memory
+           summary.diff
+        4. The category with the largest growth between baseline
+           and now is your leak.
+      deep: |
+        Categories NMT exposes and what they mean:
+        - Java Heap - the obvious one.
+        - Class - metaspace + compressed class space + class
+          metadata structures.
+        - Thread - stack pages for every Java thread. Multiplied
+          by thread count. 4 KB guard pages plus reserved stack.
+        - Code - JIT code cache. -XX:ReservedCodeCacheSize default
+          240 MB; exhaustion makes JIT stop and your app degrades
+          to interpreted.
+        - GC - bookkeeping: card tables, remembered sets, marking
+          bitmaps. Scales with heap size and collector.
+        - Internal - everything else, including direct buffers,
+          JNI handles, JVMTI, JFR buffers. The catch-all.
+        - Symbol - interned strings and symbolic name table.
+
+        What NMT does not see: native libraries loaded via JNI
+        that allocate with their own malloc. For those you need
+        jemalloc profiling or pmap. A classic miss is a leaky
+        native library bundled with the app.
+
+        For containers, the right Xmx is much less than the
+        cgroup limit. A common heuristic: cgroup_limit - 256 MB
+        for the JVM overhead - 256 MB for the OS = Xmx. Modern
+        JDK respects cgroup limits when -XX:+UseContainerSupport
+        is on (default since JDK 10).
+      common_mistakes: |
+        - Setting Xmx equal to the container limit and being
+          surprised by OOM-kills. The JVM needs headroom for
+          everything that is not heap.
+        - Treating "container killed" as the same as JVM OOM.
+          Container OOM does not produce a heap dump because the
+          JVM is killed externally.
+      related_concepts: [nmt, rss, cgroup, container-support]
+    follow_ups:
+      - What is in the Internal category in NMT and how do you break it down further?
+      - Why does -XX:MaxRAMPercentage exist and when should you use it instead of -Xmx?
+
+  - slug: code-cache-exhaustion
+    title: A JVM mysteriously got slow with no GC pauses and no CPU pressure. What about JIT code cache?
+    difficulty: hard
+    frequency: low
+    tags: [forensics, jit, code-cache, performance]
+    source_repo: oracle-jdk21-troubleshoot
+    source_url: https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html
+    source_section: "Code Cache and Compilation"
+    body: |
+      Your service has been up 8 hours. Throughput is half of what
+      it was at hour 1. GC logs show nothing unusual, CPU is
+      lower not higher. The JVM log contains this line:
+
+          CodeCache: size=245760Kb used=244998Kb max_used=244998Kb free=762Kb
+          ... CodeCache is full. Compiler has been disabled.
+          ... Try increasing the code cache size using -XX:ReservedCodeCacheSize=
+
+      Explain what happened.
+    answer:
+      hint: JIT code cache filled. Compiler shut off. Hot methods deoptimized to interpreted. Slow but no resource alarm.
+      brief: |
+        The Code Cache is a fixed-size region (default 240 MB on
+        modern JDKs with tiered compilation) holding JIT-compiled
+        machine code. When it fills, the compiler disables itself
+        and the JVM continues executing existing compiled code but
+        cannot compile new methods.
+
+        Worse, when methods get deoptimized (e.g., a class is
+        redefined, a speculative optimization fails, or a method
+        ages out), they fall back to the interpreter and can never
+        be recompiled. Over hours, more and more of your hot path
+        runs interpreted, throughput halves, CPU drops because
+        interpreted code is doing more work per unit of useful
+        progress.
+
+        Diagnosis:
+        - JVM log message above is the giveaway. Log it.
+        - jcmd PID Compiler.codecache - current usage and free.
+        - jstat -compiler PID - count of failed/invalid
+          compilations.
+        - JFR has Code Cache Statistics events.
+
+        Fix: -XX:ReservedCodeCacheSize=512m (or higher). Cost is
+        just RAM. The default is too low for large apps with
+        thousands of compiled methods and CDS-style AOT.
+      deep: |
+        Why the cache fills:
+        - Tiered compilation generates both C1 and C2 versions
+          of hot methods. Both live in the cache until C1 is
+          evicted.
+        - Many classes loaded (large app) means many compiled
+          methods.
+        - Long-running JVMs accumulate compiled code for methods
+          that were hot at hour 1 but no longer needed.
+        - -XX:+UseCodeCacheFlushing is on by default and is
+          supposed to evict cold code, but it can fail to keep up.
+
+        Subdivision in modern JVMs (JEP 197): the code cache is
+        split into three segments - non-method code, profiled
+        code (C1), and non-profiled code (C2). One segment full
+        kills the corresponding tier. -XX:NonProfiledCodeHeapSize,
+        -XX:ProfiledCodeHeapSize, -XX:NonNMethodCodeHeapSize
+        size each independently.
+
+        Symptom signature for this bug class: gradual throughput
+        degradation, no GC issues, no memory issues, no CPU
+        spike, often after deploys that load more classes than
+        the previous version.
+      common_mistakes: |
+        - Restarting on a schedule "to keep performance up"
+          without ever discovering this is the cause.
+        - Confusing code cache pressure with metaspace pressure -
+          both involve class data but they are separate regions.
+      tradeoffs: |
+        Larger code cache costs RSS but the only people who
+        actually notice are container-limit-conscious teams. The
+        default exists because old hardware had less RAM.
+      related_concepts: [jit, tiered-compilation, deoptimization]
+    follow_ups:
+      - What is tiered compilation and how does it interact with code cache pressure?
+      - How does -XX:+UseCodeCacheFlushing decide which compiled methods to evict?
+
+  - slug: classnotfoundexception-postmortem
+    title: ClassNotFoundException at hour 6 of uptime. Class definitely shipped. Investigate.
+    difficulty: hard
+    frequency: low
+    tags: [forensics, classloader, classnotfound]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Java_Classloader
+    source_section: "Delegation and Visibility"
+    body: |
+      A microservice runs for 6 hours then starts throwing
+      ClassNotFoundException for com.acme.Widget. Widget is in the
+      shipped fat JAR; the same JVM successfully loaded it
+      previously. What happened?
+
+          Caused by: java.lang.ClassNotFoundException: com.acme.Widget
+              at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass
+              at java.base/java.lang.ClassLoader.loadClass
+              ... 23 frames omitted
+    answer:
+      hint: The class was loaded by a now-dead classloader, or the requesting code is in a loader that cannot see it.
+      brief: |
+        ClassNotFoundException with "the class is definitely there"
+        almost always has one of these root causes:
+
+        1. The class was previously loaded by a classloader that
+           has since been discarded. New code is asking a different
+           loader (perhaps the system loader) which cannot see
+           into the dead one.
+        2. Reflective code is using Class.forName(name) (which
+           defaults to the caller's loader) but the calling thread's
+           context classloader was swapped (typical in thread
+           pools, executors, async frameworks).
+        3. A custom classloader's parent reference broke - it
+           tries to load Widget from its own URLs, fails, and does
+           not delegate up.
+        4. Two versions of the JAR on the classpath with different
+           contents - one loader sees Widget, another does not.
+
+        For the "6 hours of uptime" detail, suspect (1) or (2).
+        Something that lives long-term in the JVM (a thread pool,
+        a cache) captured a reference to a classloader, and when
+        the original component was discarded the loader went with
+        it - but a thread now uses that captured reference.
+      deep: |
+        ClassNotFoundException vs NoClassDefFoundError:
+        - ClassNotFoundException - explicit lookup
+          (Class.forName, loadClass) failed. The class was never
+          successfully loaded.
+        - NoClassDefFoundError - the class was found at compile
+          time but cannot be loaded at runtime, or its static
+          initializer threw, or the loader that originally loaded
+          a referenced class is dead. Subtle.
+
+        For post-mortem from a heap dump:
+        - Find Thread.contextClassLoader for each thread. Any
+          surprises? A worker thread with a webapp loader as
+          context is a clue.
+        - Look at instances of each ClassLoader subclass. Are
+          there orphan loaders (no GC root through the normal
+          path, but still alive because a thread captured them)?
+        - Find static fields holding Class references and verify
+          the loader is what you expect.
+
+        Best preventive tool: -verbose:class. Logs every class
+        load with its loader. Painful in production volume but
+        invaluable in staging reproduction.
+      common_mistakes: |
+        - Blaming the build - "the class must be missing from the
+          JAR." Often it is loaded fine but invisible to one
+          loader.
+        - Adding -cp the path again. Helps occasionally, masks
+          the real issue otherwise.
+      related_concepts: [classloader, classforname, context-classloader, noclassdeffounderror]
+    follow_ups:
+      - When does Class.forName cache results and how can stale caching cause this?
+      - What is the difference between ClassNotFoundException and NoClassDefFoundError?
+
+  - slug: ten-minutes-of-evidence-rule
+    title: The "ten minutes of evidence before restart" rule - what would you collect and why?
+    difficulty: medium
+    frequency: high
+    tags: [forensics, incident-response, runbook]
+    source_repo: oracle-jdk21-troubleshoot
+    source_url: https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html
+    source_section: "Recommended Diagnostic Workflow"
+    body: |
+      A wedged production JVM is on the verge of being kicked.
+      Your runbook says: "spend ten minutes capturing evidence
+      before restart." What do you collect, in what order, and
+      why? Assume you have shell access to the host.
+    answer:
+      hint: Cheap and irreversible artifacts first - dumps, JFR, logs - then the destructive restart.
+      brief: |
+        Once you restart, the live state is gone forever and the
+        next incident will look identical with no extra evidence.
+        Ten minutes is cheap compared to a repeat outage. Capture,
+        in order:
+
+        1. Process snapshot: ps, top output. Cheap, takes seconds.
+        2. Thread dumps - three of them, 10 s apart:
+              for i in 1 2 3; do jcmd PID Thread.print -l > t$i.txt; sleep 10; done
+           Sub-second pauses. Reveals deadlock, contention, stuck
+           threads.
+        3. jstat -gcutil PID 1s 30 - 30 seconds of GC snapshot.
+           Shows whether GC is the bottleneck.
+        4. JFR snapshot: jcmd PID JFR.dump name=continuous
+           filename=incident.jfr (assuming you had continuous
+           recording on, which you should). Free in overhead since
+           it was already running.
+        5. Heap dump: jcmd PID GC.heap_dump filename=incident.hprof
+           - the expensive one, several seconds of pause. Do it
+           last because it is the most disruptive.
+        6. Native memory summary: jcmd PID VM.native_memory
+           summary (if NMT enabled).
+        7. Application logs - the last 10 minutes, with trace IDs
+           around the time of the alert.
+
+        Then restart. The artifacts you have just collected let
+        you investigate offline with the team while service is
+        restored.
+      deep: |
+        What you cannot recover after restart:
+        - The exact thread contention pattern.
+        - The current heap contents - your replacement pod is
+          fresh and will show nothing useful.
+        - The state of cached objects, request queues, in-flight
+          transactions.
+        - The values of in-memory counters, leak indicators.
+
+        Auto-capture is the senior-engineer pattern: every
+        production pod has -XX:+HeapDumpOnOutOfMemoryError, a
+        continuous JFR recording (-XX:StartFlightRecording=
+        disk=true,maxage=2h), a kill -3 hook that dumps threads,
+        and a sidecar that uploads artifacts to S3 on
+        pod-termination. By the time a human notices the alert,
+        the evidence already exists.
+
+        For Kubernetes specifically: ensure the heap dump path is
+        on a PVC, configure a preStop hook to call jcmd Thread.
+        print, and use terminationGracePeriodSeconds long enough
+        to let the dump complete. Default 30s is not enough for
+        a multi-GB dump.
+      common_mistakes: |
+        - Letting on-call restart immediately because "the alert
+          fires keep coming in." The fifth identical outage at 3
+          AM with no evidence is worse than one outage at 3 AM
+          with 10 minutes of evidence.
+        - Capturing artifacts but losing them to pod restart -
+          they need to leave the local filesystem before the
+          container dies.
+      tradeoffs: |
+        Some collectors are not free: heap dump can pause for
+        seconds, NMT adds 5-10% perpetual overhead. JFR with the
+        default profile is essentially free; turn it on always.
+      related_concepts: [heap-dump-on-oom, jfr-continuous, runbook, incident-response]
+    follow_ups:
+      - Which of these diagnostics can you safely automate as default flags on every JVM and which should be on-demand?
+      - How would you ensure artifacts survive a pod kill on Kubernetes?

@@ -1,0 +1,1090 @@
+section: backend-engineer
+topic:
+  slug: production-debugging
+  name: Production Debugging - Real Incidents
+  description: Scenario-based debugging questions modeled on real backend interview prompts. No "what is X" - every question is a situation you have to think through.
+  sort_order: 50
+
+questions:
+  - slug: kafka-consumer-lag-after-rebalance
+    title: Your Kafka consumers are lagging heavily after a rebalance. Walk me through your debugging.
+    difficulty: hard
+    frequency: high
+    tags: [kafka, debugging, incident, consumer-lag]
+    companies: [stripe, uber, datadog, linkedin]
+    body: |
+      At 14:00 your monitoring alerted that consumer lag on the
+      `orders.events` topic jumped from <1k to 850k messages and is
+      still growing. You SSH into a consumer host and confirm the
+      process is alive. The last deploy was 4 days ago. A rebalance
+      event was logged at 13:58. Walk me through how you debug this,
+      starting from "I just got paged".
+    answer:
+      hint: Don't jump to "scale the consumers". The interviewer wants you to ENUMERATE causes and choose investigations that distinguish between them.
+      brief: |
+        Structured approach the interviewer wants to hear:
+
+        1. **Confirm the symptom is real** - check the lag metric is
+           current, not a stale dashboard. Look at lag per-partition,
+           not just aggregate.
+        2. **Did something change?** - 4 days since deploy rules out
+           a new code regression, but check infra changes (broker
+           upgrades, network policy, AZ failover).
+        3. **Why the rebalance?** - was a consumer kicked due to
+           `session.timeout.ms` exceeded? Was a partition reassigned
+           because of broker rebalance? Check broker logs and consumer
+           group coordinator events.
+        4. **Where is the time going on the consumer side?** -
+           CPU saturated? GC pauses? Blocked on a downstream call
+           (database, HTTP service)? Thread dump.
+        5. **Skew check** - is lag concentrated on a few partitions?
+           That points at hot keys / poison-pill messages, not
+           overall throughput.
+        6. **Decision tree from findings**: scale out (if pure
+           throughput), increase batch size + parallelism (if
+           downstream is the bottleneck), drain poison-pill partition
+           manually, etc.
+      deep: |
+        What separates a senior answer here:
+
+        - You name **which metric** at each step (`records-lag-max`,
+          `commit-latency`, `max.poll.interval.ms` warnings in
+          consumer logs).
+        - You distinguish **broker-side rebalance** (partition
+          reassignment due to ISR shrink, broker restart) from
+          **consumer-group rebalance** (member join/leave).
+        - You consider **commit semantics**: if `enable.auto.commit`
+          is true and processing is slow, the consumer might be
+          re-processing the same batch repeatedly because it never
+          commits before `max.poll.interval.ms`. Fix:
+          manual commits + smaller `max.poll.records`.
+        - You mention **cooperative rebalancing** (KIP-429) as the
+          path forward to stop stop-the-world rebalances entirely.
+
+        Pressure-test follow-ups the interviewer might fire:
+
+        - "What if lag is only on one partition?" -> hot key, poison
+          pill, or downstream slow for that tenant.
+        - "Why might the same message be processed twice during
+          rebalance?" -> at-least-once semantics; commits hadn't
+          flushed when partition was reassigned.
+        - "Would adding consumers fix this?" -> only if there are
+          unused partitions; you can't have more consumers than
+          partitions in a group.
+      common_mistakes: |
+        Weak answers that lose the interview:
+
+        - "I'd scale the consumers" without diagnosing - shows no
+          curiosity, might not help.
+        - "Restart everything" - hides root cause, will re-occur.
+        - Confusing partition count with consumer count (max
+          parallelism = partitions per group).
+        - Ignoring the rebalance event entirely and treating this as
+          a pure throughput problem.
+      real_world_examples: |
+        Strong answer patterns:
+
+        - "First I'd check `kafka-consumer-groups.sh --describe` to
+          see lag distribution per-partition, then look at consumer
+          logs for `WARN` lines about `max.poll.interval.ms` - the
+          rebalance was probably triggered because we couldn't
+          process a batch in time."
+        - "If lag is uniform, downstream is slow. If skewed, we have
+          a key-distribution problem and I'd look at the actual key
+          space."
+        - "I've seen this exact pattern when a downstream Postgres
+          hit a long-running ANALYZE during off-hours and consumers
+          backed up trying to write."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Can you reason from symptoms to causes systematically?
+        - Do you know Kafka deeply enough to enumerate REALISTIC
+          failure modes?
+        - Do you reach for metrics before reaching for "restart it"?
+      related_concepts: [kafka, consumer-rebalance, observability, incident-response]
+    follow_ups:
+      - What if lag is concentrated on a single partition?
+      - Why might the same message be processed twice during rebalance?
+      - When does adding more consumers NOT help?
+      - How does cooperative rebalancing change this scenario?
+      - What if the consumer's host was rebooted - same situation?
+
+  - slug: latency-spike-after-deploy
+    title: P99 latency tripled 10 minutes after your deploy. Rollback or investigate first?
+    difficulty: medium
+    frequency: high
+    tags: [debugging, deploy, latency, incident]
+    companies: [stripe, datadog, uber, meta]
+    body: |
+      You deployed at 11:00. At 11:10 PagerDuty fires - p99 latency
+      on your main API went from 80ms to 250ms. P50 is unchanged.
+      Error rate is normal. You have a fast rollback button.
+      What do you do, in what order, and why?
+    answer:
+      hint: This is a JUDGMENT question, not a technical one. The interviewer wants to see how you balance customer impact vs. learning the root cause.
+      brief: |
+        Default play: **rollback first, investigate after** when:
+        - Customer impact is real and ongoing.
+        - Rollback is fast and safe.
+        - You don't yet have a confident hypothesis.
+
+        Investigate first when:
+        - Rollback would lose forward-only data (e.g., schema
+          migration already ran).
+        - Symptom doesn't match what the change touched (likely
+          unrelated; rollback won't help).
+        - You already see the smoking gun in 30 seconds of dashboard
+          reading.
+
+        For this specific scenario (p99 up, p50 flat, error rate
+        normal): roll back. P99-only changes often point to GC
+        pause, lock contention, or a new slow path hit only by tail
+        traffic - all things you can debug calmly off the hot path.
+      deep: |
+        Why p99-only matters: a change in the long tail without a
+        median shift usually means a **fraction of requests hit a
+        new slow path** - not a uniform slowdown. Candidates:
+
+        - New code path triggered by specific input (e.g., new
+          feature flag's branch is slow for 1% of requests).
+        - New allocation pattern triggering more frequent / longer
+          GC pauses.
+        - Connection pool sizing wrong for new code's call pattern,
+          forcing tail requests to queue.
+        - Schema migration left tables in a partially-rewritten
+          state.
+
+        Post-rollback investigation order:
+        1. Compare GC logs / allocation rate / pause histogram from
+           the deploy window.
+        2. Diff thread dumps from before and during the incident.
+        3. Per-endpoint p99 breakdown - is it ONE endpoint or all?
+        4. Distributed trace samples for slow requests.
+
+        Senior signal: you DON'T treat "rollback" as failure. You
+        treat it as buying yourself calm investigation time. Heroes
+        who debug live in prod cause longer incidents.
+      common_mistakes: |
+        Weak answers:
+
+        - "I'd dive into the code" while customers are impacted.
+        - "Rollback, done" without follow-up to understand WHY.
+        - "Add more capacity" - won't help if a fraction of requests
+          are individually slower.
+        - Assuming the deploy caused it without checking for
+          confounding events (DB maintenance window, AZ event,
+          dependency degradation).
+      real_world_examples: |
+        Strong answer pattern:
+
+        "First I'd roll back - p99 tripling is real customer impact
+        and the deploy is the most recent change. Once we're stable,
+        I'd diff thread dumps from before/during, look at GC pause
+        histograms in the deploy window, and check if p99 is up on
+        all endpoints or just some. If just some, I'd pull traces
+        for the slow ones. I'd write a postmortem either way - even
+        if rollback fixes it, we need to understand the why before
+        re-deploying."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you prioritize customer impact over your own ego?
+        - Do you have a debugging instinct for tail-only regressions?
+        - Will you write postmortems or just move on?
+      related_concepts: [incident-response, p99-vs-p50, gc-pauses, postmortem]
+    follow_ups:
+      - What if rollback was already attempted and didn't help?
+      - What if the deploy included a schema migration?
+      - What if p99 is up only on ONE endpoint?
+      - How do you decide when to call in more responders?
+
+  - slug: database-deadlock-investigation
+    title: Your service occasionally deadlocks under high load. Walk me through your debugging.
+    difficulty: hard
+    frequency: high
+    tags: [database, deadlock, debugging, postgres]
+    companies: [stripe, uber, amazon, datadog]
+    body: |
+      Once or twice a day, especially during peak hours, your
+      service logs a few hundred `deadlock detected` errors from
+      Postgres in a 30-second window. Then it's fine for hours.
+      No code has changed in 2 weeks. How do you find the cause?
+    answer:
+      hint: Database deadlocks aren't random - they always have a cycle. Find the cycle.
+      brief: |
+        Approach:
+
+        1. **Get the deadlock graphs** - Postgres logs the full
+           cycle when `log_lock_waits = on` and
+           `deadlock_timeout` fires. Look at `pg_stat_activity`
+           around the time. The log line has the SQL involved.
+        2. **Identify the two (or N) transactions** in the cycle.
+           What rows / indices / tables are they each locking?
+        3. **Look for inconsistent lock ordering** - the most
+           common cause. Transaction A locks rows (1, 2),
+           Transaction B locks (2, 1). Under contention they
+           cycle.
+        4. **Find the application code path** that issues each
+           SQL. Often you'll find two endpoints both touch the
+           same rows but in different orders.
+        5. **Fix**: enforce a canonical order for locks (e.g.,
+           sort by primary key before updating), or switch to
+           `SELECT ... FOR UPDATE` of all rows in one statement,
+           or use advisory locks for cross-table coordination.
+      deep: |
+        Why "high load" matters: deadlocks need two transactions
+        to be waiting on each other AT THE SAME TIME. Low load,
+        one finishes before the other starts; high load, the
+        timing windows overlap.
+
+        Common causes you should be ready to name:
+
+        - **Inconsistent FK lock order**: Postgres acquires row
+          locks on FK parents during INSERT/UPDATE. Two endpoints
+          inserting child rows of the same two parents in
+          different orders -> cycle.
+        - **Index scan vs heap scan**: a SELECT FOR UPDATE that
+          scans an index might lock rows in a different order
+          than a different query that scans by another index.
+        - **Long-running transaction blocking everyone**: not
+          strictly a deadlock but produces deadlock-looking
+          symptoms if it deadlocks with itself across savepoints.
+        - **ORM N+1 lock acquisition**: lazy loading inside a
+          transaction acquires locks in iteration order, which
+          varies between requests.
+
+        Tools:
+        - `EXPLAIN (ANALYZE, LOCKS)` (Postgres 16+) shows what
+          locks a query takes.
+        - `pg_locks` joined with `pg_stat_activity` for live
+          inspection.
+        - `auto_explain.log_min_duration` to capture plans for
+          long queries.
+
+        Senior signal: you don't suggest "increase
+        `deadlock_timeout`" - that hides the bug, doesn't fix it.
+      common_mistakes: |
+        Weak answers:
+
+        - "Just retry on deadlock" - works as a band-aid but
+          doesn't address the root cause; deadlocks at scale
+          become a perf problem (retries amplify load).
+        - "Use `SERIALIZABLE` isolation" - changes the problem to
+          serialization failures, doesn't eliminate the cycle.
+        - "Increase deadlock_timeout" - hides symptoms, doesn't
+          fix.
+        - Suggesting an ORM change without first identifying the
+          actual SQL the ORM emits.
+      real_world_examples: |
+        Strong answer pattern:
+
+        "I'd start by checking the Postgres logs for the
+        deadlock graph - it'll print the two queries that
+        cycled. Almost always it's two endpoints updating the
+        same rows in different orders. Once I find them, the fix
+        is usually 'sort by PK before updating' in the app
+        layer, or batch the updates into a single statement.
+        I'd also add a retry-with-backoff for true deadlocks
+        because they're inherent to MVCC under contention - but
+        the retry is a backup, not the fix."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you know your database internals?
+        - Can you read a deadlock graph?
+        - Do you reach for the correct fix (lock ordering) vs.
+          band-aids (retry, change isolation level)?
+      related_concepts: [deadlock, mvcc, lock-ordering, serializable-isolation, advisory-locks]
+    follow_ups:
+      - What's the difference between deadlock and serialization failure?
+      - How does Postgres detect deadlocks?
+      - When would you use advisory locks instead?
+      - Why might retrying on deadlock be dangerous at scale?
+
+  - slug: memory-leak-investigation
+    title: Your Java service's heap usage grows steadily until OOM, every ~3 days. Debug.
+    difficulty: hard
+    frequency: medium
+    tags: [java, memory-leak, jvm, debugging]
+    companies: [oracle, amazon, datadog, uber]
+    body: |
+      Your service runs fine for the first day, then heap usage
+      climbs roughly linearly until day 3 when it OOMs and gets
+      restarted. The graph is suspiciously smooth - no spikes, no
+      plateaus. How would you find the leak?
+    answer:
+      hint: "Linear growth = something is being added to a collection and never removed. Find that collection."
+      brief: |
+        1. **Enable heap dumps on OOM**:
+           `-XX:+HeapDumpOnOutOfMemoryError
+           -XX:HeapDumpPath=/var/log/heap-dumps`. Then wait for
+           the next OOM (or trigger one in pre-prod with smaller
+           heap).
+        2. **Take heap snapshots over time** - day 1, day 2,
+           day 3. Don't just look at the OOM dump. Use
+           `jcmd <pid> GC.heap_dump` or `jmap`.
+        3. **Diff the snapshots in Eclipse MAT or VisualVM** -
+           which class instances grew the most? Which GC root
+           holds them?
+        4. **Identify the leak path** - typically
+           `static Map -> entries` where entries are never
+           removed, or a Listener registered but never
+           deregistered, or an unbounded ThreadLocal.
+        5. **Fix at the source** - bound the cache (LRU + size
+           limit), use weak references, or explicitly clean up.
+
+        Don't try to find the leak by reading code first - the
+        heap dump tells you in minutes what code-reading takes
+        days.
+      deep: |
+        Classic Java leak patterns to ENUMERATE for the
+        interviewer:
+
+        - **Unbounded static caches** - "we'll cache responses
+          forever" with no eviction. ConcurrentHashMap that
+          grows monotonically.
+        - **ThreadLocal in a thread pool** - workers stay alive
+          forever, ThreadLocal values accumulate. Fix: explicit
+          `remove()` in finally, or use a different mechanism.
+        - **Listener / Observer leaks** - you register a
+          listener but never unregister; the listener keeps a
+          reference to the outer object.
+        - **Inner classes holding outer references** - anonymous
+          inner classes capture `this` of the enclosing object,
+          extending its lifetime.
+        - **ClassLoader leak** in app servers - a class held by
+          a thread-local from a parent classloader prevents the
+          webapp classloader from being GC'd; redeploy after
+          redeploy leaks an entire classloader's worth of
+          classes.
+        - **String.intern() abuse** - interned strings live in
+          the string pool ~forever (pre-Java-7 they lived in
+          permgen; now in heap but still rooted).
+        - **Connection pool leak** - connections are checked
+          out but never returned. Heap accumulates Connection
+          objects + statement caches.
+
+        For the interviewer to know you've seen real leaks:
+        mention you'd `kill -3` to get a thread dump TOO (some
+        leaks correlate with stuck threads).
+
+        Linear growth specifically rules out:
+        - Spike-driven retention (you'd see flat-then-spike).
+        - Tenant-correlated leak (would correlate with tenant
+          activity bursts).
+        Points strongly at: per-request retention with no eviction.
+      common_mistakes: |
+        Weak answers:
+
+        - "Increase the heap" - delays OOM, doesn't fix anything.
+        - "Restart it on a schedule" - admitting defeat, also
+          masks future leaks getting worse.
+        - "Read the code looking for `.add()` calls" - takes days,
+          guesses, often wrong.
+        - Skipping the snapshot diff and only analyzing the OOM
+          dump - that dump is at peak; the leak might be in a
+          class that's hard to distinguish from legitimate use
+          at that moment.
+      real_world_examples: |
+        Strong answer pattern:
+
+        "I'd enable heap dump on OOM, then take incremental dumps
+        over a 24-hour period and diff in MAT. Almost every leak
+        I've found this way was either a Map that grew without
+        eviction or a ThreadLocal in a pool. Once MAT showed me
+        the GC root and dominator tree, the code fix was 20
+        lines."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you know how to use heap analysis tools?
+        - Can you enumerate real leak patterns?
+        - Do you go to data before code?
+      related_concepts: [jvm, heap-dump, gc-roots, threadlocal, weak-references, classloader-leak]
+    follow_ups:
+      - What's the difference between "leak" and "high memory usage"?
+      - How do ThreadLocals leak in a thread pool?
+      - What's a classloader leak and when does it happen?
+      - How would you find a NATIVE memory leak (not heap)?
+
+  - slug: cascading-timeout-failure
+    title: A downstream service got slow and your service is now timing out 80% of requests. What's happening and how do you stop it?
+    difficulty: hard
+    frequency: high
+    tags: [resilience, cascading-failure, timeout, circuit-breaker]
+    companies: [netflix, uber, amazon, stripe]
+    body: |
+      Downstream service `pricing` started responding in 3-5s instead
+      of its usual 50ms. Your service calls `pricing` once per
+      request. Now your service's threads are blocked waiting,
+      your thread pool is saturated, and you're returning timeouts to
+      ALMOST ALL clients - including requests that don't even need
+      pricing. What's the failure mode called, what stops it short-term,
+      and what stops it permanently?
+    answer:
+      hint: This is the "metastable failure" / cascading failure pattern. The fix is about isolation.
+      brief: |
+        - **Failure mode**: thread-pool exhaustion / cascading
+          failure. Your service's resources are tied up waiting
+          on an unresponsive dependency, so even unrelated
+          requests can't get a thread.
+
+        - **Short-term mitigations** (do these now to stop bleeding):
+          - Lower the timeout for `pricing` calls to something
+            sane (e.g., 200ms) so threads return faster.
+          - Add a global rate limit at the ingress.
+          - Restart pods if the JVM threadpool is wedged
+            (sometimes thread state never recovers).
+
+        - **Permanent fixes**:
+          - **Bulkheads**: separate thread pool for the
+            `pricing` dependency so its slowness can't starve
+            unrelated requests.
+          - **Circuit breaker** (Hystrix / Resilience4j): after
+            N failures, stop calling `pricing` for a cooldown
+            period and fast-fail instead.
+          - **Graceful degradation**: make `pricing` optional -
+            return a default or cached value if it's down.
+          - **Async / non-blocking I/O**: a slow downstream
+            shouldn't pin a thread. Use a reactive stack or
+            virtual threads.
+      deep: |
+        Why this happens specifically with synchronous I/O on a
+        fixed thread pool:
+
+        Request -> thread waits on pricing call -> 5s timeout ->
+        thread freed. While each thread is waiting, it's
+        unavailable for other requests. Once arrival rate >
+        thread-pool-size / avg-wait-time, the queue fills, then
+        you start rejecting.
+
+        Mathematically: with a 200-thread pool and 5-second
+        downstream latency, you can sustain 40 req/sec total.
+        Your normal load was probably much higher.
+
+        **Why timeouts alone don't save you**: a tight timeout
+        helps each request fail fast but doesn't prevent ALL
+        threads from being in-flight at once during the
+        downstream outage.
+
+        **Why circuit breakers help**: when CB opens, calls
+        fast-fail in microseconds. Threads return immediately,
+        capacity is restored.
+
+        **Bulkhead** (Netflix Hystrix concept): isolate per-
+        dependency thread pools so one bad dependency can only
+        starve its own bulkhead, not the whole service.
+
+        Production lessons:
+        - **Set timeouts EVERYWHERE** - between every service
+          boundary, on every HTTP client, on every DB query.
+          Default infinite timeout is a footgun.
+        - **Timeout < your client's timeout** - if upstream
+          times out at 30s and you wait 60s, you're doing
+          useless work.
+        - **Backoff + jitter on retries** - retries during a
+          downstream outage just amplify the load.
+        - **Load shedding > queuing** - if you can't process
+          fast enough, reject early; queuing makes the death
+          spiral worse.
+      common_mistakes: |
+        Weak answers:
+
+        - "Add more threads" - amplifies the problem; more
+          threads = more concurrent waits on the dead
+          downstream = more pressure on it when it recovers.
+        - "Just retry" - retries during a partial outage are
+          how partial outages become full outages.
+        - "Restart the pod" without addressing the underlying
+          problem - it'll come back.
+        - Forgetting about jitter on retries (synchronized
+          retry storm).
+      real_world_examples: |
+        Strong answer pattern:
+
+        "This is a classic cascading failure - our thread pool is
+        the limiting resource and it's been consumed by waits on
+        a slow downstream. Short-term: cut the timeout, restart
+        if pods are wedged. Long-term: I'd add a circuit breaker
+        and bulkhead per-dependency so pricing's slowness can't
+        starve unrelated requests. The right ratio of pool to
+        downstream latency comes from Little's Law - if pricing
+        is 50ms and we expect 1000 RPS, we need ~50 threads just
+        for pricing's bulkhead."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you understand the math of thread pools and
+          downstream latency?
+        - Do you know the resilience patterns by name?
+        - Do you reach for isolation (bulkhead) over scaling
+          (more threads)?
+      related_concepts: [circuit-breaker, bulkhead, cascading-failure, retry-with-jitter, load-shedding, virtual-threads]
+    follow_ups:
+      - How does Little's Law apply to thread pool sizing?
+      - When does a retry storm happen and how do you prevent it?
+      - How do virtual threads change this scenario?
+      - What's the difference between circuit breaker and bulkhead?
+
+  - slug: stale-cache-after-deploy
+    title: After a deploy, users see stale data for ~10 minutes. Where would you look first?
+    difficulty: medium
+    frequency: medium
+    tags: [cache, debugging, deploy]
+    companies: [stripe, datadog, uber]
+    body: |
+      You changed the response shape of an API. After the deploy,
+      some clients report seeing the OLD response format for about
+      10 minutes before it self-corrects. No errors are logged.
+      What's likely happening and how would you confirm?
+    answer:
+      hint: "10 minutes is suspiciously specific. What TTL might that match?"
+      brief: |
+        Likely causes ranked:
+
+        1. **A cache TTL of ~10 min** somewhere in the request
+           path - check CDN, edge cache, internal Redis cache,
+           or HTTP `Cache-Control: max-age=600` on the response
+           itself.
+        2. **Rolling deploy not fully complete** - if some pods
+           still serve old code, requests routed to them return
+           old responses. Check pod rollout status. But 10 min is
+           long for a rolling deploy.
+        3. **Client-side caching** - browsers, mobile apps with
+           local response caches. Less likely unless you control
+           the client.
+
+        Confirm: hit the endpoint directly bypassing the CDN /
+        with `Cache-Control: no-cache`. If response is new, the
+        cache is the culprit.
+      deep: |
+        Layers where 10 minutes of "stale" can come from:
+
+        - **CDN edge cache** (Cloudflare, Fastly) - check
+          `cache-control` headers on the response, look for
+          `cf-cache-status: HIT`.
+        - **Internal cache** (Redis, Memcached) - check TTL on
+          the cache key. If you set TTL based on a config that
+          defaults to 600s...
+        - **HTTP cache** in proxies (nginx, Envoy) - check the
+          proxy config for `proxy_cache`.
+        - **Browser cache** - `Cache-Control: max-age=600` on the
+          response.
+        - **DNS TTL** - if you flipped to new pods via DNS, old
+          DNS resolutions linger.
+        - **Service mesh route table** - some meshes cache route
+          decisions briefly.
+
+        Fix for THIS deploy: send a cache-busting query param,
+        or proactively purge the cache.
+
+        Fix structurally: include a version identifier in the
+        cache key so a new version's responses don't collide
+        with old; or version your API path (`/v2/...`) so
+        clients explicitly opt in.
+
+        For breaking response shape changes, the right play is to
+        **version the endpoint** rather than mutate-in-place.
+        Deploys with breaking changes are landmines.
+      common_mistakes: |
+        Weak answers:
+
+        - "Restart Redis" - might work but you don't know yet
+          that Redis is the culprit.
+        - "Wait it out" - true but unprofessional; understand
+          WHY 10 minutes.
+        - Ignoring the implication that you shouldn't have
+          shipped a breaking change without API versioning.
+      real_world_examples: |
+        Strong answer pattern:
+
+        "10 minutes is exactly 600 seconds, which is a common
+        Cache-Control max-age. I'd first hit the API directly
+        bypassing the CDN with `curl -H 'Cache-Control:
+        no-cache'`. If that's fresh, the CDN cache is serving
+        stale. To fix immediately I'd purge the cache. To
+        prevent: I'd version the response - changing response
+        shape behind the same URL is bound to bite once caches
+        are involved."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you instinctively look at where caching lives?
+        - Do you suggest versioning for breaking changes?
+        - Do you reason about TTLs vs. just "wait it out"?
+      related_concepts: [cache, cdn, ttl, api-versioning, deploy]
+    follow_ups:
+      - How would you do a zero-downtime breaking-change rollout?
+      - Why is "purge the cache" sometimes worse than "wait it out"?
+      - When does a thundering-herd happen on cache purge?
+
+  - slug: thundering-herd-on-cache-expiry
+    title: Your cache hit rate is 99%. A popular key just expired and the DB melted. Explain what happened.
+    difficulty: medium
+    frequency: medium
+    tags: [cache, thundering-herd, debugging, redis]
+    companies: [stripe, uber, datadog]
+    body: |
+      Your service caches the result of an expensive DB query for
+      60 seconds. Once a minute, when the cache entry expires, the
+      DB sees thousands of identical queries simultaneously and CPU
+      spikes to 100%. What's the pattern called and what are the
+      standard fixes?
+    answer:
+      hint: This is the "thundering herd" / "cache stampede" problem.
+      brief: |
+        Pattern: when a cache entry expires, every concurrent
+        request that needed it sees a miss and recomputes
+        independently. With a popular key, that's thousands of
+        parallel identical computations hitting the DB.
+
+        Standard fixes:
+
+        1. **Lock around recomputation** - only one request
+           computes, others wait and read the new value. Easiest:
+           Redis `SETNX` lock with short TTL, or a local in-process
+           mutex per cache key. Trade-off: latency added for
+           waiting requests.
+
+        2. **Probabilistic early expiration** - refresh the cache
+           BEFORE it expires, with probability that grows as TTL
+           approaches. Spreads the recomputation over time.
+
+        3. **Background refresh** - serve stale-while-revalidating;
+           when entry is "stale but not expired", trigger an async
+           refresh and return the stale value immediately.
+
+        4. **Pre-warm** - if you know expiry time, refresh
+           proactively.
+
+        5. **Jittered TTLs** - if many keys expire together (not
+           your case, but adjacent problem), add random jitter to
+           TTLs so they don't synchronize.
+      deep: |
+        Math of why it's so bad: if the DB query takes 500ms and
+        you have 1000 concurrent requests every second, when the
+        cache expires, all 1000 requests in that 500ms window
+        each issue their own DB query. The DB sees 1000 identical
+        queries in 500ms instead of 1 query per minute.
+
+        Common implementations:
+
+        - **Single-flight pattern** (Go terminology, also Java
+          `Caffeine` cache's loader): the cache library coalesces
+          concurrent identical loads to the same upstream call.
+          The first request triggers the load; others wait on a
+          Future. Caffeine, Guava do this natively.
+
+        - **Distributed lock with backoff**: in a distributed
+          cache, take a Redis lock; if you can't get it, wait
+          briefly and re-read. Adds latency but bounds DB load.
+
+        - **Stale-while-revalidate** (HTTP / CDN concept,
+          generalizable): "this response is stale but acceptable
+          for N seconds while a fresh one is being fetched".
+
+        Multi-layer caching also helps: L1 in-process cache with
+        short TTL absorbs the herd; only L1 misses go to L2
+        (Redis) which has its own single-flight.
+
+        Senior signal: you mention **negative caching**
+        (cache the absence of a result) and warn about
+        **cache penetration** (every request misses because the
+        key never exists) as a related pattern.
+      common_mistakes: |
+        Weak answers:
+
+        - "Just don't expire the cache" - useful sometimes
+          (immutable data) but doesn't generalize.
+        - "Increase the TTL" - longer windows of staleness, same
+          problem when it eventually expires.
+        - "Add a queue in front of the DB" - works but adds
+          complexity that single-flight solves more cheaply.
+        - Treating this as a DB problem (scale the DB) instead
+          of a cache pattern.
+      real_world_examples: |
+        Strong answer pattern:
+
+        "This is a thundering herd. With Caffeine in-process I'd
+        rely on its single-flight loader to coalesce; with Redis
+        as the cache I'd add a short-lived SETNX lock so only
+        one request recomputes and others wait briefly. If we
+        can tolerate stale-by-a-few-seconds, stale-while-
+        revalidate is cleaner: serve the stale value instantly,
+        refresh in the background."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you know the patterns by name (single-flight,
+          stale-while-revalidate, cache stampede)?
+        - Do you reach for the simplest fix that works?
+        - Do you think about latency vs. consistency tradeoffs?
+      related_concepts: [thundering-herd, single-flight, stale-while-revalidate, cache-penetration, redis-locks]
+    follow_ups:
+      - What's the difference between thundering herd and cache penetration?
+      - How does Caffeine's single-flight work?
+      - When is stale-while-revalidate inappropriate?
+      - How would you handle this across multiple data centers?
+
+  - slug: out-of-order-events
+    title: Your event-driven system is producing slightly wrong totals because events arrive out of order. How do you fix it?
+    difficulty: hard
+    frequency: medium
+    tags: [event-driven, ordering, consistency, kafka]
+    companies: [stripe, uber, datadog]
+    body: |
+      Your billing service consumes `payment_created` and
+      `payment_refunded` events from Kafka. Occasionally a refund
+      event arrives BEFORE its matching create event (Kafka
+      partition reordering, network races). The aggregate totals
+      end up slightly wrong. How would you make this correct?
+    answer:
+      hint: Three families of fix - ordering, idempotency-with-state-machine, or out-of-order-tolerant aggregation.
+      brief: |
+        Approaches, ordered by structural change required:
+
+        1. **Partition by entity ID** - if all events for a
+           single payment go to the same partition, Kafka
+           guarantees in-order delivery within a partition. Most
+           "out of order" complaints are actually "events for the
+           same entity went to different partitions". Re-key the
+           topic by `payment_id`.
+
+        2. **Idempotent state machine** - represent each entity
+           as a state with allowed transitions. A "refund"
+           arriving for an unknown payment is buffered/parked,
+           not applied. When the create arrives, drain the
+           buffer. This handles true out-of-order from any source.
+
+        3. **Event-sourcing + replay** - all events go to an
+           append-only log keyed by entity; the aggregate is
+           computed from the full event history, sorted by
+           logical timestamp. Out-of-order arrival doesn't
+           matter because you sort before aggregating.
+
+        4. **Watermarks / windowed aggregation** (Flink, Kafka
+           Streams) - aggregate over event-time windows with a
+           watermark grace period. Events arriving within
+           grace are still incorporated.
+
+        Pick (1) if your producer can co-partition; (2) if you
+        can't; (3) if you can replay; (4) for stream-processing
+        aggregations.
+      deep: |
+        Why (1) is usually right: most "ordering" issues at the
+        consumer are actually "we partitioned by something other
+        than the entity ID, so concurrent producers wrote events
+        for the same payment to different partitions". Kafka
+        within a partition is strictly ordered. Across
+        partitions it isn't.
+
+        Why (1) isn't always possible: if producers don't
+        cooperate (e.g., events from independent services about
+        the same entity), you can't enforce co-partitioning.
+        Then you need (2) or (3).
+
+        **Idempotent state machine** in practice:
+        ```
+        state[payment_id] = {created: bool, refunded: bool, ...}
+        on event:
+          if refund and not created:
+            buffer it under payment_id
+          else:
+            apply, then drain buffered events for this id
+        ```
+        Needs a place to store the buffer (DB row, Redis hash,
+        local state in Kafka Streams).
+
+        **Event sourcing** distinction: in pure event sourcing,
+        every read recomputes from the log. Out-of-order ingest
+        is fine because the consumer sorts. The price: rebuild
+        cost on every query, mitigated by snapshots.
+
+        **Watermarks** (stream processing): the system tracks
+        "how late events can arrive and still count". Anything
+        past the watermark is dropped or sent to a side-channel.
+        Lateness vs accuracy tradeoff.
+
+        Production lessons:
+        - **Logical timestamps in the event payload** matter
+          more than Kafka offsets when handling correctness.
+          Use the event-source timestamp, not the consumer
+          receive time.
+        - **Idempotency keys are required** - retries are
+          inevitable. Each event needs a unique ID and the
+          consumer must dedup.
+      common_mistakes: |
+        Weak answers:
+
+        - "Use a single partition" - kills throughput,
+          unsustainable.
+        - "Sort events before processing" - sorting an unbounded
+          stream is impossible; you need either watermarks or
+          state machines.
+        - "Add timestamps" without explaining what you do with
+          them.
+        - Confusing Kafka offset ordering (per-partition only)
+          with global event ordering.
+      real_world_examples: |
+        Strong answer pattern:
+
+        "First I'd check our partition key - if events for the
+        same payment go to different partitions, that's the bug,
+        and re-keying by `payment_id` fixes it cheaply. If
+        co-partitioning isn't possible (e.g., events come from
+        multiple producers), I'd add a state machine: refunds
+        for unknown payments go into a per-id buffer and replay
+        when the create arrives. For analytics-style aggregates,
+        windowed aggregation with a watermark is the right tool."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you know Kafka's per-partition ordering guarantee?
+        - Do you have a mental model of idempotency + state?
+        - Do you know when to reach for event sourcing vs.
+          stream processing?
+      related_concepts: [kafka-partitioning, idempotency, event-sourcing, watermarks, stream-processing]
+    follow_ups:
+      - What's the difference between processing-time and event-time?
+      - How does Kafka Streams handle out-of-order events?
+      - When does event sourcing become impractical?
+      - How would you handle out-of-order events across regions?
+
+  - slug: high-cpu-investigation
+    title: One of your service's pods is at 100% CPU but the others are at 20%. Debug.
+    difficulty: medium
+    frequency: medium
+    tags: [debugging, jvm, hot-loop, observability]
+    companies: [datadog, stripe, amazon]
+    body: |
+      You have 10 pods of a Java service behind a load balancer.
+      Round-robin routing. One pod is pinned at 100% CPU; the others
+      are 15-25%. Latency for requests hitting the hot pod is high.
+      How would you find what's wrong with that specific pod?
+    answer:
+      hint: Get a thread dump and CPU profile of the hot pod RIGHT NOW. Before it restarts.
+      brief: |
+        1. **Identify the hot thread**: SSH to the pod, run
+           `top -H -p <pid>` to see per-thread CPU. The hot
+           thread's NID (in hex) corresponds to a Java thread.
+        2. **Take a thread dump**: `jstack <pid>` or `kill -3
+           <pid>`. Convert the NID (decimal -> hex) to find
+           which Java thread is hot. Look at its stack.
+        3. **Take a CPU profile**: `async-profiler` (or
+           `perf` if you have it) for 30 seconds, get a flame
+           graph. See exactly which method is burning CPU.
+        4. **Common causes**:
+           - **Hot loop / busy wait** triggered by specific
+             input.
+           - **GC death spiral** (heap full, GC runs constantly
+             trying to free a few bytes).
+           - **Regex pathological backtracking** on attacker-
+             controlled input.
+           - **Stuck spin loop** in some library / framework.
+        5. **Compare to a healthy pod's profile** to confirm
+           the diff.
+
+        Don't restart the pod yet - lose the evidence.
+      deep: |
+        Why ONE pod and not all: usually means the pod is
+        stuck on something tied to a specific request or
+        session it's holding (sticky-session routing, cached
+        data only on that pod, a per-pod scheduled task, etc).
+
+        Or: the pod was healthy until it received a particular
+        input that triggered a bad code path, and now it's
+        stuck in that code path.
+
+        **Distinguishing causes from a thread dump**:
+
+        - Many threads in `RUNNABLE` state on the SAME method
+          -> hot method, profile it.
+        - One or few threads `RUNNABLE` on a regex or compile
+          path -> regex backtracking; check input.
+        - Lots of `WAITING` on a single lock + one `RUNNABLE`
+          holder -> lock contention with the hot thread in the
+          critical section.
+        - `Thread-X (GC Thread)` saturating CPU -> GC death
+          spiral; check heap utilization.
+
+        **From the CPU profile**: a flame graph shows you the
+        method, file, and line that's burning the most CPU.
+        Many leaks/hot-loops are 1-line fixes once located.
+
+        Senior signal: you talk about the difference between
+        wall-clock and CPU profiling. Async-profiler does
+        both; pick CPU mode for this scenario.
+
+        Capture the hot pod's state BEFORE restarting:
+        - Thread dumps (3 dumps 10s apart - look for the same
+          thread still RUNNABLE in the same method).
+        - Heap dump.
+        - Flame graph.
+        Then restart to mitigate. Investigate offline.
+      common_mistakes: |
+        Weak answers:
+
+        - "Restart the pod" without capturing state - lose all
+          the evidence.
+        - "Scale out" - more pods, more potential hot pods,
+          same problem.
+        - Profiling all pods to find the bad one - you already
+          know which one.
+        - Assuming the issue is the pod itself (hardware) -
+          rarely true on cloud infrastructure.
+      real_world_examples: |
+        Strong answer pattern:
+
+        "First I'd capture state: 3 thread dumps 10 seconds
+        apart so I can see if a thread is stuck in the same
+        method, plus an async-profiler flame graph. If one
+        thread is RUNNABLE on the same method across all
+        three dumps, that's my hot loop. If it's `GC Thread`
+        burning CPU, the heap is full and we're in a GC death
+        spiral - heap dump and increase heap or find the
+        leak. THEN restart the pod."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you know how to use JVM diagnostic tools?
+        - Do you capture state before mitigating?
+        - Can you read a thread dump?
+      related_concepts: [thread-dump, cpu-profiling, async-profiler, gc-death-spiral, hot-loop]
+    follow_ups:
+      - How do you convert a thread NID to a Java thread name?
+      - What's a GC death spiral and how do you confirm it?
+      - When is wall-clock profiling preferable to CPU profiling?
+
+  - slug: idempotency-mistakes
+    title: Your payment service occasionally double-charges customers. How is this possible if you "implemented idempotency"?
+    difficulty: hard
+    frequency: high
+    tags: [idempotency, payments, distributed-systems]
+    companies: [stripe, square, uber]
+    body: |
+      Your payment endpoint takes an idempotency key. Your code
+      checks "have we seen this key before? If yes, return cached
+      response." Otherwise it charges the card and records the
+      key. Yet support is filing tickets for double-charges. What
+      could be going wrong?
+    answer:
+      hint: There are at least 3 race conditions in the naive "check then charge then record" flow.
+      brief: |
+        Race conditions in the naive implementation:
+
+        1. **Check-then-act race**: two requests with the same
+           idempotency key arrive at nearly the same time. Both
+           check, both see "not seen before", both charge.
+
+        2. **Charge succeeds, record fails**: the card is
+           charged, but writing the idempotency record fails
+           (DB timeout, crash). A retry comes in, finds no
+           record, charges AGAIN.
+
+        3. **Record write succeeds, response never reaches
+           client**: client retries thinking it failed; this
+           time finds the record, returns the cached response.
+           OK in this case - but if the cached response says
+           "failed" while the charge actually succeeded, the
+           client re-tries -> double charge.
+
+        Fixes:
+        - **Atomic claim before charge**: insert the
+          idempotency key (with status "in_progress") in a
+          unique-key DB row BEFORE charging. Conflict -> wait
+          for the in-progress request to finish, return its
+          result.
+        - **Persist before charge attempt + idempotent
+          gateway call**: ensure the payment processor itself
+          supports idempotency keys (Stripe API does), so even
+          if you retry the gateway call, only one charge lands.
+        - **State machine, not boolean**: idempotency record
+          has states (pending, succeeded, failed) and the
+          response is stored. Retries observe the state and
+          either wait or return the stored result.
+      deep: |
+        Correct flow:
+
+        ```
+        BEGIN TX
+          INSERT INTO idempotency_records
+            (key, status, request_hash)
+            VALUES (?, 'pending', ?)
+            -- UNIQUE on key; ON CONFLICT - inspect existing row
+          IF row already exists:
+            IF status = 'succeeded': return stored response
+            IF status = 'pending': wait + poll (or return 409)
+            IF status = 'failed': decide policy (retry? fail?)
+        COMMIT TX
+
+        try:
+          response = call_payment_gateway(idempotency_key=key)
+            -- gateway also dedups by this key, belt + suspenders
+          UPDATE idempotency_records
+            SET status='succeeded', response=?
+            WHERE key=?
+        catch failure:
+          UPDATE idempotency_records
+            SET status='failed', error=?
+            WHERE key=?
+          throw
+        ```
+
+        Key insights:
+        - **The CLAIM must happen before the side effect**.
+          DB unique constraint prevents the check-then-act
+          race.
+        - **Pass the idempotency key DOWN** to the payment
+          gateway so the gateway also dedups - belt and
+          suspenders.
+        - **Request hash** stored alongside lets you detect
+          "same key, different request body" (likely a client
+          bug - what should the response be?).
+        - **TTL on idempotency records** - keep them for at
+          least as long as clients might retry (24h typical),
+          ideally longer.
+
+        Subtle further issues:
+        - **What if the gateway succeeded but the response was
+          lost (network)?** Your code thinks it failed,
+          retries the gateway with the SAME key, gateway dedups
+          and returns the success. As long as the key flows
+          through, this is recoverable.
+        - **What if your DB crashed AFTER the charge succeeded
+          but BEFORE you updated the record?** On recovery,
+          you have a 'pending' record forever. Need a
+          reconciliation job that queries the gateway for
+          stale-pending records.
+
+        Production warning: idempotency is one of the hardest
+        things to get right in payment systems. ALWAYS pass the
+        idempotency key all the way through, ALWAYS persist
+        before the side effect.
+      common_mistakes: |
+        Weak answers:
+
+        - "Just hash the request body" - doesn't help with the
+          race condition.
+        - "Use a Redis SETNX lock" - works but the lock might
+          expire before the operation finishes, causing
+          double-charges. Also lose the lock on Redis failover.
+        - "Make the operation idempotent in the database with
+          a unique constraint on the payment" - works for
+          some cases but not when the gateway is external.
+        - Not passing the idempotency key to the gateway.
+      real_world_examples: |
+        Strong answer pattern:
+
+        "The naive flow has at least three race conditions.
+        The fix is to CLAIM the idempotency key in the DB
+        atomically (UNIQUE constraint on the key) BEFORE the
+        side effect. The first request that wins the insert
+        gets to charge; concurrent requests with the same key
+        see the existing row and either wait or return its
+        result. Also: pass the idempotency key DOWN to the
+        payment gateway - Stripe and most processors dedup by
+        it natively, giving us belt-and-suspenders correctness."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you spot ALL the race conditions, not just one?
+        - Do you know about state machines for in-flight
+          operations?
+        - Do you propagate idempotency keys end-to-end?
+      related_concepts: [idempotency, race-condition, distributed-locks, exactly-once, payment-systems]
+    follow_ups:
+      - What if the client retries with a different idempotency key?
+      - How do you handle "same key, different request body"?
+      - What's the right TTL for idempotency records?
+      - How would you reconcile if your DB crashed mid-flow?

@@ -1,0 +1,347 @@
+section: system-design
+topic:
+  slug: load-balancing
+  name: Load Balancing
+  description: L4 vs L7, algorithms (round-robin, least-connections, IP hash, weighted), health checks, sticky sessions, active-active vs active-passive.
+  sort_order: 110
+
+resources:
+  - title: "Wikipedia - Load balancing (computing)"
+    url: https://en.wikipedia.org/wiki/Load_balancing_(computing)
+    description: Definitions, algorithms, static vs dynamic, persistence, master-worker scheme
+  - title: "donnemartin/system-design-primer - Load balancer"
+    url: https://github.com/donnemartin/system-design-primer
+    description: L4 vs L7, SSL termination, health checks, active-active vs active-passive
+
+questions:
+  - slug: lb-what-is
+    title: What is a load balancer and what problem does it solve?
+    difficulty: easy
+    frequency: high
+    tags: [load-balancing, fundamentals]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Load_balancing_(computing)
+    source_section: "Load balancing (computing) - Overview"
+    body: |
+      Define load balancing from first principles. Why does any
+      multi-instance service need a load balancer in front of it?
+    answer:
+      hint: It distributes a set of tasks over a set of resources to make processing more efficient.
+      brief: |
+        Per Wikipedia: "Load balancing is the process of distributing
+        a set of tasks over a set of resources (computing units) with
+        the aim of making their overall processing more efficient."
+
+        In a web context that means a server-side load balancer
+        listens on a public port, accepts client connections, and
+        forwards each one to one of several backend instances. The
+        client sees a single endpoint; the operator sees N replicas
+        that can be added, removed, or restarted independently.
+
+        The two reasons you need one: (1) a single machine eventually
+        runs out of CPU/RAM/sockets, so you scale horizontally, and
+        (2) any single backend can crash - the LB routes around dead
+        instances via health checks instead of returning 5xx to users.
+      related_concepts: [horizontal-scaling, health-checks, reverse-proxy]
+    follow_ups:
+      - What's the difference between a load balancer and a reverse proxy?
+      - Does the load balancer itself become a single point of failure?
+
+  - slug: l4-vs-l7
+    title: L4 vs L7 load balancing - when do you pick which?
+    difficulty: medium
+    frequency: high
+    tags: [load-balancing, l4, l7, networking]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "Layer 4 load balancing / Layer 7 load balancing"
+    body: |
+      Compare Layer 4 and Layer 7 load balancing. What information
+      does each have access to, and what kinds of decisions can each
+      make? When would you choose L4 over L7?
+    answer:
+      hint: L4 routes on IP and port. L7 reads URLs, headers, and cookies.
+      brief: |
+        Per the System Design Primer:
+
+        - **L4 load balancers** "look at info at the transport layer
+          to decide how to distribute requests" - "source, destination
+          IP addresses, and ports in the header, but not the contents
+          of the packet." They forward packets and perform NAT.
+          Lower overhead, very fast.
+
+        - **L7 load balancers** "look at the application layer" and
+          inspect "contents of the header, message, and cookies."
+          They "terminate network traffic, read the message, make a
+          load-balancing decision, then open a connection to the
+          selected server."
+
+        Pick L4 when you need raw throughput, non-HTTP protocols, or
+        end-to-end TLS without termination at the LB. Pick L7 when
+        you need path-based routing, host-based routing, header-based
+        canaries, sticky sessions by cookie, or TLS termination.
+      tradeoffs: |
+        L7 costs more CPU because it terminates TCP and parses HTTP,
+        but the SDP notes the impact is "minimal on modern commodity
+        hardware." L4 cannot do path routing or content-based rules.
+      related_concepts: [tls-termination, reverse-proxy, ingress]
+    follow_ups:
+      - Examples of L4 and L7 load balancers in AWS?
+      - Can you do TLS termination at L4?
+
+  - slug: lb-algorithms
+    title: Compare round-robin, least-connections, IP hash, and weighted.
+    difficulty: medium
+    frequency: high
+    tags: [load-balancing, algorithms]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Load_balancing_(computing)
+    source_section: "Static algorithms / Dynamic algorithms"
+    body: |
+      A load balancer has to pick one of N backends for each new
+      request. Walk through the four classic algorithms and when each
+      one is the right choice.
+    answer:
+      hint: Round-robin is dumb but fair. Least-connections adapts to load. IP hash gives stickiness without cookies.
+      brief: |
+        Per Wikipedia:
+
+        - **Round-robin** - "the first request is sent to the first
+          server, then the next to the second, and so on down to the
+          last." Simplest, assumes all backends are equal and all
+          requests cost roughly the same.
+        - **Least connections** - "assigns new requests to the server
+          with the fewest active connections; the method can also be
+          weighted." Adapts when some requests are long-lived (e.g.,
+          slow downloads, websockets).
+        - **IP hash** - "allocates queries according to a hash table"
+          of source IP. Same client IP -> same backend, so it provides
+          session stickiness without cookies.
+        - **Weighted** - "weighted such that the most powerful units
+          receive the largest number of requests." Useful when your
+          fleet is heterogeneous (mixed instance sizes, canary).
+
+        Round-robin and IP hash are *static* (ignore current load);
+        least-connections is *dynamic* (uses live state).
+      common_mistakes: |
+        Using round-robin when request cost varies wildly (e.g., one
+        slow report endpoint mixed with cheap /health pings) - some
+        backends end up overloaded. Use least-connections or weighted
+        random in that case.
+      related_concepts: [consistent-hashing, weighted-routing]
+    follow_ups:
+      - Why does IP hash break behind a corporate NAT?
+      - How is consistent hashing different from IP hash?
+
+  - slug: sticky-sessions
+    title: What are sticky sessions and what are their downsides?
+    difficulty: medium
+    frequency: medium
+    tags: [load-balancing, sessions, state]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Load_balancing_(computing)
+    source_section: "Persistence (Stickiness)"
+    body: |
+      You log into a web app, the LB sends you to backend A, and
+      your session is in A's memory. The next request from your
+      browser must come back to A. Explain how sticky sessions work
+      and why they're often a red flag.
+    answer:
+      hint: Stickiness pins a client to one backend - convenient until that backend dies.
+      brief: |
+        Wikipedia describes "persistence" or "stickiness" as routing
+        all of a user's session requests to the same backend. The LB
+        implements it either by hashing source IP, or by issuing a
+        cookie (the System Design Primer notes balancers can "issue
+        cookies and route a specific client's requests to same
+        instance").
+
+        The classic downside, also from Wikipedia: if the pinned
+        backend fails, "session data becomes inaccessible" - the
+        user is logged out or loses their cart. Stickiness also
+        breaks load distribution: a hot user (or a NAT'd office)
+        keeps hammering one instance while others sit idle, and
+        scaling out doesn't help existing sessions.
+
+        The better default is **stateless backends** - put session
+        state in Redis, a JWT, or the database. Then any request can
+        hit any backend and a single instance dying just causes one
+        retry.
+      tradeoffs: |
+        Sticky sessions are pragmatic when in-memory session state
+        is too expensive to externalize (e.g., huge websocket
+        connection state). Pair them with short session TTLs and
+        graceful drain so rolling deploys don't kill users.
+      related_concepts: [stateless-services, session-store, jwt]
+    follow_ups:
+      - How do you do a zero-downtime deploy with sticky sessions?
+
+  - slug: health-checks
+    title: How do load balancer health checks work, and what's an active vs passive check?
+    difficulty: medium
+    frequency: high
+    tags: [load-balancing, health-checks, reliability]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Load_balancing_(computing)
+    source_section: "Health monitoring"
+    body: |
+      The whole point of a load balancer is that it routes around
+      dead backends. How does it know a backend is dead? Cover
+      active probes, passive observations, /health endpoint design,
+      and the tradeoffs of strict vs lenient thresholds.
+    answer:
+      hint: Active = LB pings the backend. Passive = LB watches real requests for failures.
+      brief: |
+        Per Wikipedia, load balancers "continuously monitor component
+        availability through polling, removing unresponsive servers
+        and rerouting traffic when components recover." The System
+        Design Primer adds that health checks prevent "requests from
+        going to unhealthy servers."
+
+        Two flavors:
+
+        - **Active health checks** - the LB periodically hits
+          `/health` (or TCP-connects on the port). If N consecutive
+          checks fail, mark unhealthy and stop routing traffic.
+        - **Passive health checks** - the LB observes responses to
+          real user requests. After K 5xx or timeouts, mark
+          unhealthy. Cheaper but slower to detect a "silent" backend
+          that's accepting connections but hanging.
+
+        Most production LBs combine both. The trick is tuning the
+        thresholds: too strict and a single GC pause ejects a healthy
+        node; too lenient and a half-dead backend keeps getting
+        traffic.
+      common_mistakes: |
+        A `/health` endpoint that only returns 200 if the *process*
+        is alive - it should also check dependencies the request
+        path actually uses (DB connection pool, downstream service).
+        Otherwise the LB thinks the backend is fine while every real
+        request 500s.
+      related_concepts: [circuit-breaker, graceful-shutdown, readiness-probe]
+    follow_ups:
+      - What's the difference between Kubernetes liveness and readiness probes?
+
+  - slug: active-active-vs-active-passive
+    title: Active-active vs active-passive - what's the difference?
+    difficulty: medium
+    frequency: high
+    tags: [load-balancing, ha, failover]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "Availability patterns - Failover"
+    body: |
+      Your load balancer (or any redundant pair) can be deployed in
+      two modes. Explain active-active vs active-passive and which
+      one you'd pick for an LB tier.
+    answer:
+      hint: Active-passive uses heartbeats and a standby. Active-active runs both at once.
+      brief: |
+        Per the System Design Primer:
+
+        - **Active-passive failover** - "Heartbeats are sent between
+          the active and the passive server on standby. If the
+          heartbeat is interrupted, the passive server takes over
+          the active's IP address and resumes service." Standby is
+          idle capacity, but failover is simple.
+        - **Active-active failover** - "Both servers are managing
+          traffic, spreading the load between them." Better resource
+          utilization, but the public-facing layer (DNS, anycast IP,
+          or upstream LB) must know about both.
+
+        For LBs themselves: AWS NLB/ALB are active-active across AZs
+        out of the box. For self-hosted HAProxy/NGINX, classic
+        deployments use keepalived with a VRRP virtual IP for
+        active-passive, or BGP/anycast for active-active.
+      tradeoffs: |
+        SDP warns: "Fail-over adds more hardware and additional
+        complexity" and there's a window of potential data loss if
+        the active dies before async replication catches up.
+      related_concepts: [vrrp, keepalived, anycast, redundancy]
+    follow_ups:
+      - What is split brain and how does active-passive avoid it?
+
+  - slug: tls-termination
+    title: Why do load balancers usually terminate TLS?
+    difficulty: medium
+    frequency: medium
+    tags: [load-balancing, tls, security]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "Load balancer - SSL termination"
+    body: |
+      Almost every public-facing LB terminates TLS rather than
+      passing the encrypted bytes straight through. Why?
+    answer:
+      hint: Centralize certificates, offload crypto from backends, and let L7 rules see the URL.
+      brief: |
+        Per the System Design Primer, SSL termination lets the LB
+        "decrypt incoming requests and encrypt server responses so
+        backend servers do not have to perform these potentially
+        expensive operations."
+
+        Three concrete wins:
+
+        1. **Cert management in one place** - rotate the cert on the
+           LB, not on every backend. ACM / Let's Encrypt integrations
+           live at the edge.
+        2. **L7 routing needs plaintext** - the LB can't path-route
+           or inspect headers on encrypted bytes. TLS pass-through
+           forces you down to L4 only.
+        3. **Backend simplicity** - backends speak plain HTTP on the
+           VPC, which is simpler to debug and trace.
+
+        The traffic from LB to backend can still be re-encrypted
+        ("TLS re-encryption" / mTLS) if your threat model requires
+        no plaintext anywhere - that's common in regulated environments.
+      common_mistakes: |
+        Terminating at the LB and then sending plaintext over a
+        shared network. Inside a VPC it's usually fine; across the
+        public internet between regions it is not.
+      related_concepts: [mtls, sni, alpn]
+    follow_ups:
+      - What's SNI and why does it matter for multi-tenant LBs?
+
+  - slug: lb-as-spof
+    title: The load balancer is itself a single point of failure - how do you fix that?
+    difficulty: hard
+    frequency: medium
+    tags: [load-balancing, ha, spof]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "Load balancer - Disadvantages"
+    body: |
+      You put a load balancer in front of N backends to remove a
+      SPOF. But now the LB itself is the SPOF. Walk through the
+      practical ways to make the LB tier highly available.
+    answer:
+      hint: Run two LBs and use a virtual IP, anycast, or DNS round-robin.
+      brief: |
+        The System Design Primer is explicit: "configuring multiple
+        load balancers further increases complexity," but a "single
+        load balancer is a single point of failure."
+
+        Three production patterns:
+
+        - **Active-passive with VRRP** - two LB boxes share a virtual
+          IP; keepalived/VRRP fails the VIP over when the active dies.
+          Sub-second failover, simple, but only one LB does work.
+        - **Active-active via DNS** - publish multiple A records;
+          clients distribute across them. Cheap but DNS TTL means
+          failover takes minutes.
+        - **Anycast / cloud LB** - the cloud provider runs a globally
+          distributed LB (AWS ALB, GCP GLB, Cloudflare). Multiple
+          physical devices announce the same IP via BGP. Failover is
+          transparent and operational burden is offloaded.
+
+        Most teams today just use a managed cloud LB and stop
+        thinking about it. Self-hosted shops typically run
+        HAProxy/NGINX pairs with keepalived.
+      tradeoffs: |
+        DNS-based failover is the slowest because clients and
+        resolvers cache records past the TTL. Use it as the outermost
+        layer (region-level) and use VRRP or anycast for fast
+        instance-level failover.
+      related_concepts: [vrrp, anycast, dns-failover, redundancy]
+    follow_ups:
+      - How does AWS Route 53 health check + failover routing work?

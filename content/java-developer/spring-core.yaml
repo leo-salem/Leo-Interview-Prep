@@ -1,0 +1,166 @@
+section: java-developer
+topic:
+  slug: spring-core
+  name: Spring - Core (IoC, AOP, Beans, Boot)
+  description: Auto-configuration, starters, profiles, IoC, AOP, common annotations.
+  sort_order: 40
+
+questions:
+  - slug: spring-boot-vs-spring
+    title: What does Spring Boot add over plain Spring?
+    difficulty: easy
+    tags: [spring-boot, fundamentals]
+    answer:
+      brief: |
+        - **Auto-configuration** — sensible defaults based on what's on
+          the classpath (e.g. JDBC URL set => DataSource bean appears).
+        - **Starters** — curated dependency bundles (`spring-boot-starter-
+          web`) that pull in compatible versions of related libs.
+        - **Embedded server** — Tomcat/Jetty/Undertow inside the JAR;
+          deploy a single fat JAR.
+        - **Actuator** — health/metrics endpoints out of the box.
+        - **Externalised config** — application.properties / YAML +
+          profiles + env vars work uniformly.
+
+        Plain Spring still requires you to assemble all that yourself.
+
+  - slug: dependency-injection
+    title: What is Inversion of Control / Dependency Injection?
+    difficulty: easy
+    tags: [ioc, di, fundamentals]
+    companies: [amazon, google]
+    answer:
+      brief: |
+        IoC = the container creates and wires your objects instead of you
+        calling `new`. DI is one form of IoC: dependencies are *injected*
+        (via constructor, setter, or field) rather than self-instantiated.
+
+        Win: classes are testable in isolation (swap real DB for mock),
+        decoupled, and the wiring lives in one place.
+
+        In Spring: `@Component` / `@Service` / `@Repository` to register;
+        `@Autowired` (or just constructor parameter in modern Spring) to
+        receive. Prefer constructor injection — makes dependencies
+        explicit and the object immutable.
+
+  - slug: bean-scopes
+    title: What are the main Spring bean scopes?
+    difficulty: medium
+    tags: [spring, beans, scopes]
+    answer:
+      brief: |
+        - **singleton** (default) — one instance per ApplicationContext.
+        - **prototype** — new instance on every injection.
+        - **request** — one per HTTP request (web context).
+        - **session** — one per HTTP session.
+        - **application** — one per ServletContext.
+
+        Watch out for **singleton injecting prototype** — the prototype
+        is resolved once at injection time, so you get the same instance
+        forever. Use `ObjectFactory<T>` or `@Lookup` to break that.
+
+  - slug: configuration-vs-component
+    title: Difference between @Configuration, @Component, @Bean?
+    difficulty: medium
+    tags: [spring, annotations]
+    answer:
+      brief: |
+        - **@Component** — marks a class as a Spring-managed bean
+          discovered by component scan.
+        - **@Configuration** — special @Component that contains @Bean
+          methods, and is CGLIB-proxied so calls to other @Bean methods
+          return the singleton, not a fresh instance.
+        - **@Bean** — method-level; returns a bean to register. Used
+          when you can't annotate the class (third-party types) or need
+          conditional construction.
+
+  - slug: profiles
+    title: How do Spring profiles work?
+    difficulty: easy
+    tags: [spring, profiles, config]
+    answer:
+      brief: |
+        Tag beans / config with `@Profile("dev")` and they only activate
+        when that profile is on (`-Dspring.profiles.active=dev` or
+        `SPRING_PROFILES_ACTIVE=prod`).
+
+        `application-prod.yaml` etc. is auto-loaded when the matching
+        profile is active. Default profile is `default`. Multiple
+        profiles can be active simultaneously.
+
+  - slug: rest-controller-vs-controller
+    title: "@RestController vs @Controller?"
+    difficulty: easy
+    tags: [spring-mvc, rest]
+    answer:
+      brief: |
+        `@RestController` = `@Controller` + `@ResponseBody` on every
+        method. The return value is serialized (JSON via Jackson by
+        default) and written to the response body.
+
+        `@Controller` alone returns a view name and goes through view
+        resolution — used for server-side templating (Thymeleaf).
+
+  - slug: transactional
+    title: How does @Transactional work?
+    difficulty: hard
+    tags: [transactions, spring, aop]
+    companies: [amazon, stripe]
+    answer:
+      brief: |
+        Spring wraps the bean in a proxy. Calls from *outside* through
+        the proxy open a transaction (via PlatformTransactionManager),
+        invoke the method, and commit on normal return / rollback on
+        RuntimeException.
+      deep: |
+        Common pitfalls:
+
+        - **Self-invocation** — `this.otherMethod()` skips the proxy, so
+          @Transactional on `otherMethod` does nothing. Inject the bean
+          into itself or split into two beans.
+        - **Checked exceptions don't roll back** by default — use
+          `@Transactional(rollbackFor = Exception.class)` if you need that.
+        - **Propagation** — REQUIRED (join existing or start new) is
+          default; REQUIRES_NEW suspends the outer transaction; MANDATORY
+          requires one to exist.
+
+  - slug: actuator
+    title: What does Spring Boot Actuator give you?
+    difficulty: easy
+    tags: [actuator, observability]
+    answer:
+      brief: |
+        HTTP endpoints under `/actuator/*` for ops visibility:
+
+        - `/health` — liveness/readiness, with details from each component.
+        - `/metrics` — JVM, GC, HTTP, custom counters; export to
+          Prometheus via Micrometer.
+        - `/info` — build info, git commit.
+        - `/env`, `/configprops` — effective configuration.
+        - `/loggers` — change log levels at runtime.
+
+        Lock down everything except `/health` in production.
+
+  - slug: cors
+    title: How do you configure CORS in Spring Boot?
+    difficulty: medium
+    tags: [cors, security, rest]
+    answer:
+      brief: |
+        Global: a `WebMvcConfigurer` overriding `addCorsMappings`. Or
+        bean-level with `@CrossOrigin`. With Spring Security on, you
+        also need to enable CORS in the SecurityFilterChain so the
+        preflight passes the security filter.
+
+  - slug: autoconfigure-debug
+    title: How do you debug auto-configuration?
+    difficulty: medium
+    tags: [auto-configuration, debugging]
+    answer:
+      brief: |
+        Run with `--debug` or set `debug=true` in application.properties.
+        Boot prints the **Conditions Evaluation Report**: every
+        auto-config class and whether it matched (and why not, if not).
+
+        Manually exclude a misbehaving auto-config with
+        `@SpringBootApplication(exclude = DataSourceAutoConfiguration.class)`.

@@ -1,0 +1,288 @@
+section: backend-engineer
+topic:
+  slug: distributed-systems-patterns
+  name: Distributed Systems Patterns
+  description: Saga, outbox, CQRS, event sourcing, circuit breaker, bulkhead, distributed locks.
+  sort_order: 30
+
+questions:
+  - slug: outbox-pattern
+    title: What is the Outbox Pattern and what problem does it solve?
+    difficulty: hard
+    frequency: high
+    tags: [outbox, kafka, transactions, exactly-once]
+    companies: [stripe, amazon, uber]
+    answer:
+      hint: Atomic DB write + Kafka publish, without distributed transactions.
+      brief: |
+        The classic problem: you commit a DB row AND publish a Kafka event.
+        Two systems, no shared transaction. If the DB commits but Kafka
+        publish fails (or vice versa), state diverges.
+
+        **Outbox** solves this by writing the event into an `outbox` table
+        in the same DB transaction as the business change. A separate
+        publisher polls the outbox and emits to Kafka, marking rows sent.
+
+        The DB commit is the source of truth. If the publisher crashes,
+        it just re-emits unsent rows on restart - at-least-once delivery
+        with exactly-once-effect when consumers are idempotent.
+      deep: |
+        Implementation choices:
+
+        - **Polling** publisher - simple cron / scheduled task selecting
+          unsent rows in small batches. Easy, slightly latent.
+        - **CDC** (Change Data Capture) - Debezium tails the WAL and
+          streams new outbox rows to Kafka. Lower latency, more infra.
+
+        Consumers must deduplicate using the event_id - the publisher
+        can re-emit during retries.
+      common_mistakes: |
+        - Putting the Kafka publish inside the DB transaction's `try`
+          block - it makes the transaction take the network latency of
+          Kafka, and if Kafka is down the DB write is rolled back too.
+        - Forgetting to make consumers idempotent - any at-least-once
+          system will deliver some events twice.
+        - Not retaining outbox rows long enough for late consumers /
+          replay.
+      real_world_examples: |
+        - Stripe's webhook delivery uses an outbox-like model for
+          delivering events to merchants.
+        - Most production microservices systems using Kafka end up
+          implementing this pattern in some form.
+      tradeoffs: |
+        Cost: an extra table, a publisher process, slightly higher
+        end-to-end latency for events. Win: no distributed transactions,
+        no two-phase commit, recoverable from any crash point.
+      related_concepts: [kafka, idempotency, two-phase-commit, CDC, debezium]
+      code_snippets:
+        - language: sql
+          caption: Minimal outbox table
+          code: |
+            CREATE TABLE outbox (
+              id BIGSERIAL PRIMARY KEY,
+              aggregate_type TEXT NOT NULL,
+              aggregate_id   TEXT NOT NULL,
+              event_type     TEXT NOT NULL,
+              payload        JSONB NOT NULL,
+              created_at     TIMESTAMPTZ DEFAULT NOW(),
+              published_at   TIMESTAMPTZ
+            );
+            CREATE INDEX ix_outbox_unpublished ON outbox (created_at)
+              WHERE published_at IS NULL;
+    follow_ups:
+      - How would you scale the publisher when one row needs to be sent
+        to many Kafka topics?
+      - When would you prefer two-phase commit over outbox?
+      - How do you handle ordering guarantees across aggregates?
+
+  - slug: saga-pattern
+    title: What is the Saga pattern and when do you use it?
+    difficulty: hard
+    frequency: high
+    tags: [saga, distributed-transactions, microservices]
+    companies: [amazon, uber, stripe]
+    answer:
+      hint: Distributed long-running transactions without 2PC.
+      brief: |
+        A **Saga** is a sequence of local transactions across services,
+        where each step has a compensating action that semantically
+        undoes it if a later step fails. There's no global lock or
+        two-phase commit.
+
+        Two orchestration styles:
+
+        - **Choreography** - each service reacts to events from the
+          previous step. Decentralized, low coupling, but hard to trace.
+        - **Orchestration** - a central coordinator (the saga itself)
+          calls each step in order, handles failures, triggers
+          compensations. Easier to reason about, single point of logic.
+      deep: |
+        Example - booking a trip with separate flight, hotel, car services:
+
+        1. Reserve flight (compensation: cancel flight)
+        2. Reserve hotel (compensation: cancel hotel)
+        3. Reserve car (compensation: cancel car)
+        4. Charge payment (compensation: refund payment)
+
+        If step 3 fails: run compensation 2, then 1, in reverse order.
+        Each compensation must be **idempotent** - the saga may retry.
+      common_mistakes: |
+        - Treating sagas like ACID - they're not. Other actors can see
+          partial state mid-saga. Design for it (status fields like
+          PENDING / CONFIRMED).
+        - Compensations that aren't truly idempotent. Retries WILL happen.
+        - Missing timeouts - a step that hangs forever blocks the saga.
+        - Choreography in a 10-service flow - good luck debugging.
+      real_world_examples: |
+        - Airline booking + payment + seat assignment in travel platforms.
+        - Order placement at Amazon (inventory, payment, shipping all
+          coordinated as a saga).
+        - Uber's trip lifecycle.
+      tradeoffs: |
+        Win: works across services, no 2PC, scales horizontally.
+        Cost: eventual consistency, more code (compensations), harder
+        debugging, monitoring complexity.
+      related_concepts: [two-phase-commit, eventual-consistency, microservices, outbox, idempotency]
+    follow_ups:
+      - How do you handle a compensation that itself fails?
+      - When is a saga the wrong choice vs strong consistency?
+      - How does Temporal / Cadence relate to the saga pattern?
+
+  - slug: circuit-breaker
+    title: What is the Circuit Breaker pattern?
+    difficulty: medium
+    frequency: high
+    tags: [resilience, fault-tolerance, microservices]
+    companies: [amazon, netflix, uber]
+    answer:
+      hint: Stop hammering a failing dependency.
+      brief: |
+        A circuit breaker wraps calls to a downstream service. It tracks
+        the failure rate; when failures exceed a threshold it "trips"
+        and short-circuits subsequent calls (failing fast) for a
+        cooldown period. After cooldown it allows a few "half-open"
+        probes; if they succeed it closes; if they fail it stays open.
+
+        Goal: stop wasting threads + connections waiting on a service
+        that's already down, give the downstream time to recover, and
+        fail user requests fast instead of timing out.
+      deep: |
+        States: CLOSED (normal) -> OPEN (failing, short-circuit) ->
+        HALF_OPEN (probing) -> CLOSED.
+
+        Key thresholds:
+        - Failure rate (e.g. >50% failures in last 100 calls)
+        - Minimum sample size (don't trip on 2/3 failures)
+        - Cooldown duration (e.g. 30s)
+        - Half-open probe count
+      common_mistakes: |
+        - No fallback - tripping the breaker but leaving the caller to
+          crash. Always pair with a fallback (cached value, default
+          response, queued retry).
+        - Setting failure threshold too low - flaky network blips trip
+          the breaker constantly.
+        - Sharing one breaker for many downstreams - one bad service
+          opens the breaker for unrelated callers.
+      real_world_examples: |
+        - Netflix Hystrix (now in maintenance, but classic reference).
+        - Resilience4j in modern Java.
+        - Envoy / Istio breakers at the service mesh layer.
+      tradeoffs: |
+        Win: graceful degradation, faster failure responses, downstream
+        gets breathing room.
+        Cost: another moving part to tune; bad config can mask real
+        problems.
+      related_concepts: [bulkhead, retry, timeout, fallback, resilience4j]
+    follow_ups:
+      - How does circuit breaker differ from a rate limiter?
+      - Where do you put it - in each caller, or in a sidecar?
+      - How do you size the cooldown for a slow downstream?
+
+  - slug: cqrs
+    title: What is CQRS and what problem does it solve?
+    difficulty: hard
+    frequency: medium
+    tags: [cqrs, architecture]
+    answer:
+      hint: Separate the model used for writes from the model used for reads.
+      brief: |
+        Command Query Responsibility Segregation: writes (commands) and
+        reads (queries) go through entirely different models / stacks.
+        Writes target a normalized domain model; reads target denormalized
+        projections optimized for specific UI views.
+
+        Synchronization is async (often via events). The read side is
+        eventually consistent with the write side.
+      deep: |
+        Typical setup:
+
+        - Write side: a domain model in Postgres, accepting commands,
+          producing domain events.
+        - Read side: one or more projections (Elasticsearch for full-
+          text search, a denormalized Postgres view for the home page,
+          Redis for hot stats) populated by event subscribers.
+
+        CQRS is often confused with Event Sourcing - they're orthogonal.
+        You can have CQRS with a traditional CRUD write side.
+      common_mistakes: |
+        - Applying CQRS everywhere - it's overkill for simple CRUD.
+        - Assuming the read side is instantly consistent - it isn't.
+          Build UIs that tolerate "your change is being processed".
+        - One giant projection serving every view - defeats the point.
+      real_world_examples: |
+        - Most modern e-commerce: product catalog is denormalized for
+          search (Elasticsearch), the write side is normalized SQL.
+        - Banking: account ledger writes are simple; reporting reads
+          use OLAP projections.
+      tradeoffs: |
+        Win: reads scale independently of writes; each side uses the
+        best storage for its access pattern.
+        Cost: eventual consistency, more infrastructure, more code.
+      related_concepts: [event-sourcing, projections, eventual-consistency, kafka]
+    follow_ups:
+      - How is CQRS different from Event Sourcing?
+      - How do you handle "read your own writes" with CQRS?
+
+  - slug: distributed-locks
+    title: How would you implement a distributed lock with Redis?
+    difficulty: hard
+    frequency: high
+    tags: [distributed-locks, redis, redlock]
+    companies: [stripe, amazon, uber]
+    answer:
+      hint: SET NX EX, atomic compare-and-delete on release.
+      brief: |
+        Use `SET key unique_token NX EX 30` - atomically set the key only
+        if it doesn't exist, with a 30-second expiry. The `unique_token`
+        is a random value generated per holder.
+
+        To release, run a Lua script: GET the key, compare to your token,
+        DEL only if they match. This prevents you from releasing someone
+        else's lock if your TTL expired and another holder acquired it.
+      deep: |
+        Why Lua: GET-then-DEL has a race. If your script does:
+        ```
+        if redis.call("GET", KEYS[1]) == ARGV[1] then
+          return redis.call("DEL", KEYS[1])
+        end
+        ```
+        the GET and DEL run atomically.
+
+        **RedLock** (Antirez's multi-Redis algorithm) tries to acquire
+        the lock on a majority of N independent Redis nodes. Controversial
+        - Martin Kleppmann argued it doesn't give real safety guarantees;
+        Antirez countered. For most use cases, a single Redis with TTL
+        is fine for "best-effort" mutual exclusion.
+
+        For correctness-critical locks (money), use a system designed for
+        it (ZooKeeper, etcd, or DB row locks).
+      common_mistakes: |
+        - Forgetting the TTL - if the holder crashes, the lock leaks
+          forever.
+        - Setting TTL shorter than the critical section - someone else
+          grabs the lock mid-work. Use a watchdog that extends the TTL.
+        - Not using a unique token - you DEL someone else's lock.
+        - Treating Redis as a strong consistency primitive - it isn't.
+      real_world_examples: |
+        - Preventing duplicate Stripe charges across instances.
+        - Single-leader for cron jobs in a horizontally-scaled service.
+        - Booking systems preventing double-booking the same resource.
+      tradeoffs: |
+        Win: fast (sub-ms), simple, works across processes.
+        Cost: not a true distributed consensus primitive; for safety-
+        critical correctness use ZooKeeper / etcd / DB locks.
+      related_concepts: [redlock, zookeeper, etcd, two-phase-commit, lease]
+      code_snippets:
+        - language: lua
+          caption: Safe release script
+          code: |
+            -- KEYS[1] = lock key, ARGV[1] = our unique token
+            if redis.call("GET", KEYS[1]) == ARGV[1] then
+              return redis.call("DEL", KEYS[1])
+            else
+              return 0
+            end
+    follow_ups:
+      - What is the lock-extension / "watchdog" pattern?
+      - When would you use ZooKeeper instead of Redis?
+      - What does RedLock add over plain SET NX EX?

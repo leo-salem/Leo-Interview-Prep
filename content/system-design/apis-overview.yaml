@@ -1,0 +1,522 @@
+section: system-design
+topic:
+  slug: apis-overview
+  name: APIs Overview - REST, HTTP Methods, HATEOAS
+  description: REST architectural constraints, HTTP method semantics (idempotency/safety/cacheability), HATEOAS, Richardson maturity model, and the distinction between API, library, and SDK.
+  sort_order: 160
+
+resources:
+  - title: "Representational state transfer (Wikipedia)"
+    url: https://en.wikipedia.org/wiki/Representational_state_transfer
+    description: Canonical summary of Fielding's six REST constraints, uniform interface sub-constraints, and HATEOAS.
+  - title: "Idempotence (Wikipedia) - HTTP methods section"
+    url: https://en.wikipedia.org/wiki/Idempotence
+    description: Definitions of which HTTP methods are idempotent vs not, and why.
+  - title: "API (Wikipedia)"
+    url: https://en.wikipedia.org/wiki/API
+    description: How an API differs from a library/SDK; history of REST and RPC.
+  - title: "System Design Primer - REST and HTTP methods"
+    url: https://github.com/donnemartin/system-design-primer
+    description: HTTP verb table (idempotent / safe / cacheable) and short REST recap.
+
+questions:
+  - slug: six-rest-architectural-constraints
+    title: What are the six REST architectural constraints?
+    difficulty: medium
+    frequency: high
+    tags: [rest, architecture, fielding, fundamentals]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Representational_state_transfer
+    source_section: "Architectural constraints"
+    body: |
+      An interviewer asks you to list and briefly explain the six
+      REST constraints from Roy Fielding's dissertation. Walk
+      through each, noting which one is optional.
+    answer:
+      hint: Client-server, statelessness, cacheability, uniform interface, layered system, code on demand (optional).
+      brief: |
+        Per Wikipedia's summary of Fielding's dissertation, REST
+        defines six guiding constraints that produce desirable
+        properties like performance, scalability, and reliability.
+
+        1. Client/Server: "Clients are separated from servers by a
+           well-defined interface," enabling independent evolution.
+        2. Statelessness: "A specific client does not consume
+           server storage when the client is 'at rest'." Each
+           request carries all info needed to process it.
+        3. Cacheability: "Responses indicate their own cacheability."
+        4. Uniform Interface: "Fundamental to the design of any
+           RESTful system" - the four sub-constraints below.
+        5. Layered System: "A client cannot ordinarily tell whether
+           it is connected directly to the end server, or to an
+           intermediary along the way." Allows transparent proxies.
+        6. Code on Demand (optional): Server can ship executable
+           code to extend the client (e.g., JavaScript).
+      deep: |
+        The uniform interface itself breaks into four sub-constraints:
+
+        - Resource identification via URIs.
+        - Resource manipulation through representations (the same
+          resource may be returned as JSON, XML, or HTML; the
+          client manipulates a representation, not the resource
+          directly).
+        - Self-descriptive messages (status codes, content-type,
+          cache-control headers all carry meaning that intermediaries
+          and clients can interpret without out-of-band knowledge).
+        - HATEOAS (hypermedia as the engine of application state).
+
+        The statelessness constraint is the most commonly violated
+        one in practice. Session cookies that store server-side
+        state break it. Token-based auth (JWT) preserves it because
+        the token carries everything the server needs to authorize
+        the request - no server-side session lookup required.
+
+        Layered system is what makes CDNs, reverse proxies, load
+        balancers, and API gateways possible without the client
+        knowing or caring.
+      related_concepts: [http, uniform-interface, hateoas, statelessness, layered-systems]
+    follow_ups:
+      - Which constraint is hardest to maintain at scale, and why?
+      - Why is "code on demand" the only optional constraint?
+
+  - slug: http-methods-idempotency-safety
+    title: Which HTTP methods are idempotent, safe, and cacheable?
+    difficulty: easy
+    frequency: high
+    tags: [http, rest, idempotency, methods]
+    source_repo: system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "HTTP methods table (Representational state transfer)"
+    body: |
+      Senior engineer asks you to recall the standard properties
+      of GET, POST, PUT, PATCH, and DELETE. Which are safe? Which
+      are idempotent? Which are cacheable by default? Why does it
+      matter for retries and proxies?
+    answer:
+      hint: GET/HEAD are safe; GET/HEAD/PUT/DELETE are idempotent; POST and PATCH are neither by default.
+      brief: |
+        The System Design Primer's HTTP-methods table summarizes
+        the standard semantics:
+
+        - GET: idempotent, safe, cacheable.
+        - POST: not idempotent, not safe, cacheable only with
+          freshness info in response.
+        - PUT: idempotent, not safe, not cacheable.
+        - PATCH: not idempotent, not safe, cacheable with freshness.
+        - DELETE: idempotent, not safe, not cacheable.
+
+        "Safe" means the method does not modify server state (read-
+        only). "Idempotent" means N identical calls have the same
+        effect as 1. "Cacheable" means intermediaries may store
+        the response.
+      deep: |
+        Why each label matters:
+
+        Safe methods can be aggressively prefetched by browsers,
+        crawlers, and proxies. That's why putting a "delete" link
+        behind a GET is dangerous - a crawler will follow it.
+
+        Idempotent methods can be retried by clients, load balancers,
+        and proxies when the response is lost. POST cannot - retrying
+        a POST that may have succeeded risks double-creating. This
+        is exactly why services like Stripe layer an Idempotency-Key
+        header on top of POST.
+
+        Cacheability lets a CDN serve responses without contacting
+        the origin. GET on /products/123 can be cached for hours;
+        a POST cannot (except in edge cases with explicit cache
+        directives).
+
+        PUT vs PATCH: PUT replaces the entire resource (so two
+        identical PUTs leave the same state), PATCH applies a
+        partial change which may not be idempotent (e.g., "increment
+        counter by 1" applied twice is different from applied once).
+      common_mistakes: |
+        Treating POST and PUT as interchangeable. They differ in
+        idempotency and in semantics: PUT requires the client to
+        know the full resource identity; POST asks the server to
+        create something and assign an identity.
+      related_concepts: [idempotency, http-caching, retries, rest]
+    follow_ups:
+      - Why is PATCH not idempotent by default, and when can it be?
+      - How does a CDN decide whether to cache a POST response?
+
+  - slug: hateoas-explained
+    title: "What is HATEOAS?"
+    difficulty: medium
+    frequency: medium
+    tags: [hateoas, rest, hypermedia]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Representational_state_transfer
+    source_section: "Uniform interface - HATEOAS"
+    body: |
+      An architect on your team insists that "if your API doesn't
+      do HATEOAS, it isn't REST." Define HATEOAS, explain how it
+      would work in practice, and address whether most "REST" APIs
+      in industry actually meet this bar.
+    answer:
+      hint: Hypermedia as the engine of application state - responses include links that drive client navigation.
+      brief: |
+        Wikipedia describes HATEOAS as a constraint where "a REST
+        client should then be able to use server-provided links
+        dynamically to discover all the available resources it
+        needs." The server returns hyperlinks alongside data,
+        eliminating the need for the client to hard-code URL
+        patterns or knowledge of valid state transitions.
+
+        Example: a GET on /orders/42 returns the order plus
+        links like {rel: "cancel", href: "/orders/42/cancel"} when
+        the order is cancelable, and omits that link when it isn't.
+        The client follows links instead of constructing URLs.
+
+        In industry, most "REST" APIs stop at level 2 of the
+        Richardson maturity model (resources + verbs) and do NOT
+        ship hypermedia links. Strict Fielding-style REST requires
+        HATEOAS; pragmatic REST usually doesn't.
+      deep: |
+        Arguments for HATEOAS:
+        - Clients are loosely coupled to URL structure. Server can
+          reorganize endpoints without breaking clients.
+        - State transitions are discoverable. A junior dev calling
+          your API can see what's possible from each response.
+        - Aligns with how the web works: browsers navigate by
+          following links, not by hard-coding URLs.
+
+        Arguments against:
+        - Most API consumers are programmatic, not exploratory.
+          They want a fixed contract to code against.
+        - Discoverability via links requires the client to parse
+          link relations - more complex than just calling a known
+          URL.
+        - Adds payload size and server complexity.
+        - OpenAPI/Swagger documentation is "good enough"
+          discoverability for most teams.
+
+        Hypermedia formats exist (HAL, JSON:API, Siren) but
+        adoption is modest. GitHub's API is one of the most-cited
+        real-world HATEOAS examples - responses include URLs to
+        related resources.
+      related_concepts: [richardson-maturity-model, hypermedia, rest, api-discoverability]
+    follow_ups:
+      - What's the difference between HAL and JSON:API?
+      - How does HATEOAS interact with API versioning?
+
+  - slug: richardson-maturity-model
+    title: What are the levels of the Richardson Maturity Model?
+    difficulty: medium
+    frequency: medium
+    tags: [richardson, rest, api-design, maturity]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Representational_state_transfer
+    source_section: "Classifications - Richardson Maturity Model"
+    body: |
+      Your team is reviewing a new internal API. Someone says
+      "it's level 2 REST, not level 3." Explain the Richardson
+      Maturity Model levels and what each level requires.
+    answer:
+      hint: Level 0 (single endpoint) -> 1 (resources) -> 2 (HTTP verbs) -> 3 (HATEOAS).
+      brief: |
+        Wikipedia notes that the Richardson Maturity Model is one
+        classification that helps "classify HTTP APIs according
+        to their adherence to various principles of REST design."
+
+        - Level 0: One URI, one verb. Effectively RPC over HTTP -
+          e.g., POST /api with the operation in the body.
+        - Level 1: Resources. Each thing gets its own URI
+          (/orders/42, /users/7) but you still use one verb (POST)
+          for everything.
+        - Level 2: HTTP verbs. Use GET to read, POST to create,
+          PUT/PATCH to update, DELETE to remove. Use status codes
+          properly (200, 201, 404, 409). This is where most
+          industry "REST" APIs live.
+        - Level 3: Hypermedia controls (HATEOAS). Responses
+          include links that drive what the client can do next.
+      deep: |
+        Why the model matters: it gives you a vocabulary to argue
+        about API quality without conflating different concerns.
+
+        Common pattern in industry: teams reach level 2 and call
+        it "REST." Strict Fielding-school purists insist only
+        level 3 deserves the name "RESTful." Most pragmatic teams
+        treat level 2 as the sweet spot and document via OpenAPI
+        instead of HATEOAS.
+
+        Moving from level 2 to 3 is non-trivial - it requires:
+        - Choosing a hypermedia format (HAL, JSON:API, Siren, or
+          custom).
+        - Tooling on the client side that understands link
+          relations.
+        - Server-side logic to omit/include links based on state
+          (e.g., don't include "cancel" link on already-cancelled
+          orders).
+
+        SOAP and XML-RPC are often classified as level 0 because
+        they tunnel everything through a single POST endpoint.
+      related_concepts: [hateoas, rest, api-maturity, soap, rpc]
+    follow_ups:
+      - At what level does gRPC fit, and does the model even apply?
+      - Is GraphQL on the Richardson scale?
+
+  - slug: statelessness-rest-implications
+    title: What does "stateless" really mean in REST, and why does it matter?
+    difficulty: medium
+    frequency: high
+    tags: [statelessness, rest, scaling, sessions]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Representational_state_transfer
+    source_section: "Architectural constraints - Statelessness"
+    body: |
+      Your team wants to add an in-memory session cache to your
+      REST service to avoid re-validating JWTs on every request.
+      Why might this violate REST's statelessness constraint, and
+      what are the operational consequences?
+    answer:
+      hint: Statelessness means the server stores no per-client conversational state - every request stands alone.
+      brief: |
+        Wikipedia's summary: "A specific client does not consume
+        server storage when the client is 'at rest'." Each request
+        must carry all info the server needs to process it -
+        credentials, identifiers, parameters. The server does not
+        remember "where in a workflow this client is."
+
+        Stateless does NOT mean the server has no state at all -
+        of course the database, caches, and other persistent stores
+        exist. It means no client-specific session state lives in
+        the request-handling layer.
+
+        Why it matters: any request can hit any server instance.
+        That makes horizontal scaling trivial (just add machines
+        behind a load balancer), failover automatic (a dying
+        instance just drops in-flight requests, not entire
+        sessions), and rolling deploys safe.
+      deep: |
+        Common ways teams accidentally introduce state:
+        - In-memory session stores (server-side sessions). A
+          client sending a session cookie is fine ONLY if any
+          instance can look up that session in shared storage
+          (Redis, DB). If the session lives only in one JVM's
+          heap, you have sticky sessions and broken scaling.
+        - Multi-step wizards that store partial input on the
+          server keyed by a session ID.
+        - WebSocket connections that pin a client to a specific
+          server instance (this is the design - WebSockets are
+          intentionally stateful, which is why they're not pure
+          REST).
+
+        Token-based auth (JWT, opaque tokens) preserves
+        statelessness when the token can be validated without a
+        DB lookup. A JWT signed by your auth service can be
+        verified locally on every API instance.
+
+        Operational consequences of stateful designs:
+        - Sticky load balancing (clients always hit the same
+          server) which defeats round-robin distribution.
+        - Lost sessions on instance failure.
+        - Harder rolling deploys (can't drain instance without
+          losing live sessions).
+        - Cache coherence problems if "session affinity" is partial.
+      common_mistakes: |
+        Conflating "session state" with "all state." It is fine
+        to have a database. It is not fine to have per-client
+        in-memory state on the API tier.
+      tradeoffs: |
+        Pure statelessness has a cost: every request carries auth,
+        every request validates that auth, payloads are larger.
+        Caching validated tokens for a few seconds is a common
+        compromise.
+      related_concepts: [scaling, jwt, load-balancing, sticky-sessions, sessions]
+    follow_ups:
+      - How do you handle long-running operations in a stateless API?
+      - Is a server-side session in Redis "stateless"?
+
+  - slug: api-vs-library-vs-sdk
+    title: What's the difference between an API, a library, and an SDK?
+    difficulty: easy
+    frequency: medium
+    tags: [api, library, sdk, fundamentals]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/API
+    source_section: "Distinguishing API from library"
+    body: |
+      A new hire asks why the Stripe team ships "the Stripe API,"
+      "the stripe-python library," and "the Stripe SDK." Aren't
+      they the same thing? Clarify the relationship.
+    answer:
+      hint: API = the spec/contract. Library = one implementation. SDK = bundle of libraries + tools targeting a platform.
+      brief: |
+        Wikipedia: "The API describes and prescribes the 'expected
+        behavior' (a specification) while the library is an
+        'actual implementation' of this set of rules."
+
+        - API: the contract. For a web API, it's the set of HTTP
+          endpoints, request/response shapes, status codes,
+          auth scheme. For a language API, it's the public
+          function signatures.
+        - Library: code that implements (or wraps) an API. Wikipedia
+          notes "a single API specification can have multiple
+          implementations through different libraries sharing the
+          same programming interface" - e.g., stripe-python and
+          stripe-ruby both wrap the same HTTP API.
+        - SDK (software development kit): a packaged bundle of
+          libraries plus tooling (CLIs, code generators, sample
+          apps, debugging helpers) targeting a specific platform.
+          The Android SDK includes libraries, the emulator,
+          build tools, sample projects.
+      deep: |
+        In Stripe's case:
+        - The Stripe REST API is the contract (POST /v1/charges
+          with these fields).
+        - stripe-python is a library that wraps it for Python
+          devs.
+        - The "Stripe SDK" might mean stripe-python on its own,
+          OR the mobile SDKs (Stripe iOS SDK, Stripe Android SDK)
+          which include UI components, Apple Pay integration,
+          and tooling - more than just an HTTP wrapper.
+
+        Practical heuristic:
+        - If you can describe it in an OpenAPI spec or a header
+          file, it's an API.
+        - If you `pip install` or `npm install` it, it's a
+          library.
+        - If it includes IDE plugins, build tools, sample apps,
+          and reference docs, it's an SDK.
+
+        The line is fuzzy. "Twilio SDK" is often used to mean
+        "the Twilio helper library for Node.js" even though it's
+        really just a library.
+      related_concepts: [api-design, libraries, sdks, contracts]
+    follow_ups:
+      - Is OpenAPI a spec for APIs or a tool for generating libraries?
+      - Why do some companies ship typed SDKs auto-generated from OpenAPI?
+
+  - slug: rest-vs-rpc
+    title: How does REST differ from RPC?
+    difficulty: medium
+    frequency: high
+    tags: [rest, rpc, grpc, api-design]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/API
+    source_section: "History - Remote procedure calls and REST"
+    body: |
+      An interviewer asks: "We could ship our internal service as
+      a JSON-over-HTTP REST API, or as a gRPC service. What's the
+      fundamental philosophical difference, not just the wire
+      format difference?"
+    answer:
+      hint: REST is resource-oriented (nouns + standard verbs); RPC is action-oriented (functions you call remotely).
+      brief: |
+        Wikipedia notes that RPC predates REST: "Remote procedure
+        calls enabled developers to call libraries on distant
+        computers, supported particularly by Java. Standards like
+        CORBA, COM, and DCOM competed for dominance before REST's
+        emergence" (per Fielding's 2000 dissertation).
+
+        The philosophical difference:
+        - RPC models the remote system as a set of functions you
+          call. CreateOrder(payload). CancelOrder(id). The verb
+          is in the function name; the URL is just a transport
+          detail.
+        - REST models the remote system as a set of resources you
+          manipulate with a small, uniform set of verbs.
+          POST /orders, DELETE /orders/42. The verb is HTTP; the
+          URL identifies the resource.
+
+        gRPC, JSON-RPC, and SOAP are RPC-style. Most "REST" APIs
+        in industry (GitHub, Stripe, Twilio) are resource-oriented.
+      deep: |
+        Where each shines:
+
+        RPC strengths:
+        - Natural fit for service-to-service calls where you're
+          modeling actions, not entities (e.g., "render this PDF",
+          "send this email"). Forcing these into resources is
+          awkward.
+        - Strongly typed contracts (gRPC + Protobuf, Thrift) give
+          you compile-time safety and efficient binary encoding.
+        - Streaming and bidirectional calls are first-class in
+          gRPC.
+
+        REST strengths:
+        - Plays well with the web infrastructure: caches, CDNs,
+          browsers, debuggers like curl all understand HTTP.
+        - Discoverable. You can probe a REST API with a browser;
+          you cannot probe gRPC without proto definitions.
+        - Loose coupling: clients only need to know URL + JSON
+          shape, not generated stubs.
+
+        Hybrid in practice: many companies use gRPC internally
+        (service-to-service in the same datacenter, where typed
+        contracts and binary efficiency matter) and REST or
+        GraphQL at the edge (public/mobile/browser APIs where
+        HTTP intermediaries and broad client compatibility win).
+      tradeoffs: |
+        REST sacrifices schema rigor and per-call efficiency for
+        ubiquity and cacheability. RPC sacrifices browser-
+        friendliness for schema rigor and performance.
+      related_concepts: [grpc, soap, json-rpc, rest, service-mesh]
+    follow_ups:
+      - When does gRPC make more sense than REST internally?
+      - Where does GraphQL sit on this spectrum?
+
+  - slug: rest-cacheability-and-uniform-interface
+    title: How does the uniform interface enable caching and intermediaries?
+    difficulty: medium
+    frequency: medium
+    tags: [rest, caching, uniform-interface, intermediaries]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Representational_state_transfer
+    source_section: "Architectural constraints - Cacheability, Layered system, Uniform interface"
+    body: |
+      Your team is putting a CDN in front of your REST API to cut
+      latency for product-catalog reads. Walk through which REST
+      constraints actually make this safe and easy to do.
+    answer:
+      hint: Uniform interface plus self-descriptive messages plus cacheability plus layered system together let CDNs cache GETs without understanding your domain.
+      brief: |
+        Wikipedia notes the layered-system constraint means "a
+        client cannot ordinarily tell whether it is connected
+        directly to the end server, or to an intermediary along
+        the way." Cacheability requires that "responses indicate
+        their own cacheability."
+
+        The combination lets a CDN sit between client and origin
+        and serve cached responses without knowing anything about
+        your business domain. The CDN sees:
+        - GET /products/42 (uniform interface tells it this is a
+          safe, cacheable read).
+        - Response has Cache-Control: public, max-age=300 (self-
+          descriptive cacheability).
+        - Layered system constraint means the client doesn't know
+          or care whether the CDN or the origin answered.
+
+        Result: most GETs are served from the edge in <50ms,
+        origin sees a fraction of traffic.
+      deep: |
+        Why this is hard with RPC: an RPC call like
+        OrderService.GetOrder(42) goes through a single POST /rpc
+        endpoint with a body. A CDN has no idea this is a read or
+        a write, can't key off the URL, can't safely cache.
+
+        Practical caching rules in REST:
+        - Use ETags for conditional GETs (If-None-Match returns
+          304 Not Modified, saves bandwidth).
+        - Use Cache-Control: public for tenant-agnostic data;
+          Cache-Control: private for per-user data.
+        - Vary header tells caches which request headers change
+          the response (Vary: Accept-Encoding, Authorization).
+        - Don't cache POST/PUT/PATCH/DELETE - they mutate.
+
+        The "self-descriptive messages" sub-constraint of the
+        uniform interface is what makes this work. Every response
+        carries the metadata (Content-Type, Cache-Control, ETag)
+        an intermediary needs to act on it without reading the
+        body.
+
+        Failure mode: APIs that ignore HTTP semantics (e.g.,
+        every operation is POST /api with operation in body) get
+        none of these benefits and have to build caching
+        themselves.
+      related_concepts: [http-caching, cdn, etags, layered-system, intermediaries]
+    follow_ups:
+      - How do you invalidate a CDN cache when the underlying resource changes?
+      - What goes wrong if you put a CDN in front of authenticated endpoints?

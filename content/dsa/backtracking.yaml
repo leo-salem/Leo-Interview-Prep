@@ -1,0 +1,682 @@
+section: dsa
+topic:
+  slug: backtracking
+  name: Backtracking
+  description: Subsets, permutations, combinations, board search - DFS with explicit choose/undo.
+  sort_order: 75
+
+resources: []
+
+questions:
+  - slug: subsets
+    title: Subsets - enumerate every subset of a distinct array.
+    difficulty: medium
+    frequency: high
+    tags: [backtracking, subsets, bitmask]
+    companies: [amazon, meta, google]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/subsets/
+    source_section: "Subsets"
+    body: |
+      Given an integer array `nums` of unique elements, return all
+      possible subsets (the power set). The output must not contain
+      duplicate subsets; subset order doesn't matter.
+    answer:
+      hint: At each index, decide "include or exclude" - classic recursion tree.
+      brief: |
+        DFS with a `start` index. At each call, snapshot the current
+        path into the answer. For each index `i >= start`, add
+        `nums[i]` to the path, recurse with `start = i + 1`, then
+        backtrack (remove the last element).
+
+        Time: O(n * 2^n). Space: O(n) recursion depth.
+      deep: |
+        Two equivalent mental models:
+        1. **Include/exclude per index** — explicit binary branching
+           at every position.
+        2. **Choose next element from suffix** — the loop-with-start
+           pattern shown below. Same recursion tree, more compact code.
+
+        Bitmask iteration is a non-recursive alternative: for each
+        `mask` in `[0, 2^n)`, output the elements where bit `i` is
+        set. Same complexity, no recursion.
+      common_mistakes: |
+        - Adding the path by reference instead of by copy — every entry
+          in the answer ends up pointing at the same mutable list.
+        - Forgetting to `pop` after the recursive call (subtle: works
+          for the first branch, corrupts later ones).
+        - Confusing "subsets" with "permutations" (order matters in
+          permutations).
+      related_concepts: [backtracking, power-set, bitmask, dfs]
+      code_snippets:
+        - language: java
+          caption: Backtracking with start index
+          code: |
+            public List<List<Integer>> subsets(int[] nums) {
+              List<List<Integer>> out = new ArrayList<>();
+              dfs(nums, 0, new ArrayList<>(), out);
+              return out;
+            }
+            private void dfs(int[] nums, int start, List<Integer> path,
+                             List<List<Integer>> out) {
+              out.add(new ArrayList<>(path));
+              for (int i = start; i < nums.length; i++) {
+                path.add(nums[i]);
+                dfs(nums, i + 1, path, out);
+                path.remove(path.size() - 1);
+              }
+            }
+    follow_ups:
+      - Subsets II (input may contain duplicates).
+      - Generate subsets of exactly size k (Combinations).
+
+  - slug: permutations
+    title: Permutations - all orderings of a distinct array.
+    difficulty: medium
+    frequency: high
+    tags: [backtracking, permutations]
+    companies: [amazon, meta, google, microsoft]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/permutations/
+    source_section: "Permutations"
+    body: |
+      Given an array `nums` of distinct integers, return all possible
+      permutations (in any order).
+    answer:
+      hint: Track which indices are already used; recurse, place, undo.
+      brief: |
+        DFS choosing one unused element at each level. Either keep a
+        `boolean[] used` array or swap-in-place. When the path reaches
+        length n, snapshot it into the answer.
+
+        Time: O(n * n!). Space: O(n).
+      deep: |
+        Two implementation styles:
+
+        1. **Used-flag**: explicit `boolean[] used`. Clearer for
+           beginners and necessary when there are duplicates (so you
+           can dedupe with `i > 0 && nums[i] == nums[i-1] && !used[i-1]`).
+        2. **Swap-in-place** (Heap's algorithm-like): swap `nums[i]`
+           with `nums[start]`, recurse with `start + 1`, swap back.
+           Uses no extra array but mutates the input.
+
+        For lex-ordered output, sort the input first and never use
+        swap-in-place (it disrupts order).
+      common_mistakes: |
+        - Forgetting to mark `used[i] = false` after the recursive
+          call (state leak).
+        - Adding the path by reference instead of copying.
+        - Confusing permutations with combinations (combinations
+          don't care about order).
+      related_concepts: [backtracking, dfs, permutations-ii]
+      code_snippets:
+        - language: java
+          caption: Used-flag backtracking
+          code: |
+            public List<List<Integer>> permute(int[] nums) {
+              List<List<Integer>> out = new ArrayList<>();
+              dfs(nums, new boolean[nums.length], new ArrayList<>(), out);
+              return out;
+            }
+            private void dfs(int[] nums, boolean[] used, List<Integer> path,
+                             List<List<Integer>> out) {
+              if (path.size() == nums.length) {
+                out.add(new ArrayList<>(path));
+                return;
+              }
+              for (int i = 0; i < nums.length; i++) {
+                if (used[i]) continue;
+                used[i] = true;
+                path.add(nums[i]);
+                dfs(nums, used, path, out);
+                path.remove(path.size() - 1);
+                used[i] = false;
+              }
+            }
+    follow_ups:
+      - Permutations II (with duplicates).
+      - Next permutation in lexicographic order.
+
+  - slug: combinations
+    title: Combinations - all k-sized combinations of [1..n].
+    difficulty: medium
+    frequency: medium
+    tags: [backtracking, combinations]
+    companies: [amazon, google]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/combinations/
+    source_section: "Combinations"
+    body: |
+      Given two integers `n` and `k`, return all possible combinations
+      of `k` numbers chosen from `[1, n]`. Each combination is a list
+      of distinct numbers; the result has no duplicate combinations
+      (order within a combination doesn't matter).
+    answer:
+      hint: DFS with a start index and a target path length.
+      brief: |
+        DFS with a `start` index from 1 to n. Snapshot the path when
+        its size reaches `k`. To prune, only iterate `i` while
+        `n - i + 1 >= k - path.size()` (enough remaining numbers to
+        complete the combination).
+
+        Time: O(C(n, k) * k). Space: O(k) recursion depth.
+      deep: |
+        The pruning bound matters: without it, the recursion explores
+        branches that cannot possibly finish, multiplying runtime by
+        a large constant. With it, the work is proportional to the
+        number of valid combinations.
+
+        Iterative bitmask enumeration is also possible but harder to
+        prune.
+      common_mistakes: |
+        - Re-using indices already in the path — the `start` parameter
+          prevents this.
+        - Snapshotting the path by reference.
+        - Off-by-one in the inclusive `[1, n]` range.
+      related_concepts: [backtracking, subsets, combinations-sum]
+      code_snippets:
+        - language: java
+          caption: Backtracking with pruning
+          code: |
+            public List<List<Integer>> combine(int n, int k) {
+              List<List<Integer>> out = new ArrayList<>();
+              dfs(1, n, k, new ArrayList<>(), out);
+              return out;
+            }
+            private void dfs(int start, int n, int k, List<Integer> path,
+                             List<List<Integer>> out) {
+              if (path.size() == k) {
+                out.add(new ArrayList<>(path));
+                return;
+              }
+              int need = k - path.size();
+              for (int i = start; i <= n - need + 1; i++) {
+                path.add(i);
+                dfs(i + 1, n, k, path, out);
+                path.remove(path.size() - 1);
+              }
+            }
+    follow_ups:
+      - Combinations summing to a target (Combination Sum).
+      - Lexicographic kth combination.
+
+  - slug: combination-sum
+    title: Combination Sum - unlimited reuse from candidates.
+    difficulty: medium
+    frequency: high
+    tags: [backtracking, combinations, unbounded]
+    companies: [amazon, meta, google]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/combination-sum/
+    source_section: "Combination Sum"
+    body: |
+      Given a set of distinct positive integers `candidates` and a
+      positive `target`, return all unique combinations whose elements
+      sum to `target`. Each candidate may be chosen unlimited times.
+      Two combinations are the same if they contain the same multiset.
+    answer:
+      hint: DFS where you can stay at the same index to reuse a candidate.
+      brief: |
+        Sort candidates (optional, enables early break). DFS with a
+        `start` index and a running remaining target. At each level,
+        for `i >= start`, subtract `candidates[i]`, recurse with the
+        same `start = i` (to allow reuse), and backtrack. If remaining
+        is 0, snapshot the path. If remaining < 0 (or candidate
+        exceeds remaining when sorted), prune.
+
+        Time: exponential in the search-tree depth; output-sensitive.
+        Space: O(target / min(candidates)) recursion depth.
+      deep: |
+        The `start = i` (not `i + 1`) at the recursive call is what
+        permits reuse without producing duplicate multisets — each
+        new combination is built in non-decreasing index order.
+
+        Sorting `candidates` plus an `if (c > remaining) break` inside
+        the loop trims wasted work on inputs with many oversized
+        candidates.
+      common_mistakes: |
+        - Passing `i + 1` (forbids reuse) — wrong for this problem,
+          correct for Combination Sum II.
+        - Allowing the loop to start from 0 each call — produces
+          duplicate multisets like `[2,3]` and `[3,2]`.
+        - Not snapshotting the path on success.
+      related_concepts: [backtracking, combinations, unbounded-knapsack]
+      code_snippets:
+        - language: java
+          caption: Sorted backtracking with reuse
+          code: |
+            public List<List<Integer>> combinationSum(int[] candidates, int target) {
+              Arrays.sort(candidates);
+              List<List<Integer>> out = new ArrayList<>();
+              dfs(candidates, 0, target, new ArrayList<>(), out);
+              return out;
+            }
+            private void dfs(int[] c, int start, int remain, List<Integer> path,
+                             List<List<Integer>> out) {
+              if (remain == 0) { out.add(new ArrayList<>(path)); return; }
+              for (int i = start; i < c.length; i++) {
+                if (c[i] > remain) break;
+                path.add(c[i]);
+                dfs(c, i, remain - c[i], path, out);
+                path.remove(path.size() - 1);
+              }
+            }
+    follow_ups:
+      - Combination Sum II (each candidate used at most once + duplicates in input).
+      - Combination Sum IV (count orderings, not combinations - DP).
+
+  - slug: word-search
+    title: Word Search - find a word in a 2D grid via adjacency.
+    difficulty: medium
+    frequency: high
+    tags: [backtracking, dfs, grid]
+    companies: [amazon, meta, google, microsoft]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/word-search/
+    source_section: "Word Search"
+    body: |
+      Given a 2D grid of characters `board` and a string `word`, return
+      true if `word` can be constructed by sequentially adjacent cells
+      (up/down/left/right). Each cell may be used at most once per
+      attempt.
+    answer:
+      hint: DFS from every cell that matches word[0], marking visited cells.
+      brief: |
+        For every cell, if it matches `word[0]`, kick off a DFS. In the
+        DFS, mark the current cell visited (e.g. overwrite with `#`),
+        try all four neighbours for `word[k+1]`, then restore the cell
+        on backtrack. Return true on the first success.
+
+        Time: O(m * n * 4^L) where L = word length. Space: O(L).
+      deep: |
+        Two visited-tracking styles:
+        - **Boolean visited matrix**: clean and reusable across calls,
+          uses O(m*n) extra memory.
+        - **In-place marker**: overwrite the cell with a sentinel like
+          `#` and restore on backtrack. Saves memory; mutates the input.
+
+        For multiple words in the same grid (Word Search II), build a
+        trie of all words and DFS once per cell, walking the trie in
+        parallel.
+      common_mistakes: |
+        - Not restoring the cell on backtrack — different attempts
+          collide.
+        - Forgetting the bounds check before reading `board[r][c]`.
+        - Returning true too early (before all letters matched) or
+          continuing after a match.
+      related_concepts: [backtracking, dfs, trie, word-search-ii]
+      code_snippets:
+        - language: java
+          caption: In-place marker DFS
+          code: |
+            public boolean exist(char[][] board, String word) {
+              int m = board.length, n = board[0].length;
+              for (int r = 0; r < m; r++)
+                for (int c = 0; c < n; c++)
+                  if (dfs(board, r, c, word, 0)) return true;
+              return false;
+            }
+            private boolean dfs(char[][] b, int r, int c, String w, int k) {
+              if (k == w.length()) return true;
+              if (r < 0 || c < 0 || r == b.length || c == b[0].length
+                  || b[r][c] != w.charAt(k)) return false;
+              char save = b[r][c];
+              b[r][c] = '#';
+              boolean ok = dfs(b, r+1, c, w, k+1) || dfs(b, r-1, c, w, k+1)
+                        || dfs(b, r, c+1, w, k+1) || dfs(b, r, c-1, w, k+1);
+              b[r][c] = save;
+              return ok;
+            }
+    follow_ups:
+      - Word Search II (many words at once) - trie-based DFS.
+      - 3D grid variant.
+
+  - slug: n-queens
+    title: N-Queens - place N queens on an N x N board.
+    difficulty: hard
+    frequency: medium
+    tags: [backtracking, dfs, n-queens]
+    companies: [google, amazon, microsoft]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/n-queens/
+    source_section: "N-Queens"
+    body: |
+      Place `n` queens on an `n x n` chess board such that no two
+      queens attack each other (no two share a row, column, or
+      diagonal). Return all distinct board configurations as lists of
+      strings.
+    answer:
+      hint: Place row by row; track used columns and two diagonal directions.
+      brief: |
+        Recurse row by row. Maintain three sets: occupied columns,
+        occupied "/" diagonals (key = `row + col`), occupied "\"
+        diagonals (key = `row - col`). For the current row, try every
+        column not in any of the three sets; on success, fill the cell
+        and recurse; on backtrack, free the cell.
+
+        Time: O(n!) in the worst case. Space: O(n) recursion depth.
+      deep: |
+        Diagonal keys:
+        - "/" anti-diagonal: every cell on the same anti-diagonal has
+          the same `row + col`.
+        - "\" diagonal: every cell on the same main diagonal has the
+          same `row - col`.
+
+        Using these constant-time membership checks (HashSet or boolean
+        arrays) is what brings the practical runtime to "tractable for
+        n up to ~14".
+
+        Bitmask variant: pack columns + both diagonal sets into bitmasks
+        for further speedup. Common in competitive programming, less
+        common in interviews.
+      common_mistakes: |
+        - Re-checking row safety on every column placement instead of
+          maintaining sets — turns O(1) checks into O(n).
+        - Forgetting to undo the cell mutation on backtrack.
+        - Iterating one queen at a time across the whole board instead
+          of placing one per row.
+      related_concepts: [backtracking, n-queens-ii, bitmask]
+      code_snippets:
+        - language: java
+          caption: Row-by-row with diagonal sets
+          code: |
+            public List<List<String>> solveNQueens(int n) {
+              List<List<String>> out = new ArrayList<>();
+              char[][] board = new char[n][n];
+              for (char[] r : board) Arrays.fill(r, '.');
+              dfs(board, 0, new HashSet<>(), new HashSet<>(), new HashSet<>(), out);
+              return out;
+            }
+            private void dfs(char[][] b, int row, Set<Integer> cols,
+                             Set<Integer> diag, Set<Integer> anti,
+                             List<List<String>> out) {
+              int n = b.length;
+              if (row == n) {
+                List<String> snap = new ArrayList<>();
+                for (char[] r : b) snap.add(new String(r));
+                out.add(snap);
+                return;
+              }
+              for (int c = 0; c < n; c++) {
+                if (cols.contains(c) || diag.contains(row - c) || anti.contains(row + c)) continue;
+                b[row][c] = 'Q';
+                cols.add(c); diag.add(row - c); anti.add(row + c);
+                dfs(b, row + 1, cols, diag, anti, out);
+                b[row][c] = '.';
+                cols.remove(c); diag.remove(row - c); anti.remove(row + c);
+              }
+            }
+    follow_ups:
+      - Count distinct solutions only (N-Queens II).
+      - Bitmask-optimised version.
+
+  - slug: letter-combinations-phone
+    title: Letter Combinations of a Phone Number.
+    difficulty: medium
+    frequency: high
+    tags: [backtracking, strings]
+    companies: [amazon, meta, google]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/letter-combinations-of-a-phone-number/
+    source_section: "Letter Combinations of a Phone Number"
+    body: |
+      Given a string `digits` containing digits 2-9, return all
+      possible letter combinations the number could represent using
+      the classic T9 mapping (2->abc, 3->def, ..., 7->pqrs, 8->tuv,
+      9->wxyz). Return an empty list if `digits` is empty.
+    answer:
+      hint: DFS digit-by-digit, appending one mapped letter per recursion level.
+      brief: |
+        Pre-build a `String[] map` indexed by digit. DFS at position
+        `i` in `digits`: for each letter mapped from `digits[i]`,
+        append, recurse to `i + 1`, then pop. When `i` equals
+        `digits.length()`, snapshot the buffer.
+
+        Time: O(3^n * 4^m) for n digits in {2,3,4,5,6,8} and m in
+        {7,9}. Space: O(n) recursion depth.
+      deep: |
+        Iterative alternative: BFS-style, maintain a list of partial
+        strings; for each new digit, extend each current string with
+        each mapped letter, replacing the list. Same complexity, uses
+        a queue instead of recursion.
+
+        Empty-input edge case must return `[]`, not `[""]` — a common
+        unit-test trap.
+      common_mistakes: |
+        - Returning `[""]` for empty input.
+        - Hardcoding the mapping with strings of varying length and
+          mis-indexing.
+        - Concatenating strings inside the loop instead of using a
+          shared `StringBuilder` (memory + allocations).
+      related_concepts: [backtracking, dfs, t9]
+      code_snippets:
+        - language: java
+          caption: DFS with shared StringBuilder
+          code: |
+            private static final String[] MAP = {
+              "", "", "abc", "def", "ghi", "jkl",
+              "mno", "pqrs", "tuv", "wxyz"
+            };
+            public List<String> letterCombinations(String digits) {
+              List<String> out = new ArrayList<>();
+              if (digits.isEmpty()) return out;
+              dfs(digits, 0, new StringBuilder(), out);
+              return out;
+            }
+            private void dfs(String d, int i, StringBuilder buf, List<String> out) {
+              if (i == d.length()) { out.add(buf.toString()); return; }
+              for (char c : MAP[d.charAt(i) - '0'].toCharArray()) {
+                buf.append(c);
+                dfs(d, i + 1, buf, out);
+                buf.deleteCharAt(buf.length() - 1);
+              }
+            }
+    follow_ups:
+      - What if the phone has different letter mappings?
+      - Return only combinations that appear in a dictionary (trie filter).
+
+  - slug: generate-parentheses
+    title: Generate all valid combinations of N pairs of parentheses.
+    difficulty: medium
+    frequency: high
+    tags: [backtracking, strings, parentheses]
+    companies: [amazon, meta, google]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/generate-parentheses/
+    source_section: "Generate Parentheses"
+    body: |
+      Given `n` pairs of parentheses, generate all combinations of
+      well-formed parentheses. Return the list in any order.
+    answer:
+      hint: Track open and close counts; add '(' when open < n; add ')' when close < open.
+      brief: |
+        DFS with `open` and `close` counters. Append `(` if `open < n`
+        and recurse with `open + 1`. Append `)` if `close < open` and
+        recurse with `close + 1`. When the string length is `2 * n`,
+        snapshot it.
+
+        Time: O(C_n) where `C_n` is the n-th Catalan number. Space:
+        O(n) recursion depth.
+      deep: |
+        The two invariants:
+        - You can always open another pair if you haven't reached n.
+        - You can only close if there's a currently-unmatched `(`.
+
+        Together they generate exactly the valid strings — no
+        post-filtering needed.
+
+        Cool alternative: enumerate Dyck paths via a "balance" counter,
+        equivalent total work but a different conceptual framing.
+      common_mistakes: |
+        - Allowing `)` when `close == open` — produces invalid strings
+          and forces a validity check at the end.
+        - Returning the StringBuilder by reference (all entries point
+          to the same buffer).
+      related_concepts: [backtracking, catalan, balanced-parens]
+      code_snippets:
+        - language: java
+          caption: Two-counter DFS
+          code: |
+            public List<String> generateParenthesis(int n) {
+              List<String> out = new ArrayList<>();
+              dfs(n, 0, 0, new StringBuilder(), out);
+              return out;
+            }
+            private void dfs(int n, int open, int close, StringBuilder buf,
+                             List<String> out) {
+              if (buf.length() == 2 * n) { out.add(buf.toString()); return; }
+              if (open < n) {
+                buf.append('('); dfs(n, open + 1, close, buf, out);
+                buf.deleteCharAt(buf.length() - 1);
+              }
+              if (close < open) {
+                buf.append(')'); dfs(n, open, close + 1, buf, out);
+                buf.deleteCharAt(buf.length() - 1);
+              }
+            }
+    follow_ups:
+      - Count valid parentheses sequences without enumerating (Catalan).
+      - Generate balanced strings with multiple bracket types.
+
+  - slug: palindrome-partitioning
+    title: Palindrome Partitioning - split string into palindromic substrings.
+    difficulty: medium
+    frequency: medium
+    tags: [backtracking, strings, palindrome, dp]
+    companies: [amazon, google, meta]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/palindrome-partitioning/
+    source_section: "Palindrome Partitioning"
+    body: |
+      Given a string `s`, partition it such that every substring of the
+      partition is a palindrome. Return all possible palindrome
+      partitionings.
+    answer:
+      hint: At each cut position, try every prefix that's a palindrome and recurse on the rest.
+      brief: |
+        DFS at index `start`. For each `end` in `[start, n-1]`, if
+        `s.substring(start, end+1)` is a palindrome, append it to the
+        path and recurse with `start = end + 1`. When `start == n`,
+        snapshot the path.
+
+        Time: O(n * 2^n). Space: O(n) recursion depth, plus optional
+        O(n^2) for memoised palindrome checks.
+      deep: |
+        Speedup: precompute a `boolean[n][n]` `isPal` table in O(n^2)
+        so each "is this substring a palindrome?" check is O(1)
+        instead of O(n). The DP table is built by expanding around
+        each center, or with a standard length-by-length DP.
+
+        The output can grow exponentially with `n`, so the overall
+        complexity is output-sensitive in practice.
+      common_mistakes: |
+        - Re-computing palindromicity by character scans on each
+          recursive call (slow for long inputs).
+        - Forgetting to restore the path on backtrack.
+        - Treating substrings of length 1 as non-palindromes by
+          mistake.
+      related_concepts: [backtracking, dp, palindrome, palindrome-partitioning-ii]
+      code_snippets:
+        - language: java
+          caption: Backtracking with precomputed isPal
+          code: |
+            public List<List<String>> partition(String s) {
+              int n = s.length();
+              boolean[][] isPal = new boolean[n][n];
+              for (int i = n - 1; i >= 0; i--)
+                for (int j = i; j < n; j++)
+                  isPal[i][j] = s.charAt(i) == s.charAt(j)
+                                && (j - i < 2 || isPal[i + 1][j - 1]);
+              List<List<String>> out = new ArrayList<>();
+              dfs(s, 0, isPal, new ArrayList<>(), out);
+              return out;
+            }
+            private void dfs(String s, int start, boolean[][] isPal,
+                             List<String> path, List<List<String>> out) {
+              if (start == s.length()) { out.add(new ArrayList<>(path)); return; }
+              for (int end = start; end < s.length(); end++) {
+                if (!isPal[start][end]) continue;
+                path.add(s.substring(start, end + 1));
+                dfs(s, end + 1, isPal, path, out);
+                path.remove(path.size() - 1);
+              }
+            }
+    follow_ups:
+      - Palindrome Partitioning II (minimum cuts) - DP.
+      - Count distinct palindromic substrings.
+
+  - slug: sudoku-solver
+    title: Sudoku Solver - fill a partial 9x9 grid.
+    difficulty: hard
+    frequency: medium
+    tags: [backtracking, dfs, sudoku]
+    companies: [amazon, google, microsoft]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/sudoku-solver/
+    source_section: "Sudoku Solver"
+    body: |
+      Solve a 9x9 Sudoku puzzle in place. Empty cells are denoted by
+      `.`. Each row, column, and 3x3 sub-box must contain digits 1-9
+      exactly once. There is exactly one solution.
+    answer:
+      hint: Track row/col/box used-digit sets; backtrack on first empty cell.
+      brief: |
+        Maintain three `boolean[9][10]` arrays: `rows`, `cols`, `boxes`
+        (box index = `(r / 3) * 3 + c / 3`). Initialise from the
+        puzzle. DFS: find the next empty cell; try digits 1..9 that
+        are unused in its row/col/box, mark them used, recurse, and
+        unmark on failure. Return true on completion.
+
+        Time: exponential worst case but extremely fast in practice due
+        to constraint pruning. Space: O(1) for the lookup tables.
+      deep: |
+        Performance tricks:
+        - **MRV heuristic** (Minimum Remaining Values): instead of the
+          next empty cell, pick the empty cell with the fewest legal
+          candidates. Dramatically prunes the tree on hard puzzles.
+        - **Bitmask sets**: replace `boolean[9][10]` with `int[9]`
+          using bits 0-8 to indicate used digits. Faster, more compact.
+
+        For pure interview success, the boolean-set version is clearer
+        and fast enough.
+      common_mistakes: |
+        - Recomputing row/col/box validity by scanning the grid on every
+          step (slow).
+        - Forgetting to unmark sets on backtrack.
+        - Box index off-by-one: use `(r / 3) * 3 + c / 3`.
+      related_concepts: [backtracking, constraint-propagation, mrv-heuristic]
+      code_snippets:
+        - language: java
+          caption: Backtracking with row/col/box sets
+          code: |
+            public void solveSudoku(char[][] b) {
+              boolean[][] rows = new boolean[9][10];
+              boolean[][] cols = new boolean[9][10];
+              boolean[][] box = new boolean[9][10];
+              for (int r = 0; r < 9; r++)
+                for (int c = 0; c < 9; c++)
+                  if (b[r][c] != '.') {
+                    int d = b[r][c] - '0';
+                    rows[r][d] = cols[c][d] = box[(r/3)*3 + c/3][d] = true;
+                  }
+              solve(b, 0, rows, cols, box);
+            }
+            private boolean solve(char[][] b, int pos,
+                                  boolean[][] rows, boolean[][] cols, boolean[][] box) {
+              if (pos == 81) return true;
+              int r = pos / 9, c = pos % 9;
+              if (b[r][c] != '.') return solve(b, pos + 1, rows, cols, box);
+              int bx = (r / 3) * 3 + c / 3;
+              for (int d = 1; d <= 9; d++) {
+                if (rows[r][d] || cols[c][d] || box[bx][d]) continue;
+                b[r][c] = (char) ('0' + d);
+                rows[r][d] = cols[c][d] = box[bx][d] = true;
+                if (solve(b, pos + 1, rows, cols, box)) return true;
+                b[r][c] = '.';
+                rows[r][d] = cols[c][d] = box[bx][d] = false;
+              }
+              return false;
+            }
+    follow_ups:
+      - Validate a Sudoku board (no need to solve).
+      - Detect ambiguous puzzles (multiple solutions).

@@ -1,0 +1,428 @@
+section: software-engineer
+topic:
+  slug: os-scheduling
+  name: OS - Scheduling
+  description: CPU scheduling algorithms (FCFS, SJF, RR, Priority, MLFQ, CFS), preemption, starvation, priority inversion.
+  sort_order: 25
+
+resources:
+  - title: "Scheduling (computing) - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Scheduling_(computing)
+    description: Survey of classical scheduling algorithms and their goals.
+  - title: "Completely Fair Scheduler - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Completely_Fair_Scheduler
+    description: Linux CFS internals - vruntime, red-black tree, EEVDF successor.
+
+questions:
+  - slug: fcfs-scheduling
+    title: How does First-Come-First-Served scheduling work, and what's its big flaw?
+    difficulty: easy
+    frequency: medium
+    tags: [scheduling, fcfs, batch]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Scheduling_(computing)
+    source_section: "First come, first served"
+    body: |
+      A new junior dev suggests "just run things in the order they arrive,
+      it's fair." What's wrong with that as a scheduling policy?
+    answer:
+      hint: Convoy effect - one long job blocks every short job behind it.
+      brief: |
+        FCFS (or FIFO) "simply queues processes in the order that they
+        arrive in the ready queue." It's the simplest possible policy:
+        no priorities, no preemption, just a queue. Easy to implement,
+        low overhead, no starvation - every job eventually runs.
+
+        The flaw is the convoy effect: one long-running job at the
+        head of the queue makes every short job behind it wait. A
+        10-second CPU job followed by ten 100ms jobs gives terrible
+        average response time. FCFS has no notion of priority or
+        deadlines, so interactive workloads suffer.
+      tradeoffs: |
+        Wins: zero scheduling overhead, deterministic, no starvation.
+        Loses: poor average response time, hostile to interactive
+        workloads, can't meet deadlines.
+      related_concepts: [round-robin, sjf, convoy-effect]
+
+  - slug: sjf-scheduling
+    title: What is Shortest Job First scheduling and why isn't it used in practice?
+    difficulty: medium
+    frequency: medium
+    tags: [scheduling, sjf, optimal]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Scheduling_(computing)
+    source_section: "Shortest job next"
+    body: |
+      A theoretical result says SJF minimizes average waiting time. Why
+      don't general-purpose OSes use it?
+    answer:
+      hint: You don't know job lengths in advance, and long jobs can starve.
+      brief: |
+        SJF "arranges processes with the least estimated processing
+        time remaining to be next in the queue." It is provably optimal
+        for minimizing average waiting time when job lengths are known.
+
+        Two problems kill it in practice: first, you generally don't
+        know how long a job will run before running it - the scheduler
+        would have to predict CPU bursts, which is unreliable. Second,
+        long jobs can starve indefinitely if short jobs keep arriving.
+        SJF is sometimes used in batch systems where users submit
+        estimated runtimes (HPC schedulers like SLURM), but not in
+        interactive OSes.
+      deep: |
+        Variants:
+
+        - Shortest Remaining Time First (SRTF) - preemptive SJF. A
+          newly arriving short job preempts a long-running one.
+        - In OS schedulers, SJF-like behavior is approximated by
+          favoring I/O-bound processes (whose CPU bursts tend to be
+          short) over CPU-bound ones - that's part of what MLFQ does.
+      common_mistakes: |
+        - Saying SJF guarantees the lowest average turnaround in all
+          cases - it does only when arrival times and burst times
+          are known ahead.
+      related_concepts: [mlfq, starvation, srtf, batch-scheduling]
+
+  - slug: round-robin
+    title: How does Round Robin scheduling work, and how do you pick the time slice?
+    difficulty: easy
+    frequency: high
+    tags: [scheduling, round-robin, time-slice]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Scheduling_(computing)
+    source_section: "Round-robin scheduling"
+    body: |
+      Round Robin assigns "a fixed time unit per process, and cycles
+      through them." What happens if the time slice is too small? Too
+      large?
+    answer:
+      hint: Small slice = context-switch overhead; large slice = approaches FCFS.
+      brief: |
+        Round Robin gives each ready process a fixed time quantum, then
+        preempts and rotates to the next. It guarantees bounded waiting
+        time (no starvation) and balanced response time across processes.
+
+        Quantum tuning is the whole game:
+
+        - Too small (microseconds): context-switch overhead dominates
+          useful work; the CPU spends more time switching than running.
+        - Too large (seconds): RR degenerates toward FCFS - the first
+          process runs almost to completion before anyone else gets a
+          turn, killing interactive response.
+
+        Typical Linux time slices for normal processes are in the
+        single-digit millisecond range, adjusted by load and niceness.
+      tradeoffs: |
+        Excellent fairness, easy to implement, no starvation. Poor
+        for jobs with very different CPU needs (an I/O-bound process
+        and a CPU hog get equal slices, wasting the I/O process's
+        slice).
+      related_concepts: [fcfs, time-slice, context-switch, fairness]
+    follow_ups:
+      - How does RR interact with I/O-bound vs CPU-bound jobs?
+      - What if a process blocks before its quantum expires?
+
+  - slug: priority-scheduling
+    title: How does priority scheduling work, and what can go wrong?
+    difficulty: medium
+    frequency: medium
+    tags: [scheduling, priority, starvation]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Scheduling_(computing)
+    source_section: "Fixed-priority pre-emptive scheduling"
+    body: |
+      You give the database high priority and batch jobs low priority.
+      Under load, the batch jobs never finish. What is the underlying
+      problem, and how do you fix it without giving up priority?
+    answer:
+      hint: Starvation - lower-priority jobs are perpetually preempted.
+      brief: |
+        In priority scheduling each process has a priority, and "lower-
+        priority processes get interrupted by incoming higher-priority
+        processes." Strict (static) priority works great when high-
+        priority work is bursty and intermittent, but under sustained
+        high-priority load, lower-priority processes can starve - they
+        are runnable but never picked.
+
+        Fixes:
+
+        - Aging: gradually raise a waiting process's effective priority
+          so it eventually gets to run.
+        - Reserved time slots: guarantee N% of CPU to lower bands.
+        - Use a fair-share or proportional scheduler (CFS, lottery)
+          where "priority" becomes a weight, not an absolute veto.
+      common_mistakes: |
+        - Setting hard priorities in a multi-tenant system without
+          aging - one tenant can monopolize a CPU forever.
+        - Confusing nice values with strict priorities. Nice values
+          are weights in CFS; SCHED_FIFO/SCHED_RR are real strict
+          priority classes that can starve normal tasks.
+      related_concepts: [starvation, aging, priority-inversion, sched-fifo]
+
+  - slug: preemptive-vs-nonpreemptive
+    title: What's the difference between preemptive and non-preemptive (cooperative) scheduling?
+    difficulty: easy
+    frequency: high
+    tags: [scheduling, preemption, cooperative]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Scheduling_(computing)
+    source_section: "Preemptive scheduling"
+    body: |
+      Go switched from cooperative to preemptive scheduling in 1.14.
+      Why is that an upgrade, and what was wrong with cooperative?
+    answer:
+      hint: Cooperative depends on every task yielding voluntarily; one bad task hangs everyone.
+      brief: |
+        A preemptive scheduler can forcibly remove a running process
+        from the CPU - typically on a timer tick or when a higher-
+        priority task arrives. Non-preemptive (cooperative) schedulers
+        only switch when the running task voluntarily yields, blocks
+        on I/O, or exits.
+
+        Preemptive: robust to bugs and infinite loops, fair, but pays
+        context-switch overhead on every tick. The default in every
+        general-purpose OS today.
+
+        Cooperative: cheapest possible scheduling (no clock interrupts
+        for time-slicing), but a single misbehaving task that never
+        yields hangs the entire system. Common in early systems
+        (classic Mac OS, Windows 3.x), modern green-thread runtimes
+        (Go goroutines until 1.14), single-threaded event loops
+        (Node.js, browser JS).
+      deep: |
+        Go's specific story: before 1.14, the runtime only switched
+        goroutines at function-call boundaries (where the compiler
+        inserted yield points). A tight loop with no function calls
+        could starve the rest of the program and even prevent GC.
+        Go 1.14 added signal-based asynchronous preemption: the
+        runtime sends a SIGURG to the OS thread running the offending
+        goroutine to force a switch.
+
+        Similar story: Erlang's BEAM has always been preemptive
+        because the scheduler counts reductions (BEAM instructions)
+        and switches after a budget; it doesn't need cooperation.
+      related_concepts: [cooperative-scheduling, event-loop, goroutine, beam]
+    follow_ups:
+      - How does an event loop relate to cooperative scheduling?
+      - What's "async preemption" in Go 1.14 and how does it work?
+
+  - slug: mlfq
+    title: How does a Multilevel Feedback Queue scheduler work?
+    difficulty: hard
+    frequency: medium
+    tags: [scheduling, mlfq, priority]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Scheduling_(computing)
+    source_section: "Multilevel feedback queue"
+    body: |
+      MLFQ underpins many historic OS schedulers (classic Unix, early
+      Windows NT). What's the basic structure, and how does it learn the
+      character of a job without being told?
+    answer:
+      hint: Multiple priority queues; jobs demoted if they use a full quantum, promoted if they yield.
+      brief: |
+        MLFQ organizes processes into several priority queues. New jobs
+        enter at the highest priority. The scheduler picks from the
+        highest non-empty queue using RR within that queue.
+
+        Feedback: if a job uses its entire time slice, it's demoted to
+        a lower-priority queue (assumed CPU-bound). If a job blocks on
+        I/O before exhausting its slice, it stays or is promoted
+        (assumed interactive). Over time, the system learns each job's
+        character without anyone telling it.
+
+        Result: interactive jobs (short bursts, frequent blocking) get
+        high priority and snappy response; CPU-hogs drift down to lower
+        queues where they still get CPU but don't hurt responsiveness.
+      deep: |
+        Pitfalls:
+
+        - Pure MLFQ can starve CPU-bound jobs at the bottom. Most
+          implementations periodically boost all jobs back to the top
+          queue (priority boost) to prevent permanent starvation.
+        - "Gaming" the scheduler: a job that issues a fake I/O just
+          before its slice expires stays at high priority. Modern MLFQ
+          tracks total CPU consumed in a window, not just last-slice
+          behavior, to defeat this.
+
+        Classic Unix scheduler, Windows NT scheduler, and Solaris's
+        TS class are MLFQ variants. Linux CFS abandons the multi-queue
+        structure in favor of a single ordered tree but achieves
+        similar effects through vruntime accounting.
+      related_concepts: [priority-scheduling, cfs, aging, starvation]
+
+  - slug: linux-cfs
+    title: How does Linux's Completely Fair Scheduler work?
+    difficulty: hard
+    frequency: high
+    tags: [scheduling, linux, cfs, vruntime]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Completely_Fair_Scheduler
+    source_section: "Algorithm"
+    body: |
+      Linux's default scheduler from 2.6.23 until 6.6 was CFS. How does
+      it decide which task to run next, and why is it called "fair"?
+    answer:
+      hint: A red-black tree keyed by virtual runtime; pick the leftmost (least-used) task.
+      brief: |
+        CFS tracks each task's "virtual runtime" (vruntime) - cumulative
+        CPU time it has consumed, weighted by its niceness. Tasks live
+        in a red-black tree sorted by vruntime. When the scheduler
+        needs to pick the next task, it grabs the leftmost node - the
+        one with the smallest vruntime, i.e., the task that has
+        received the least CPU relative to its share.
+
+        The "fair" claim: instead of assigning fixed time slices per
+        priority level (the older O(1) scheduler), CFS aims to give
+        every runnable task a proportional share of CPU. If two tasks
+        of equal weight are runnable for 10 ms, each gets 5 ms; if
+        one has double weight, it gets ~6.67 ms vs 3.33 ms.
+      deep: |
+        Mechanics:
+
+        - vruntime advances faster for lower-priority (higher nice)
+          tasks - their seconds count for more, so they sort right
+          and lose CPU bids.
+        - Targeted scheduling latency: the period in which every
+          runnable task should run at least once (typically a few
+          ms, scales with number of tasks).
+        - Insertion into the RB tree is O(log N); picking the next
+          task is O(1) because the leftmost node is cached.
+        - Group scheduling (cgroups): a whole control group can be
+          treated as one entity at the top tree, with its own internal
+          tree, enabling fair shares across containers.
+
+        Linux 6.6 (October 2023) replaced CFS with EEVDF (Earliest
+        Eligible Virtual Deadline First) to fix latency fairness
+        edge cases - EEVDF gives stronger guarantees on the maximum
+        time a task waits, not just average share.
+      common_mistakes: |
+        - Describing CFS as priority-based with queues - that was the
+          old O(1) scheduler.
+        - Forgetting that nice values become weights, not absolute
+          priorities, in CFS.
+      related_concepts: [vruntime, red-black-tree, cgroups, eevdf]
+    follow_ups:
+      - Why was CFS replaced by EEVDF in Linux 6.6?
+      - How do cgroups interact with CFS for container fairness?
+
+  - slug: priority-inversion-classic
+    title: What is priority inversion and what's the canonical example?
+    difficulty: hard
+    frequency: medium
+    tags: [scheduling, priority-inversion, real-time]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Scheduling_(computing)
+    source_section: "Priority inversion"
+    body: |
+      Mars Pathfinder famously hit a bug that caused mission resets. The
+      bug was a textbook OS issue. What is priority inversion?
+    answer:
+      hint: A medium-priority task indirectly blocks a high-priority task via a low-priority lock holder.
+      brief: |
+        Priority inversion: a high-priority task H needs a resource (a
+        mutex) held by a low-priority task L. H blocks waiting. A
+        medium-priority task M, which doesn't need the lock, becomes
+        runnable and preempts L (it's higher priority than L). L now
+        can't run, so it can't release the lock, so H stays blocked -
+        and the effective priority order H > M > L has been inverted
+        to M > H.
+
+        Pathfinder's case: a high-priority bus management thread waited
+        for a mutex held by a low-priority weather data thread; medium-
+        priority communications thread starved out the weather thread,
+        bus management timed out, watchdog reset the rover.
+      deep: |
+        Standard fixes:
+
+        - Priority inheritance: while L holds a lock that H wants, L
+          temporarily inherits H's priority, so M can no longer preempt
+          it. Releases the boost when the lock is released.
+        - Priority ceiling: every lock has a static priority equal to
+          the highest priority of any task that might acquire it.
+          Holding the lock raises your priority to that ceiling.
+        - Avoid locks across priority bands - hard in practice.
+
+        VxWorks (Pathfinder's RTOS) had priority inheritance available
+        but it was disabled by default; enabling it remotely fixed
+        the rover. Modern Linux real-time mutexes implement priority
+        inheritance.
+      related_concepts: [priority-scheduling, mutex, real-time, vxworks]
+    follow_ups:
+      - How does priority inheritance differ from priority ceiling?
+      - When can priority inheritance itself cause issues?
+
+  - slug: starvation-prevention
+    title: What is starvation, and how is it different from deadlock?
+    difficulty: medium
+    frequency: medium
+    tags: [scheduling, starvation, fairness]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Scheduling_(computing)
+    source_section: "Starvation"
+    body: |
+      You see a runnable thread sitting in the ready queue for minutes
+      without running. The system is healthy and busy. What's happening?
+    answer:
+      hint: Always losing to higher-priority work, but progress is still theoretically possible.
+      brief: |
+        Starvation is when a runnable task never (or rarely) gets to
+        run because the scheduler keeps picking other work. Unlike
+        deadlock, progress is possible - the starved task COULD run -
+        but the policy never picks it. Common in strict priority
+        schedulers under sustained high-priority load, or in SJF when
+        short jobs keep arriving.
+
+        Prevention:
+
+        - Aging: increase a task's effective priority the longer it
+          waits, guaranteeing it eventually wins.
+        - Fair-share / proportional scheduling (CFS): everyone gets
+          some CPU based on weights, no one is shut out completely.
+        - Bounded wait queues (FIFO ticket locks vs spin locks):
+          guarantee max waiting time.
+      common_mistakes: |
+        - Calling starvation "deadlock". Deadlock = no progress
+          possible. Starvation = progress possible, unfair.
+        - Assuming a strict priority scheduler is "fair" if everyone
+          eventually runs - without aging, "eventually" can be never.
+      related_concepts: [aging, deadlock, priority-scheduling, fairness]
+
+  - slug: scheduler-goals
+    title: What are the conflicting goals of a CPU scheduler?
+    difficulty: medium
+    frequency: medium
+    tags: [scheduling, throughput, latency, fairness]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Scheduling_(computing)
+    source_section: "Scheduling disciplines"
+    body: |
+      An interviewer asks "design a scheduler for a server." Before
+      picking an algorithm, what trade-offs are you balancing?
+    answer:
+      hint: Throughput, response time, fairness, and deadline-meeting often conflict.
+      brief: |
+        Core scheduler goals, often in tension:
+
+        - Throughput: total work completed per unit time. Maximized
+          by minimizing scheduler overhead and context switches.
+        - Latency / response time: time from job arrival to first
+          CPU. Interactive systems prioritize this.
+        - Turnaround: time from arrival to completion. Batch systems
+          minimize this.
+        - Fairness: each task gets its proportional share, no
+          starvation.
+        - Deadline meeting: real-time systems must guarantee
+          completion by specific times.
+
+        These conflict: maximizing throughput pushes toward FCFS-like
+        large slices (few switches); minimizing latency pushes toward
+        short slices and preemption. Fairness can hurt throughput by
+        switching away from a warm cache. Deadlines can hurt fairness.
+        Real schedulers compromise based on the workload class:
+        Linux uses CFS for normal tasks, SCHED_DEADLINE for hard
+        real-time.
+      tradeoffs: |
+        Server vs desktop vs real-time picks different points on
+        these axes. There is no single "best" scheduler.
+      related_concepts: [cfs, sched-deadline, throughput, latency]

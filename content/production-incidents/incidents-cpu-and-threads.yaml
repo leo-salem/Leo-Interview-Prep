@@ -1,0 +1,822 @@
+section: production-incidents
+topic:
+  slug: incidents-cpu-and-threads
+  name: CPU Spikes, Thread Starvation, GC Pauses
+  description: Incident walk-throughs for CPU saturation, hot loops, thread-pool starvation, GC death spirals, deadlock vs livelock, and virtual-thread carrier pinning.
+  sort_order: 20
+
+# DO-NOT-DUPLICATE (already authored in backend-engineer/production-debugging.yaml):
+#   kafka-consumer-lag-after-rebalance, latency-spike-after-deploy,
+#   database-deadlock-investigation, memory-leak-investigation,
+#   cascading-timeout-failure, stale-cache-after-deploy,
+#   thundering-herd-on-cache-expiry, out-of-order-events,
+#   high-cpu-investigation, idempotency-mistakes.
+# This file cross-links to high-cpu-investigation via related_to;
+# do NOT re-author it here.
+
+resources:
+  - title: "Brendan Gregg - The PMCs of EC2: Measuring IPC (page denied at fetch; concept summarized from Brendan Gregg's Systems Performance, 2nd ed.)"
+    url: https://www.brendangregg.com/blog/2017-05-04/the-pmcs-of-ec2-measuring-ipc.html
+    description: Introduces IPC (instructions per cycle) as a CPU-efficiency signal. A high CPU % with falling IPC means CPU is busy stalling on memory, not doing work. Fetch was blocked in this session; the concept is documented in Gregg's published book.
+  - title: "Aleksey Shipilev - JVM Anatomy Quarks (page denied at fetch; concepts well-known JVM internals)"
+    url: https://shipilev.net/jvm/anatomy-quarks/
+    description: Series of deep-dives into JVM internals - GC behavior, safepoints, allocation, biased locking, thread stacks. Fetch was blocked; concepts are widely documented JVM internals.
+  - title: "Oracle JVM Specification - Chapter 2: Structure of the JVM"
+    url: https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html
+    description: Defines runtime data areas, threads, frames, PC registers, JVM stacks, native method stacks. Source for how the JVM models threads.
+  - title: Wikipedia - Thread pool
+    url: https://en.wikipedia.org/wiki/Thread_pool
+    description: Thread-pool pattern, sizing trade-offs, oversizing wastes memory and causes context-switch overhead, undersizing starves clients.
+  - title: Wikipedia - Deadlock (computer science)
+    url: https://en.wikipedia.org/wiki/Deadlock_(computer_science)
+    description: Coffman conditions, deadlock vs livelock, detection and prevention strategies.
+  - title: Wikipedia - Tracing garbage collection
+    url: https://en.wikipedia.org/wiki/Tracing_garbage_collection
+    description: Stop-the-world pauses, generational hypothesis, concurrent vs incremental collectors, performance trade-offs.
+  - title: Wikipedia - Java performance
+    url: https://en.wikipedia.org/wiki/Java_performance
+    description: JIT, HotSpot adaptive optimization, escape analysis, compressed oops, deoptimization.
+
+questions:
+  - slug: high-cpu-related
+    title: "Your service is at 100% CPU. How do you find the offender?"
+    difficulty: medium
+    tags: [cross-reference, cpu, incident]
+    related_to: ["backend-engineer/production-debugging/high-cpu-investigation"]
+    answer:
+      brief: |
+        Covered in depth at backend-engineer/production-debugging.
+        Follow the linked canonical question for the full debug path
+        (top -H -> jstack -> flame graph).
+
+  - slug: high-cpu-low-throughput-ipc-drop
+    title: "CPU is at 95% but request throughput is the same as yesterday. What's happening?"
+    difficulty: hard
+    frequency: medium
+    tags: [incident, cpu, ipc, memory-bound, performance]
+    source_repo: brendan-gregg
+    source_url: https://www.brendangregg.com/blog/2017-05-04/the-pmcs-of-ec2-measuring-ipc.html
+    source_section: "The PMCs of EC2: Measuring IPC"
+    body: |
+      Your service runs at 95% CPU. Throughput, error rate, and
+      latency are identical to yesterday's baseline. The naive
+      conclusion is "we need more CPU." The interviewer says -
+      "what if more CPU does not help?"
+    answer:
+      hint: CPU % counts cycles, not work done. Check IPC.
+      brief: |
+        The signal CPU % counts cycles the core spent NOT halted -
+        it does not say whether those cycles retired instructions.
+        Brendan Gregg's PMC work documents that on cloud VMs you
+        can read PMU counters and compute IPC = instructions
+        retired / cycles.
+
+        Debug path:
+
+        1. Sample IPC over an interval (perf stat -a, or eBPF, or
+           hardware counters via PAPI). Baseline IPC for the same
+           workload yesterday.
+        2. If IPC fell - say from 1.8 to 0.4 - the CPU is busy
+           stalling, most likely on memory. Cache misses, TLB
+           misses, NUMA effects.
+        3. Look at LLC-load-misses and dTLB-load-misses to confirm.
+        4. Diff working-set size - did a recent change increase
+           heap, cache, or per-request memory? A bigger working
+           set spills out of L2/L3 and IPC collapses.
+        5. If IPC is unchanged, then the CPU really is doing more
+           work for the same throughput - look for new hot
+           branches (flame graph diff).
+        6. Mitigation depends on cause: shrink the hot data
+           structure, add cache locality, switch to a smaller
+           per-request allocation pattern, or pin threads to NUMA
+           nodes.
+      deep: |
+        This is the trap behind "we are CPU bound" - candidates
+        assume CPU% measures useful work. It measures
+        not-halted-ness. A core stalled waiting for main memory is
+        100% CPU and 0.2 IPC; a core executing a tight integer
+        loop is 100% CPU and 3.0+ IPC. Throughput tracks IPC, not
+        CPU%.
+
+        Cloud-specific complication: noisy-neighbor effects.
+        Shared L3 with another tenant can drop your IPC overnight
+        without your code changing. The Wikipedia Java performance
+        article references compressed oops as one of HotSpot's
+        ways to keep working-set small precisely because cache
+        residency dominates throughput on modern CPUs.
+
+        Senior signal: candidate distinguishes "CPU is busy" from
+        "CPU is doing work" and reaches for hardware counters.
+      common_mistakes: |
+        Junior - "scale up to more vCPUs" - if IPC dropped because
+        of cache pressure, more vCPUs make it worse (more threads
+        competing for the same L3).
+
+        Senior - investigates memory behavior, considers NUMA,
+        suggests reducing working-set before scaling.
+      real_world_examples: |
+        Netflix's perf team has published on this pattern - their
+        public flame-graph + IPC tooling came out of debugging
+        exactly this confusion.
+      tradeoffs: |
+        Hardware counter access is restricted on many cloud VMs;
+        on EC2 nitro instances it works. On GKE/AKS coverage
+        varies. When PMCs are not available, infer from
+        perf-stat-style proxies or working-set growth.
+      related_concepts: [ipc, perf-counters, cpu-saturation, cache-misses, numa]
+    follow_ups:
+      - "How would you measure IPC if your kernel does not expose hardware counters?"
+      - "What allocator change might restore IPC after a regression?"
+      - "Why does adding vCPUs sometimes lower IPC further?"
+
+  - slug: runaway-hot-loop
+    title: "One thread is pegged at 100% CPU and never yields. How do you find what it's doing?"
+    difficulty: medium
+    frequency: high
+    tags: [incident, cpu, hot-loop, jstack, flame-graph]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html
+    source_section: "2.5.1 Program Counter (pc) Register"
+    body: |
+      Your JVM has one thread burning 100% of one core for hours.
+      Other threads look normal. Throughput is fine. But you
+      suspect this thread is stuck in a loop. How do you confirm
+      and identify the code path?
+    answer:
+      hint: top -H to find the native TID, map it to a Java thread, then sample its stack.
+      brief: |
+        Per the JVM spec each thread has its own PC register
+        (section 2.5.1) - sampling that PC over time tells you
+        where the loop is.
+
+        1. top -H -p <pid> to see per-thread CPU. Note the LWP id
+           of the busy thread.
+        2. Convert LWP id to hex - that matches the nid field in
+           jstack output.
+        3. jstack <pid> several times in a row. Find the thread
+           with that nid. If its stack is identical across
+           samples, you have a stuck loop. If it varies, it is
+           just busy work.
+        4. Inspect the stack - is it in your code (likely loop),
+           library code (e.g., a HashMap.get under contention,
+           which CAN show as hot CPU during resize), or JVM
+           internals (GC thread, JIT compiler thread)?
+        5. For a stronger signal use async-profiler or perf with
+           the JVM perf-map agent - get a flame graph just for
+           that TID. The widest leaf is the hot method.
+        6. If it is a JIT compiler thread, the loop is the JIT
+           recompiling something pathologically - check
+           PrintCompilation logs for repeated compilation.
+        7. Mitigation - patch the loop exit condition, add a
+           backoff, or kill the request that triggered it.
+      deep: |
+        Common causes that look identical at first:
+
+        - Infinite loop on a malformed input - your code never
+          breaks out.
+        - Lock-free retry storm - CAS loop spinning because
+          another thread keeps winning the race (livelock).
+        - HashMap concurrent-write corruption (pre-Java 8) -
+          two threads resizing simultaneously can form a
+          circular chain in the bucket and a subsequent get()
+          spins forever.
+        - Regex catastrophic backtracking - the regex engine is
+          looping inside a single match call.
+
+        The Cloudflare 2019 outage was case 4 - a single regex
+        consumed CPU across many cores simultaneously. They added
+        a CPU-bounded regex engine as the structural fix.
+      common_mistakes: |
+        Junior - jstack once, see nothing obvious, give up. Or
+        attach a debugger, freeze production.
+
+        Senior - multiple jstack samples (looking for STABILITY
+        across samples is the diagnostic), then flame graph, then
+        identifies the failure mode before patching.
+      real_world_examples: |
+        Cloudflare's July 2019 outage postmortem - a regex with
+        catastrophic backtracking spiked CPU globally. Patch was
+        a re2-style bounded engine.
+      tradeoffs: |
+        async-profiler is the cleanest tool but needs to be
+        installed. perf + perf-map-agent works without
+        installation but has more rough edges.
+      related_concepts: [hot-loop, jstack, async-profiler, flame-graph, livelock, regex-backtracking]
+    follow_ups:
+      - "How do you distinguish a hot loop from a hot CAS spin in jstack?"
+      - "Why is multiple jstack sampling more reliable than a single dump?"
+      - "What is the safe way to kill a single Java thread stuck in a loop?"
+
+  - slug: fixed-thread-pool-starvation-with-sync-downstream
+    title: "A FixedThreadPool with 50 threads handles HTTP requests that call a downstream service. Downstream gets slow. What happens?"
+    difficulty: hard
+    frequency: high
+    tags: [incident, thread-pool, starvation, back-pressure]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Thread_pool
+    source_section: "Key Tradeoffs"
+    body: |
+      Your service uses a FixedThreadPool(50) for incoming HTTP
+      requests. Each request makes a synchronous call to a
+      downstream API. The downstream API's p50 jumps from 10ms
+      to 500ms. Your service stops accepting requests. Walk
+      through what happened and how you fix it.
+    answer:
+      hint: 50 threads x 500ms = 100 req/s max throughput. The pool is your bottleneck.
+      brief: |
+        Wikipedia's thread-pool article highlights that "deciding
+        the optimal thread pool size is crucial to optimize
+        performance" - sizing for normal latency means
+        under-provisioning for tail latency.
+
+        Failure chain:
+
+        1. Downstream slowed 50x. Each request now occupies a
+           pool thread for 500ms instead of 10ms.
+        2. Pool occupancy goes from low single digits to 50/50
+           almost instantly. New requests queue.
+        3. Queue grows unbounded (LinkedBlockingQueue default).
+           Latency from caller perspective is now queue-wait +
+           500ms.
+        4. Upstream clients hit their own timeouts and retry.
+           Pool sees double the inbound rate. Queue grows faster.
+        5. Eventually OOM or upstream gives up entirely.
+
+        Fix path:
+
+        - Bounded queue so requests fail fast rather than queue
+          forever.
+        - Bulkhead - separate thread pool per downstream
+          dependency so one slow service cannot exhaust the
+          shared pool.
+        - Timeouts on the downstream call shorter than the
+          caller timeout - cap thread occupancy.
+        - Circuit breaker - after N failures, open the breaker
+          and fail fast without occupying a thread.
+        - Long-term - move the I/O-bound path to async (CompletableFuture,
+          reactive, or virtual threads in Java 21+) so a slow
+          downstream does not pin a thread.
+      deep: |
+        The math: throughput = pool_size / per_request_seconds
+        (Little's Law). 50 / 0.5s = 100 req/s. If incoming load
+        is 500 req/s you will queue 400 req/s forever.
+
+        Why FixedThreadPool with default LinkedBlockingQueue is
+        a foot-gun: the queue is unbounded. RejectedExecution
+        never fires; instead memory grows until OOM. ALWAYS
+        construct with an explicit bounded queue and an explicit
+        rejection policy.
+
+        Virtual threads (JEP 444) collapse this problem for
+        purely I/O-bound code - you can have a million virtual
+        threads parked on a downstream call. The Wikipedia Java
+        performance entry references the broader move toward
+        lighter concurrency primitives. BUT virtual threads do
+        not help if the downstream call holds a synchronized
+        block (carrier-thread pinning - separate question).
+      common_mistakes: |
+        Junior - "increase pool to 500." Postpones the problem
+        and risks OOM when downstream slows further.
+
+        Senior - bulkheads, timeouts, circuit breakers, and
+        recognizes Little's Law sets a hard ceiling.
+      real_world_examples: |
+        Hystrix (Netflix, now in maintenance) was built precisely
+        for this pattern - dependency isolation via bulkheaded
+        thread pools.
+      tradeoffs: |
+        Smaller pool = harder failures (rejections) but bounded
+        blast radius. Larger pool = softer failures (queueing)
+        but unbounded blast radius. Senior teams pick rejection
+        over queueing.
+      related_concepts: [thread-pool, bulkhead, circuit-breaker, littles-law, virtual-threads]
+    follow_ups:
+      - "What is Little's Law and how do you apply it to size a pool?"
+      - "Why does LinkedBlockingQueue's default config hide back-pressure?"
+      - "Would virtual threads have prevented this incident? Why or why not?"
+
+  - slug: gc-stop-the-world-death-spiral
+    title: "Your service spends 70% of wall-clock time in GC and recovers almost no memory. Diagnose."
+    difficulty: hard
+    frequency: high
+    tags: [incident, gc, death-spiral, memory, oom]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Tracing_garbage_collection
+    source_section: "Stop-the-World vs. Concurrent Approaches"
+    body: |
+      GC logs show old-gen collections every 8 seconds, each
+      pausing 4 seconds, freeing under 50MB of an 8GB heap. The
+      JVM has not OOMed yet but throughput is near zero. What
+      exactly is happening and what do you do?
+    answer:
+      hint: 'This is the "GC death spiral" or "GC overhead limit" pattern. The live set has saturated the heap.'
+      brief: |
+        The Wikipedia tracing-GC article describes stop-the-world
+        as "the embarrassing pause" - here it is the entire
+        program.
+
+        What is happening:
+
+        1. The live set (objects still reachable after a full GC)
+           has grown to approximately the heap size.
+        2. The collector reclaims a tiny sliver of garbage.
+        3. The application allocates a little, fills the sliver
+           almost immediately, triggers GC again.
+        4. Stop-the-world pause dominates wall-clock; throughput
+           collapses but the JVM does not crash - it is technically
+           making "progress."
+        5. The HotSpot fallback -XX:+UseGCOverheadLimit (default
+           on) will eventually throw OutOfMemoryError: GC overhead
+           limit exceeded - "GC runs >98% of the time, recovering
+           <2% of heap."
+
+        Debug path:
+
+        1. Capture a heap dump NOW (jcmd GC.heap_dump). Do this
+           before any restart.
+        2. Confirm live-set saturation - jstat -gc, look at OU
+           (old-gen used) post-collection.
+        3. Dominator-tree analysis in MAT to find the dominant
+           retainer.
+        4. Decide - is it a leak (working set grew over time and
+           should not have) or legitimate working set (you now
+           need a bigger heap)?
+        5. Mitigation - raise heap if legit, restart and fix code
+           if leak. Add an alert on "live set > 80% of heap
+           post-GC."
+      deep: |
+        Why this is worse than OOM: OOM crashes loudly and gets
+        you paged. Death spiral is silent - the service "responds"
+        but at 0.1% throughput, draining upstream timeouts and
+        looking like a network problem. Detection lags badly.
+
+        Generational hypothesis - the Wikipedia article notes "the
+        most recently created objects are also those most likely
+        to become unreachable quickly." Death spiral breaks the
+        hypothesis: long-lived objects dominate, every new
+        allocation gets promoted, old-gen fills, full GC churns.
+
+        G1 and ZGC behave differently from Parallel - G1 may
+        degenerate to full GC (Full GC log line), ZGC pauses
+        stay sub-millisecond even under pressure but allocation
+        stalls instead - the symptom shifts from "stop-the-world"
+        to "allocation rate near zero."
+      common_mistakes: |
+        Junior - "restart it." You lose the heap dump. The leak
+        recurs in 3 hours.
+
+        Senior - heap dump first, then mitigate, then root cause.
+        Adds alerting so the next occurrence is detected before
+        throughput collapses.
+      real_world_examples: |
+        LinkedIn engineering has blogged about hunting GC death
+        spirals; Twitter's Finagle docs describe the same pattern
+        on long-running JVMs without restart hygiene.
+      tradeoffs: |
+        Larger heap delays the symptom but worsens the eventual
+        pause when it does happen. Smaller heap forces faster
+        feedback but lower throughput ceiling.
+      related_concepts: [gc-death-spiral, stop-the-world, live-set, heap-dump, g1, zgc]
+    follow_ups:
+      - "How does ZGC change the SYMPTOM but not the underlying problem?"
+      - "What is GC overhead limit and when should you turn it off?"
+      - "How do you alert on the death-spiral pattern before throughput dies?"
+    related_to: ["backend-engineer/production-debugging/memory-leak-investigation"]
+
+  - slug: deadlock-vs-livelock-from-jstack
+    title: "jstack shows two threads BLOCKED waiting for each other. Is that always a deadlock?"
+    difficulty: medium
+    frequency: medium
+    tags: [incident, deadlock, livelock, jstack, concurrency]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Deadlock_(computer_science)
+    source_section: "Livelock vs. Deadlock"
+    body: |
+      You take a thread dump. You see threads in BLOCKED state.
+      Another time you see threads in RUNNABLE state but pegged
+      at 100% CPU doing nothing useful. Walk through how you
+      distinguish deadlock, livelock, and starvation from jstack
+      output.
+    answer:
+      hint: Deadlock = stuck blocked; livelock = busy doing nothing; starvation = never scheduled.
+      brief: |
+        Per the Wikipedia deadlock article, deadlock requires the
+        four Coffman conditions (mutual exclusion, hold-and-wait,
+        no preemption, circular wait). Livelock differs in that
+        "the states of the processes involved in the livelock
+        constantly change with regard to one another, none
+        progressing."
+
+        From jstack:
+
+        Deadlock - jstack actually has a deadlock detector. It
+        prints "Found one Java-level deadlock" with the cycle.
+        Threads are BLOCKED on monitors that form a cycle. Three
+        successive dumps show identical stacks.
+
+        Livelock - threads are RUNNABLE, stacks change between
+        dumps, but the program makes no observable progress.
+        CPU is high. Often a CAS-retry loop where two threads
+        keep undoing each other's work.
+
+        Starvation - one thread never runs (or runs rarely)
+        while others monopolize a lock. Stack is BLOCKED or
+        WAITING for an extended interval; other threads hold
+        the resource constantly.
+
+        Pure deadlock: easy - kill the process, fix the lock
+        ordering, restart.
+
+        Livelock: harder - identify the contention point
+        (usually a CAS loop or an optimistic-retry pattern) and
+        add backoff or a tie-breaker.
+
+        Starvation: tune the lock implementation (fair vs
+        unfair), or change to a queue-based design.
+      deep: |
+        The Coffman conditions matter because if you can break
+        ANY ONE of them, you prevent deadlock. The standard
+        production fix is to break "circular wait" via global
+        lock ordering - every code path acquires locks in the
+        same canonical order. The Wikipedia article describes
+        this as "breaking circular waits via resource hierarchy
+        ordering."
+
+        jstack's own deadlock detector only finds monitor-based
+        deadlocks. It will MISS:
+
+        - Deadlocks on java.util.concurrent.Lock (ReentrantLock).
+        - Deadlocks across DB locks and JVM monitors.
+        - Distributed deadlocks across services.
+
+        For those you read the thread dump manually and trace
+        the wait graph.
+      common_mistakes: |
+        Junior - confuses BLOCKED with hung. A BLOCKED thread
+        may be normal contention.
+
+        Senior - takes 3 dumps 10 seconds apart, looks for
+        stacks that DO NOT CHANGE (deadlock) vs CHANGE but make
+        no progress (livelock).
+      real_world_examples: |
+        Classic example - two services both call each other for
+        cache invalidation under a lock - distributed deadlock
+        invisible to single-process tools. Public postmortems on
+        this pattern exist for early microservices migrations.
+      tradeoffs: |
+        Adding backoff to fix livelock can introduce latency
+        even in non-contended cases. Lock ordering imposes a
+        coupling between modules - any new lock must be added
+        to the order.
+      related_concepts: [deadlock, livelock, starvation, coffman-conditions, jstack, lock-ordering]
+    follow_ups:
+      - "How would you detect a distributed deadlock across services?"
+      - "Why does jstack's deadlock detector miss ReentrantLock cycles?"
+      - "What is the operational difference between fair and unfair lock policies?"
+    related_to: ["backend-engineer/production-debugging/database-deadlock-investigation"]
+
+  - slug: virtual-thread-carrier-pinning
+    title: "You migrated to virtual threads and throughput got WORSE. Why?"
+    difficulty: hard
+    frequency: medium
+    tags: [incident, virtual-threads, jdk21, pinning, concurrency]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html
+    source_section: "Thread Execution Model"
+    body: |
+      You migrated your HTTP service to Java 21 virtual threads
+      expecting massive concurrency. Throughput dropped 30%
+      under load. CPU is fine, downstream is fine. What is
+      happening?
+    answer:
+      hint: Virtual threads pin their carrier thread when inside a synchronized block or a JNI call.
+      brief: |
+        Per the JVM spec each Java thread has its own JVM stack;
+        virtual threads multiplex many such logical threads over
+        a small pool of OS carrier threads (typically
+        availableProcessors()). When a virtual thread blocks on
+        I/O the JVM unmounts it from its carrier and the carrier
+        runs another virtual thread - that is the whole point.
+
+        Pinning breaks that. Two cases pin a virtual thread to
+        its carrier (carrier cannot be reused):
+
+        1. The virtual thread is inside a synchronized block or
+           synchronized method when it blocks (Java 21; JEP 491
+           in later versions removed most of this).
+        2. The virtual thread is in a native frame (JNI).
+
+        Result - if your code uses synchronized around the I/O
+        call (very common in older libraries: log4j, JDBC drivers,
+        connection pools), every blocked virtual thread pins a
+        carrier. With N carriers and >N pinned virtual threads
+        you have effective concurrency of N - identical to a
+        FixedThreadPool(N). Throughput plummets.
+
+        Debug path:
+
+        1. Enable -Djdk.tracePinnedThreads=full. Logs stack
+           traces of pinning events with monitor info.
+        2. Identify the pinned frames - usually a library
+           method with synchronized.
+        3. Replace synchronized with ReentrantLock in your code,
+           or upgrade the dependency, or stay on platform threads
+           for that path.
+        4. On Java 24+ JEP 491 makes synchronized non-pinning -
+           upgrade as a structural fix.
+      deep: |
+        Why migration alone can make things worse: with platform
+        threads of pool size 200 you had 200 concurrent
+        in-flight I/O operations. With virtual threads pinned by
+        synchronized you may have only 8 (the carrier count).
+        You traded high latency in a 200-deep queue for
+        serialized execution behind a synchronized monitor.
+
+        The trap is invisible at low load - pinning only hurts
+        when virtual threads outnumber carriers, which is
+        precisely the case virtual threads were supposed to
+        enable. Load tests at low concurrency hide the bug.
+
+        Strict tradeoff: virtual threads assume the code below
+        them releases the carrier on block. Any synchronized
+        path violates that assumption. Migration without an
+        audit is risky.
+      common_mistakes: |
+        Junior - "virtual threads are slower, revert" - misses
+        the pinning explanation, blames the feature.
+
+        Senior - enables jdk.tracePinnedThreads, identifies the
+        synchronized frame, knows about JEP 491, has a
+        per-library plan.
+      real_world_examples: |
+        Spring Boot 3.2 introduced virtual-thread support and
+        the project explicitly documents pinning caveats. Common
+        offender historically - log4j 2 had synchronized in
+        its log path; HikariCP had it in connection borrow paths
+        (later mitigated).
+      tradeoffs: |
+        Virtual threads are not a transparent drop-in. The
+        carrier-pinning audit is real engineering work. On
+        platform threads the cost is thread memory and context
+        switches; on virtual threads the cost is the audit.
+      related_concepts: [virtual-threads, carrier-pinning, jep-444, jep-491, synchronized]
+    follow_ups:
+      - "What does jdk.tracePinnedThreads output look like?"
+      - "Why does JEP 491 fix the synchronized case and what does it not fix?"
+      - "When should you NOT migrate to virtual threads?"
+
+  - slug: hung-selector-io-thread
+    title: "Your Netty service stops accepting connections but the JVM is alive. The Selector thread is RUNNABLE. What now?"
+    difficulty: hard
+    frequency: low
+    tags: [incident, netty, nio, selector, io]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html
+    source_section: "Thread Execution Model"
+    body: |
+      Your Netty/HTTP service stops accepting new connections.
+      The JVM is alive, no GC pressure, no OOM. jstack shows
+      the Netty boss thread is RUNNABLE inside Selector.select().
+      Existing connections idle out. What happened and how do
+      you diagnose?
+    answer:
+      hint: A RUNNABLE Selector with no callbacks firing means the selector is broken or starved.
+      brief: |
+        Selector-based I/O depends on the selector's epoll/kqueue
+        backing returning ready keys. Two failure modes:
+
+        1. The infamous "epoll bug" - in some old JDK/Linux
+           combinations the selector returns immediately with
+           zero keys but registers them as ready, spinning the
+           CPU and not delivering events. Netty had explicit
+           workarounds (selector rebuild after threshold of
+           empty selects).
+        2. Worker-thread starvation - the boss accepts but
+           workers cannot process. New connections accept and
+           immediately stall.
+
+        Debug path:
+
+        1. Per-thread CPU - is the boss spinning (100% CPU,
+           epoll bug pattern) or genuinely idle?
+        2. ss -tan and netstat - check SYN_RECV backlog and
+           accept queue (Recv-Q on listening socket). If
+           backlog is full the kernel drops new SYNs and the
+           service looks dead.
+        3. ulimit -n - file-descriptor exhaustion is a common
+           cause; accept() fails with EMFILE and Netty logs a
+           warning but the symptom is "no new connections."
+        4. lsof -p <pid> | wc -l vs limit.
+        5. Worker-pool occupancy - if all worker threads are
+           blocked downstream the boss accepts to a full pipe.
+        6. If epoll bug suspected - check Netty version, the
+           SelectorProvider, and the autoRebuildSelector logs.
+      deep: |
+        FD exhaustion is the most common cause in practice. It
+        looks like "the service stopped accepting" because
+        accept() returns EMFILE. The fix is bumping the limit
+        and finding the leak (sockets not closed, file handles
+        held, JDBC connections leaked).
+
+        The JVM spec section on threads notes that native method
+        stacks can also throw OutOfMemoryError if expansion
+        fails - rarely the cause here but worth ruling out via
+        dmesg for thread-creation failures.
+
+        Selector backpressure - if your handlers block in the
+        Selector thread (a junior mistake) the entire I/O loop
+        stops. ALL Netty handlers must hand off blocking work
+        to a separate executor. jstack the boss - if you see
+        application code on its stack you found your bug.
+      common_mistakes: |
+        Junior - restarts the JVM, problem returns in an hour.
+
+        Senior - checks FDs, kernel accept queue, and selector
+        spin patterns before restart; preserves the symptom for
+        diagnosis.
+      real_world_examples: |
+        Netty's GitHub history has multiple issues about the
+        epoll selector bug and the autoRebuildSelector
+        workaround. FD exhaustion in JVM services is a common
+        Cloudflare/AWS support case.
+      tradeoffs: |
+        Raising FD limits buys time but masks leaks. The
+        engineering investment is tracking down the leak
+        source.
+      related_concepts: [netty, selector, epoll-bug, fd-exhaustion, accept-queue]
+    follow_ups:
+      - "How do you confirm whether the kernel accept queue overflowed?"
+      - "What is the epoll bug and how does Netty mitigate it?"
+      - "How do you find an FD leak without restarting the JVM?"
+
+  - slug: native-thread-leak-from-broken-executor
+    title: "Native thread count grows from 200 to 12000 over a week. The JVM eventually crashes with 'unable to create new native thread'. Find the bug."
+    difficulty: hard
+    frequency: medium
+    tags: [incident, thread-leak, executor, oom, native]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html
+    source_section: "2.5.2 Java Virtual Machine Stacks"
+    body: |
+      Your service's thread count climbs slowly from 200 to
+      12000 over a week. Eventually OutOfMemoryError: unable
+      to create new native thread crashes the JVM. CPU and
+      heap are healthy throughout. Find the bug.
+    answer:
+      hint: Someone is creating executors and never shutting them down.
+      brief: |
+        Each Java thread consumes a JVM stack (default ~1MB per
+        the JVM spec section 2.5.2) plus an OS thread. 12000
+        threads = ~12GB of stack address space plus kernel
+        bookkeeping. The OS or the ulimit -u eventually says no.
+
+        Debug path:
+
+        1. jcmd <pid> Thread.print | grep '"' - sample thread
+           names. Naming patterns reveal the source:
+           "pool-N-thread-M" means Executors.newFixedThreadPool
+           with default ThreadFactory; the N counter increments
+           every time a NEW pool is created.
+        2. If pool-counter is huge (e.g., pool-9871-thread-1),
+           you are creating a new Executor per request or per
+           operation and not shutting it down.
+        3. grep the codebase for newFixedThreadPool,
+           newCachedThreadPool, newSingleThreadExecutor without
+           a corresponding shutdown() in a finally.
+        4. Other suspects - custom thread factories that spin up
+           daemon threads on demand and never terminate; Timer
+           objects that are created and discarded.
+        5. Fix - inject a shared, lifecycle-managed executor.
+           Never construct one per request.
+        6. Add a metric - jvm.threads.live - and alert on
+           sustained growth.
+      deep: |
+        The Wikipedia thread-pool article warns "creating too
+        many threads wastes resources" - the system limit you
+        hit is usually one of:
+
+        - ulimit -u (max user processes; on Linux threads count)
+        - kernel.threads-max
+        - PID address space exhaustion in a container
+        - vm.max_map_count (each thread stack creates an mmap)
+
+        On containers the limit can be surprisingly low. cgroups
+        v1 sometimes had pids.max set to small numbers and the
+        JVM hits it well before exhausting host limits.
+
+        Counterintuitive note - "thread leak" symptoms can
+        manifest before any error. A 1000-thread JVM works fine
+        until allocation pressure pushes it over the cliff.
+        Alert on thread count, not on the eventual OOM.
+      common_mistakes: |
+        Junior - "increase the JVM heap." Heap is fine; this is
+        a NATIVE memory / OS resource problem.
+
+        Senior - reads thread names, identifies the executor
+        anti-pattern, refactors to a shared pool with explicit
+        shutdown.
+      real_world_examples: |
+        Common in code that does retry-with-timeout via a
+        per-call ExecutorService - a classic mistake in older
+        Apache HttpClient and JAX-RS retry helpers.
+      tradeoffs: |
+        Shared executors couple unrelated workloads - if one
+        consumer blocks the executor, others suffer. Bulkheading
+        with named pools per concern is the senior approach.
+      related_concepts: [thread-leak, executor-lifecycle, native-oom, bulkhead, thread-naming]
+    follow_ups:
+      - "Why might the OS thread limit hit you before the JVM's heap?"
+      - "How do you find a thread leak without restarting?"
+      - "What naming convention helps you trace executor sources?"
+
+  - slug: profiling-induced-overhead
+    title: "You attach a profiler to investigate a latency issue and the latency gets worse. Is your data still valid?"
+    difficulty: medium
+    frequency: medium
+    tags: [incident, profiling, observer-effect, methodology]
+    source_repo: brendan-gregg
+    source_url: https://www.brendangregg.com/usemethod.html
+    source_section: "Methodology / Observer Effects"
+    body: |
+      You attach a sampling profiler to a hot production JVM to
+      find the latency culprit. P99 climbs by 50ms as soon as
+      the profiler attaches. Your team wants to know if the
+      profile you collected is even meaningful.
+    answer:
+      hint: "Sampling vs instrumentation profilers have very different overheads. Know which you're using."
+      brief: |
+        Two failure modes for profiler attach:
+
+        1. Instrumentation profilers (BCI-based; some old
+           agents) rewrite bytecode on every method entry/exit.
+           Overhead can be 2-10x on hot paths and skews the
+           profile toward fast methods that get amplified by
+           instrumentation cost.
+        2. Sampling profilers (async-profiler, JFR) take periodic
+           stack samples. Overhead is typically 1-5% but the
+           ATTACH itself may trigger a safepoint and JIT
+           deoptimization burst.
+
+        Decision tree:
+
+        1. Which profiler is attached? If instrumentation, the
+           profile is biased and the latency hit is the
+           overhead - data is misleading.
+        2. If sampling at low frequency (100Hz or less), the
+           overhead is real but the relative shape of the
+           profile is still informative.
+        3. If you see a single spike when attaching, look at
+           safepoint logs (-Xlog:safepoint) - the attach
+           triggered a long safepoint. Latency settles once
+           steady-state sampling begins.
+        4. Compare profile against a baseline captured at the
+           same overhead level for a fair comparison.
+
+        Senior signal - knows the difference between sampling
+        and instrumentation, knows attaching itself perturbs
+        the system (observer effect), captures a baseline before
+        and after.
+      deep: |
+        The general principle (Brendan Gregg's USE method
+        methodology) is that any measurement perturbs the
+        system; the question is whether the perturbation
+        invalidates the conclusion. For sampling profilers with
+        small overhead, the relative ordering of hot methods
+        remains valid even if absolute timings are off.
+
+        JFR (Java Flight Recorder) is engineered for low-overhead
+        production profiling - on the order of 1% on default
+        settings. It samples allocations, method execution, and
+        GC and integrates with HotSpot directly so it does not
+        deoptimize the world on attach.
+
+        async-profiler uses AsyncGetCallTrace + perf events; its
+        attach is safer than older profilers but the first
+        attach can still cause a brief JIT recompilation burst
+        on hot methods.
+      common_mistakes: |
+        Junior - attaches an instrumentation profiler in
+        production, sees enormous latency hit, panics, detaches.
+        Or attaches and reads the profile without considering
+        bias.
+
+        Senior - picks JFR or async-profiler, captures a
+        baseline, knows the overhead is acceptable, interprets
+        the data with the observer effect in mind.
+      real_world_examples: |
+        Netflix's Vector and the open-source async-profiler
+        project both publish their overhead characteristics
+        explicitly so users can reason about validity. Old
+        YourKit instrumentation mode was famous for misleading
+        profiles in production.
+      tradeoffs: |
+        Lower-frequency sampling = lower overhead, lower
+        resolution for short hot methods. Higher frequency =
+        higher fidelity, higher cost. Senior teams keep JFR
+        always-on at low overhead and bump frequency during
+        incidents.
+      related_concepts: [profiling, observer-effect, jfr, async-profiler, instrumentation-vs-sampling]
+    follow_ups:
+      - "What is the difference between sampling and instrumentation profilers?"
+      - "Why does attaching a profiler sometimes cause a deoptimization burst?"
+      - "How would you design always-on production profiling?"

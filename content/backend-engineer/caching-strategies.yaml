@@ -1,0 +1,366 @@
+section: backend-engineer
+topic:
+  slug: caching-strategies
+  name: Caching Strategies
+  description: Cache patterns, stampede protection, invalidation, refresh-ahead, multi-tier caching.
+  sort_order: 60
+
+resources:
+  - title: "System Design Primer - Cache"
+    url: https://github.com/donnemartin/system-design-primer
+    description: Curated explanations of cache-aside, write-through, write-back, refresh-ahead, and invalidation strategies.
+  - title: "AWS Caching Best Practices"
+    url: https://aws.amazon.com/caching/best-practices/
+    description: ElastiCache-focused guidance on TTLs, eviction policies, lazy loading vs write-through, and combining patterns.
+  - title: "Redis Patterns Documentation"
+    url: https://redis.io/docs/latest/develop/reference/patterns/
+    description: Reference patterns documented by Redis including cache-aside and related idioms.
+
+questions:
+  - slug: cache-aside-pattern
+    title: How does cache-aside work, and when is it the right default?
+    difficulty: easy
+    frequency: high
+    tags: [cache-aside, lazy-loading, redis]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "Cache-Aside (Lazy Loading)"
+    body: |
+      You're adding Redis in front of Postgres for the first time on a
+      read-heavy product catalog. Walk through cache-aside, then explain
+      why it's almost always the right starting point.
+    answer:
+      hint: App reads cache first, falls back to DB on miss, writes cache after.
+      brief: |
+        Cache-aside (also called "lazy loading") puts the cache logic in
+        the application. On read: check the cache; if hit, return it. If
+        miss, query the database, write the result into the cache, and
+        return. On write: update the database, then either delete the
+        cached entry or write the new value.
+
+        It's the default because only requested data ends up in cache,
+        so the cache stays lean and self-tunes to actual access patterns.
+        A cache outage degrades to "slower reads" rather than a hard
+        failure - the database is still the source of truth. It also
+        fits naturally on top of an existing system without restructuring
+        the data flow.
+
+        The downsides per the primer: each miss costs three round trips
+        (cache miss, DB read, cache write), so a cold cache (after
+        deploy, restart, or eviction storm) hits the database hard. Data
+        can also be stale relative to writes that happen through paths
+        outside your invalidation logic.
+      common_mistakes: |
+        - Writing to cache before the database succeeds, so a failed
+          write leaves cache out of sync.
+        - Forgetting that a TTL is your safety net; without one, stale
+          entries live forever after a missed invalidation.
+      related_concepts: [lazy-loading, ttl, source-of-truth]
+    follow_ups:
+      - What's the right TTL for a product catalog with daily updates?
+      - How does cache-aside interact with read replicas?
+
+  - slug: write-through-vs-write-back
+    title: Write-through vs write-back caching - when do you use each?
+    difficulty: medium
+    frequency: medium
+    tags: [write-through, write-back, durability]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "Write-Through / Write-Behind (Write-Back)"
+    body: |
+      A new service has very write-heavy workload (telemetry ingestion).
+      Someone proposes putting Redis in front and writing to it instead
+      of the database directly. Walk through write-through vs write-back
+      and which one fits.
+    answer:
+      hint: Write-through is synchronous; write-back is async with risk.
+      brief: |
+        Write-through has the application write to the cache, which
+        synchronously writes through to the database before
+        acknowledging. This keeps cache and DB consistent on every
+        write, avoids the "cache miss after update" footgun, and gives
+        readers fresh data immediately. The trade is added write
+        latency and that data the user never reads still occupies
+        cache.
+
+        Write-back ("write-behind") writes only to the cache
+        synchronously, then flushes to the database asynchronously in
+        batches. Writes feel fast and the database sees coalesced
+        updates instead of individual ones - excellent for high-throughput
+        ingestion or counter-style workloads. The trade is durability:
+        if the cache node fails before the flush, those writes are gone.
+
+        For telemetry that tolerates loss and benefits from batched
+        flushes, write-back can be a fit if you accept the durability
+        risk (or pair it with a durable log like Kafka in front). For
+        anything financial or correctness-sensitive, write-through or
+        plain cache-aside is safer.
+      tradeoffs: |
+        Write-through: stronger consistency, slower writes, wastes cache
+        on cold keys. Write-back: faster writes, weaker durability,
+        complex flush/recovery logic.
+      related_concepts: [durability, batch-writes, wal]
+    follow_ups:
+      - How would you make write-back durable enough for financial data?
+      - Why is "the cache fronts the database" a hard architecture to back out of?
+
+  - slug: read-through-pattern
+    title: What does read-through caching change vs cache-aside?
+    difficulty: medium
+    frequency: medium
+    tags: [read-through, cache-loader]
+    source_repo: aws-docs
+    source_url: https://aws.amazon.com/caching/best-practices/
+    source_section: "Lazy Loading vs. Write-Through"
+    body: |
+      A teammate argues read-through is "just cache-aside but cleaner."
+      Explain the actual structural difference and why it matters.
+    answer:
+      hint: The cache library, not the app, loads from the source on miss.
+      brief: |
+        In cache-aside, the application code calls cache, checks for a
+        miss, calls the database, and writes back to cache. The cache
+        is a passive key-value store.
+
+        In read-through, the cache library is configured with a loader
+        that knows how to fetch from the source of truth. The
+        application just calls `cache.get(key)`; on a miss, the cache
+        itself synchronously calls the loader, stores the result, and
+        returns it.
+
+        Behaviorally similar, but read-through centralizes the load
+        logic so every caller gets the same fetch and TTL behavior,
+        which is helpful for in-process caches like Guava or Caffeine
+        (Java) and for caches embedded in ORMs. Cache-aside is more
+        common when the cache is a separate process (Redis, Memcached)
+        and the app does not load a "cache loader" plugin into the
+        server.
+      related_concepts: [caffeine, guava, cache-loader]
+    follow_ups:
+      - How does single-flight loading fit into read-through?
+      - When would you not want the cache to know how to load data?
+
+  - slug: cache-stampede-protection
+    title: How do you protect against a cache stampede when a hot key expires?
+    difficulty: hard
+    frequency: high
+    tags: [stampede, thundering-herd, single-flight]
+    source_repo: aws-docs
+    source_url: https://aws.amazon.com/caching/best-practices/
+    source_section: "Time-to-Live (TTL) Strategy"
+    body: |
+      Your homepage hero query is cached with TTL=60s. The cache key
+      expires and a thousand simultaneous requests all stampede the
+      database, taking it down. What patterns prevent this next time?
+    answer:
+      hint: Single-flight, jittered TTL, refresh-ahead - usually combined.
+      brief: |
+        Three complementary techniques. **Single-flight** (also called
+        request coalescing): when a key is missing, only the first
+        caller actually queries the database; everyone else waits on
+        that in-flight load and gets the result. Implemented in
+        application code, with libraries like Go's `singleflight`, or
+        via a short-lived distributed lock in Redis.
+
+        **Jittered TTL**: instead of all entries created in the same
+        deploy expiring simultaneously, set TTL to something like
+        `base + random(0, jitter)`. AWS explicitly calls this out -
+        adding randomness to TTL values prevents cache expiration
+        thundering herds. The key insight is that synchronized
+        expiration is itself the bug.
+
+        **Refresh-ahead / probabilistic early expiration**: refresh the
+        entry before it expires. Either schedule a background refresh
+        when a key is accessed with less than X seconds remaining, or
+        use a probabilistic check (the XFetch algorithm) so a small
+        random fraction of reads near expiry trigger a refresh while
+        others still serve the cached value.
+      common_mistakes: |
+        - "I'll just set a longer TTL" - delays the stampede, doesn't
+          prevent it.
+        - Locking on the database row directly instead of in the cache
+          layer - now you've stampeded a different resource.
+      related_concepts: [thundering-herd, xfetch, dogpile, singleflight]
+    follow_ups:
+      - How would you implement single-flight with Redis SETNX as a lock?
+      - When is serving slightly stale data preferable to a stampede?
+
+  - slug: cache-invalidation-strategies
+    title: "Cache invalidation: TTL vs explicit delete vs versioning - which when?"
+    difficulty: medium
+    frequency: high
+    tags: [invalidation, ttl, consistency]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "Cache Invalidation"
+    body: |
+      Phil Karlton's two hard problems include cache invalidation.
+      Compare TTL-only, explicit delete on write, and key versioning,
+      and explain how to combine them.
+    answer:
+      hint: TTL is the floor; explicit delete is the speed; versioning sidesteps both.
+      brief: |
+        TTL is the cheapest invalidation: every entry has a deadline,
+        after which it gets refetched. Trivial to reason about; the
+        cost is freshness latency (users see stale data for up to TTL
+        seconds after a change) and a guaranteed miss for every key on
+        rollover.
+
+        Explicit delete (or update) on write keeps freshness tight: the
+        write path also invalidates the cached entry. Issues: invalidation
+        must reach every cache instance (tricky with multi-region or
+        per-pod caches), and concurrent writes can race the
+        invalidation, leaving stale data behind.
+
+        Versioning replaces invalidation with a new key: cache key
+        becomes `user:42:v17` and the version bumps on each write
+        (often via a single small counter in Redis). Readers fetch the
+        current version, then read the versioned key. Old entries are
+        never referenced again and naturally fall out via LRU
+        eviction. AWS also calls out the "Russian doll" pattern for
+        complex objects, where versions nest.
+
+        Production systems combine: short TTL as a safety net,
+        explicit delete on write for speed, and versioning for hot
+        objects where staleness is unacceptable.
+      common_mistakes: |
+        - Deleting cache from the write path but not handling the
+          window between DB commit and cache delete - readers can
+          repopulate stale data.
+        - No TTL because "we always invalidate explicitly" - the first
+          missed invalidation lives forever.
+      related_concepts: [russian-doll-caching, write-after-delete, key-versioning]
+    follow_ups:
+      - How does Facebook's "lease tokens" pattern fix the race between read and invalidate?
+      - Why does a TTL of zero (no caching) often outperform a buggy invalidation scheme?
+
+  - slug: refresh-ahead-caching
+    title: When is refresh-ahead the right pattern?
+    difficulty: medium
+    frequency: low
+    tags: [refresh-ahead, prefetch, latency]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "Refresh-Ahead"
+    body: |
+      You have a small number of very hot config entries that take 200ms
+      to compute. Cache hit latency is 1ms but every TTL rollover gives
+      one unlucky user that 200ms. How do you avoid those spikes?
+    answer:
+      hint: Refresh before expiry, so reads always hit a warm cache.
+      brief: |
+        Refresh-ahead automatically refetches an entry shortly before
+        its TTL, while the existing value is still serving reads. When
+        the TTL hits, the new value is already there - no miss, no
+        latency spike for the unlucky request.
+
+        The primer notes the catch: refresh-ahead works well only when
+        access is predictable. You're spending background work on
+        entries that might not be requested again. For a small, very
+        hot keyspace (config, feature flags, hot product entries) this
+        is cheap and worth it. For long-tail keys (per-user data,
+        millions of items), you'd waste cycles refreshing things no
+        one will read.
+
+        It pairs well with probabilistic refresh: each read close to
+        expiry has a small chance of triggering the refresh, so popular
+        keys self-heal without a separate scheduler.
+      tradeoffs: |
+        Trades wasted work (proactive refresh of possibly-unused entries)
+        for tail-latency smoothness. Inverse trade of pure cache-aside,
+        which wastes nothing but pays a refresh on demand.
+      related_concepts: [xfetch, proactive-refresh, tail-latency]
+    follow_ups:
+      - How would you decide which keys deserve refresh-ahead vs plain TTL?
+      - How does refresh-ahead interact with the stampede problem?
+
+  - slug: multi-tier-caching
+    title: How do you structure L1 (in-process) vs L2 (distributed) caches?
+    difficulty: hard
+    frequency: medium
+    tags: [multi-tier, l1-cache, l2-cache, caffeine, redis]
+    source_repo: aws-docs
+    source_url: https://aws.amazon.com/caching/best-practices/
+    source_section: "Multi-Tier Considerations"
+    body: |
+      Your service hits Redis 50,000 times per second for a small set of
+      hot keys. The network round trip dominates. How would a two-tier
+      cache (in-process plus Redis) look, and what new problems does it
+      create?
+    answer:
+      hint: L1 absorbs hot keys with zero RTT; L2 is shared and authoritative.
+      brief: |
+        L1 is an in-process cache (Caffeine in Java, Ristretto in Go, a
+        plain LRU in Python). Reads check L1 first, no network at all.
+        On L1 miss, fall through to L2 (Redis/Memcached). On L2 miss,
+        fall through to the database. Each tier has a smaller TTL than
+        the one behind it, and L1 is dramatically smaller (megabytes vs
+        Redis's gigabytes) so it holds only the very hottest keys.
+
+        The win is huge for hot-key reads: 50,000 RPS that previously
+        went to Redis now stay in process at sub-microsecond latency.
+
+        The new problem is per-instance staleness. Each pod has its own
+        L1. When the underlying data changes, you can: (1) keep L1 TTL
+        very short (seconds) and accept brief inconsistency, (2)
+        publish invalidation events on a Redis pub/sub channel that all
+        pods subscribe to, or (3) version the cache key so changes
+        produce a new key entirely.
+      common_mistakes: |
+        - Long L1 TTLs (minutes) on data that changes frequently -
+          every pod shows a different snapshot.
+        - Caching personalized data in L1 when the pod handles many
+          users - memory blows up and hit rate craters.
+      tradeoffs: |
+        L1 trades freshness for latency. The more L1 you trust, the
+        further your tiers drift from the source of truth between
+        invalidations.
+      related_concepts: [caffeine, near-cache, pub-sub-invalidation]
+    follow_ups:
+      - Why does L1 work especially well for read-mostly reference data?
+      - How would you instrument hit rate per tier and decide when to expand L1?
+
+  - slug: negative-caching
+    title: Should you cache "not found" responses?
+    difficulty: medium
+    frequency: medium
+    tags: [negative-cache, miss-storm, security]
+    source_repo: aws-docs
+    source_url: https://aws.amazon.com/caching/best-practices/
+    source_section: "Cache Validity & Appropriateness"
+    body: |
+      Attackers (or bored users) start querying random user IDs that
+      don't exist. Every miss flows through to your database. Should
+      you cache the negative response, and what are the gotchas?
+    answer:
+      hint: Yes, with a short TTL - but you've now coupled creation to invalidation.
+      brief: |
+        Without negative caching, every "user 999999 not found" request
+        becomes a database query. A small bot can saturate the database
+        cheaply because nothing throttles requests for keys that don't
+        exist. The fix is to cache the absence: store a sentinel value
+        (or a special "not found" marker) under that key with a short
+        TTL.
+
+        Two gotchas. First, when the underlying entity is later
+        created, the cached "not found" is wrong until the TTL expires
+        - so the creation path must invalidate the negative entry, or
+        the TTL has to be short enough that staleness is acceptable
+        (seconds, not minutes).
+
+        Second, cardinality. If "not found" keys can be anything an
+        attacker types, your cache fills with garbage and evicts real
+        entries. Bloom filters in front of the cache can answer
+        "definitely not in the database" without consuming a cache
+        slot per probe.
+      common_mistakes: |
+        - Using `None` / `null` as the cache value, then code that
+          treats cache miss and cache-stored-null identically -
+          negative caching does nothing.
+        - Long negative TTLs that block legitimate user creation
+          flows for minutes.
+      related_concepts: [bloom-filter, sentinel-value, cardinality]
+    follow_ups:
+      - How does a bloom filter complement negative caching for an attack surface?
+      - What does CDN-level negative caching look like for 404s?

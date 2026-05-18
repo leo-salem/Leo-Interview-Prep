@@ -1,0 +1,361 @@
+section: system-design
+topic:
+  slug: scalability
+  name: Scalability
+  description: Horizontal vs vertical, scaling reads vs writes, stateless services, sharding intro, eventual consistency tradeoffs, capacity planning.
+  sort_order: 120
+
+resources:
+  - title: "Wikipedia - Scalability"
+    url: https://en.wikipedia.org/wiki/Scalability
+    description: Horizontal vs vertical, dimensions of scalability, Amdahl's law
+  - title: "donnemartin/system-design-primer"
+    url: https://github.com/donnemartin/system-design-primer
+    description: Scaling patterns, stateless services, sharding, federation, eventual consistency
+
+questions:
+  - slug: scalability-definition
+    title: What does "scalable" actually mean?
+    difficulty: easy
+    frequency: high
+    tags: [scalability, fundamentals]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Scalability
+    source_section: "Scalability - Overview"
+    body: |
+      "Scalable" is a marketing word. Give it a precise definition
+      and mention at least two dimensions other than raw load.
+    answer:
+      hint: Scalability is the property of a system to handle a growing amount of work.
+      brief: |
+        Per Wikipedia: "Scalability is the property of a system to
+        handle a growing amount of work." Crucially, it's a
+        *property*, not a feature - you measure it by adding load
+        and seeing whether the system degrades gracefully or falls
+        off a cliff.
+
+        The article identifies six dimensions:
+
+        - **Load** - more requests, more data, more concurrent users
+        - **Geographic** - serving more regions
+        - **Administrative** - more tenants/organizations
+        - **Functional** - adding new features without rearchitecting
+        - **Generation** - adopting new components without rewrites
+        - **Heterogeneous** - mixing vendors/tech
+
+        Most interview questions focus on load scalability, but
+        geographic and administrative scaling drive real-world
+        architecture decisions (multi-region, multi-tenant SaaS).
+      related_concepts: [performance, capacity, elasticity]
+    follow_ups:
+      - What's the difference between scalability and elasticity?
+
+  - slug: horizontal-vs-vertical
+    title: Horizontal vs vertical scaling - tradeoffs?
+    difficulty: easy
+    frequency: high
+    tags: [scalability, scaling]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Scalability
+    source_section: "Scalability - Horizontal (scale out) and vertical scaling (scale up)"
+    body: |
+      Two doors when you outgrow one server. Compare them on cost,
+      ceiling, fault tolerance, and required application changes.
+    answer:
+      hint: Vertical = bigger box. Horizontal = more boxes.
+      brief: |
+        Per Wikipedia:
+
+        - **Vertical (scale up)** - "adding resources to (or removing
+          resources from) a single node," typically more CPU, RAM,
+          or disk. Zero app changes, hits a hardware ceiling, and
+          the node is still a SPOF.
+        - **Horizontal (scale out)** - "adding or removing nodes,
+          such as adding a new computer." Practically unlimited
+          ceiling, natural fault tolerance, but requires stateless
+          services and a load balancer.
+
+        The System Design Primer notes: "Scaling out using commodity
+        machines is more cost efficient and results in higher
+        availability than scaling up a single server." High-end
+        hardware costs grow super-linearly with capacity.
+
+        Default heuristic: start vertical (it's free until it isn't),
+        go horizontal when the next instance size doesn't exist or
+        you need redundancy that one bigger box cannot provide.
+      tradeoffs: |
+        Vertical is simpler but caps out and creates a SPOF.
+        Horizontal removes the ceiling but needs LB, statelessness,
+        distributed coordination, and a deploy story.
+      related_concepts: [stateless-services, load-balancing, elasticity]
+    follow_ups:
+      - Why is vertical scaling sometimes more expensive per unit of capacity?
+
+  - slug: scaling-reads-vs-writes
+    title: Why are reads usually easier to scale than writes?
+    difficulty: medium
+    frequency: high
+    tags: [scalability, replication, sharding]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "Database - Replication / Sharding"
+    body: |
+      Most production databases handle 10x reads with replicas long
+      before they break a sweat. Writes are a different story.
+      Explain why and the standard tools for each.
+    answer:
+      hint: Reads are duplicable. Writes need coordination so they don't lose data.
+      brief: |
+        Reads scale by **replication**: every replica has a full copy
+        of the data, so you spray reads across N replicas and
+        instantly do Nx read throughput. The System Design Primer
+        notes master-slave/master-master replication patterns
+        "distribute data across multiple nodes" for exactly this.
+
+        Writes scale by **sharding** (or federation): you split the
+        data so each write only touches one shard. Per the SDP,
+        "Sharding distributes data across different databases such
+        that each database can only manage a subset of the data" -
+        commonly by user ID hash or geography.
+
+        Why writes are harder:
+
+        - Every write must be durable and ordered to avoid lost
+          updates.
+        - Cross-shard transactions need 2PC or sagas, both of which
+          hurt.
+        - Re-sharding when one shard gets hot ("a set of power users
+          on a shard could result in increased load to that shard
+          compared to others") is a multi-week project.
+
+        Quick reads-vs-writes mental model: replicas multiply, shards
+        divide.
+      common_mistakes: |
+        Adding more read replicas to fix a write-heavy workload.
+        Each replica still has to apply every write, so you're
+        making the problem worse.
+      related_concepts: [read-replicas, sharding, federation, hot-spots]
+    follow_ups:
+      - What's the difference between sharding and federation?
+
+  - slug: stateless-services
+    title: Why do horizontally-scaled services need to be stateless?
+    difficulty: medium
+    frequency: high
+    tags: [scalability, statelessness, twelve-factor]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "Scaling - Stateless services"
+    body: |
+      Walk through why any horizontally-scaled tier should be
+      stateless, and where the state actually goes.
+    answer:
+      hint: If state lives in process memory, you can't safely add or remove instances.
+      brief: |
+        Per the System Design Primer: "Servers should be stateless:
+        they should not contain any user-related data like sessions
+        or profile pictures."
+
+        Why: if a session lives in instance A's memory, the next
+        request from that user MUST hit A. That breaks load
+        balancing, kills you on instance failure (the user is logged
+        out), and makes rolling deploys painful. Auto-scaling is
+        hopeless because new instances have no state and dying
+        instances lose user data.
+
+        Where state goes instead:
+
+        - **Session/cache state** -> Redis or Memcached
+        - **Persistent data** -> the database
+        - **File uploads** -> S3 / object store
+        - **Identity** -> JWT signed at the edge, validated each
+          request
+
+        Then any instance can serve any request, you can add/remove
+        capacity freely, and a crash loses zero user data.
+      tradeoffs: |
+        Externalizing state adds a network hop per request.
+        Mitigate with in-process caches for read-mostly data (with
+        TTLs short enough that staleness is acceptable).
+      related_concepts: [twelve-factor, sticky-sessions, jwt, redis]
+    follow_ups:
+      - Are websocket servers stateful? How do you scale those?
+
+  - slug: sharding-intro
+    title: What is sharding and how do you pick a shard key?
+    difficulty: medium
+    frequency: high
+    tags: [scalability, sharding, partitioning]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "Database - Sharding"
+    body: |
+      Introduce sharding (a.k.a. horizontal partitioning) and explain
+      what makes a shard key good or bad. Use a realistic example.
+    answer:
+      hint: Pick a key that spreads load evenly AND keeps related rows together.
+      brief: |
+        Per the System Design Primer: "Sharding distributes data
+        across different databases such that each database can only
+        manage a subset of the data." Common partitioning approaches
+        include "the user's last name initial or the user's
+        geographic location."
+
+        A good shard key:
+
+        - Has **high cardinality** - many distinct values so data
+          spreads.
+        - **Distributes evenly** - no single value is dominant. (User
+          ID hash usually works; "last name initial" famously fails
+          because S/M/J dwarf X/Z.)
+        - **Matches query patterns** - most queries should be
+          answerable from one shard. If every query fans out to all
+          shards, you've gained no throughput.
+
+        Classic warning from the SDP: "a set of power users on a
+        shard could result in increased load to that shard compared
+        to others" - the celebrity hot-spot problem. Mitigations
+        include consistent hashing for cheap rebalancing, virtual
+        nodes, or splitting hot keys into sub-shards.
+      common_mistakes: |
+        Picking a shard key that requires a cross-shard JOIN for
+        every common query. Now you've got the complexity of
+        sharding with none of the throughput benefit.
+      related_concepts: [consistent-hashing, hot-spots, partition-key]
+    follow_ups:
+      - How does consistent hashing help with re-sharding?
+
+  - slug: eventual-consistency-tradeoffs
+    title: What does eventual consistency cost you in exchange for scale?
+    difficulty: hard
+    frequency: high
+    tags: [scalability, consistency, cap]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "Consistency patterns - Eventual consistency"
+    body: |
+      Cassandra, DynamoDB, S3 - all eventually consistent, all wildly
+      scalable. Spell out what you give up to get that scale.
+    answer:
+      hint: You give up read-your-writes and a simple mental model.
+      brief: |
+        Per the System Design Primer:
+
+        - **Eventual consistency** - "After a write, reads will
+          eventually see it (typically within milliseconds). Data is
+          replicated asynchronously." Works well for "highly
+          available systems."
+        - **Strong consistency** - "After a write, reads will see
+          it. Data is replicated synchronously." Better for "systems
+          that need transactions."
+
+        What you lose with eventual consistency:
+
+        1. **Read-your-writes** - the user posts a comment, refreshes,
+           and doesn't see it. Solved by routing the user's own
+           reads to the master or by client-side cache of recent
+           writes.
+        2. **Monotonic reads** - the user might see version 5, then
+           version 3 if they hit a lagging replica next. Solved by
+           sticky-reads to one replica per session.
+        3. **Simple reasoning** - every operation now has "the
+           write happened... eventually." UI patterns must show
+           optimistic updates or "saving..." states.
+
+        You get in exchange: writes that don't block on cross-
+        datacenter ack, full availability during partitions, and
+        cheap reads from any replica.
+      tradeoffs: |
+        CAP says you cannot have both strong consistency and
+        availability under partition. Most user-facing systems
+        choose AP and design the UX around eventual consistency.
+        Money-handling systems usually choose CP.
+      related_concepts: [cap-theorem, pacelc, dynamo, cassandra]
+    follow_ups:
+      - How does read-your-writes consistency get implemented in practice?
+
+  - slug: capacity-planning-basics
+    title: How do you do back-of-envelope capacity planning?
+    difficulty: medium
+    frequency: high
+    tags: [scalability, capacity, estimation]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "Back-of-the-envelope calculations"
+    body: |
+      You're 15 minutes into a system design interview and asked
+      "estimate the QPS and storage for this." Walk through the
+      method.
+    answer:
+      hint: Daily active users -> requests per user -> QPS. Then peak factor and replication.
+      brief: |
+        The System Design Primer points at two staples: a "Powers of
+        two table" and "Latency numbers every programmer should
+        know," used for "back-of-the-envelope calculations" you
+        might be asked to do by hand.
+
+        The standard recipe:
+
+        1. **Users** - DAU, e.g. 10M.
+        2. **Per-user actions** - reads/writes per user per day,
+           e.g. 50 reads + 5 writes.
+        3. **Total ops/day** - multiply: 500M reads, 50M writes.
+        4. **Average QPS** - divide by 86,400 seconds: ~5,800 read
+           QPS, ~580 write QPS.
+        5. **Peak factor** - 2-3x average for daily peaks (10x for
+           viral events).
+        6. **Storage** - bytes per record x records per day x
+           retention. Multiply by replication factor (e.g., 3) and
+           leave 30% headroom.
+        7. **Bandwidth** - response size x QPS, both ingress and
+           egress.
+
+        Round generously - this is a sanity check, not a budget.
+        The goal is to know whether you're designing for 100 QPS or
+        1M QPS, because they're different architectures.
+      common_mistakes: |
+        Quoting averages and forgetting peak. Real systems live or
+        die by p99 capacity, not mean QPS.
+      related_concepts: [latency-numbers, qps, percentiles]
+    follow_ups:
+      - What are the rough latency numbers for L1 cache, RAM, SSD, and a network call?
+
+  - slug: amdahls-law
+    title: What's Amdahl's Law and why does it limit horizontal scaling?
+    difficulty: hard
+    frequency: low
+    tags: [scalability, amdahls-law, parallelism]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Scalability
+    source_section: "Scalability - Performance tuning versus hardware scalability"
+    body: |
+      You add a tenth backend and throughput only goes up 30%, not
+      10%. Amdahl explains why. Walk through the intuition.
+    answer:
+      hint: The serial fraction puts a hard ceiling on speedup, no matter how many cores you add.
+      brief: |
+        Per Wikipedia, the scalability article references "Amdahl's
+        Law to demonstrate limits when sequential code portions
+        cannot be parallelized."
+
+        The intuition: every system has some portion that must run
+        serially - a global lock, a single coordinator, a primary DB
+        for writes. If 10% of your work is serial, the maximum
+        possible speedup is 10x even with infinite parallelism,
+        because that 10% never gets faster.
+
+        In system design terms, the "serial fraction" shows up as:
+
+        - Single-leader write path that all writes funnel through
+        - A shared lock or unique-ID generator
+        - A queue with a single consumer
+        - DNS, the LB itself, the auth service - any global
+          dependency
+
+        This is why you optimize the bottleneck, not the parallel
+        part. Doubling the number of stateless app servers is
+        pointless if every request waits on one Postgres primary -
+        the primary is your Amdahl ceiling.
+      related_concepts: [bottleneck, contention, sharding]
+    follow_ups:
+      - How does sharding the write path push the Amdahl ceiling up?

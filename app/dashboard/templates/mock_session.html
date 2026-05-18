@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Mock {{ session.id }} · Q{{ position }}/{{ total }}{% endblock %}
+
+{% block crumbs %}
+<a href="/">Home</a><span class="sep">/</span>
+<a href="/mock">Mock interview</a><span class="sep">/</span>
+<strong>Session #{{ session.id }} - Question {{ position }} / {{ total }}</strong>
+{% endblock %}
+
+{% block main_class %}narrow{% endblock %}
+
+{% block content %}
+<div class="progress-panel" style="margin-bottom:18px;">
+  <span class="label">Mock session #{{ session.id }}</span>
+  <span class="muted">Question {{ position }} of {{ total }}</span>
+  <span style="margin-left:auto;"><a href="/mock/{{ session.id }}/finish" class="btn btn-ghost">Finish session</a></span>
+</div>
+
+<div class="qheader">
+  <h1>{{ question.title }}</h1>
+  <span class="diff diff-{{ question.difficulty.value }}">{{ question.difficulty.value }}</span>
+</div>
+
+{% if question.tags %}
+<div class="tags">
+  {% for t in question.tags %}<span class="tag">{{ t }}</span>{% endfor %}
+</div>
+{% endif %}
+
+{% if question.body %}
+<div class="qbody">{{ body_html | safe }}</div>
+{% endif %}
+
+<div class="reveal-row">
+  {% if answer and answer.hint %}
+  <button class="btn" hx-post="/q/{{ question.id }}/reveal/hint"
+          hx-target="#hint-out" hx-swap="innerHTML">Show Hint</button>
+  {% endif %}
+  {% if answer %}
+  <button class="btn btn-primary" hx-post="/q/{{ question.id }}/reveal/answer"
+          hx-target="#answer-out" hx-swap="innerHTML">Show Answer</button>
+  {% endif %}
+  {% if answer and answer.deep %}
+  <button class="btn" hx-post="/q/{{ question.id }}/reveal/deep"
+          hx-target="#deep-out" hx-swap="innerHTML">Show Deep Explanation</button>
+  {% endif %}
+</div>
+
+<div id="hint-out"></div>
+<div id="answer-out"></div>
+<div id="deep-out"></div>
+
+<!-- Self-rating -->
+<form method="post" action="/mock/{{ session.id }}/q/{{ position }}/rate"
+      class="qbody" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+  <strong>How did you do?</strong>
+  <button class="btn btn-green" type="submit" name="rating" value="correct">Correct</button>
+  <button class="btn btn-warn"  type="submit" name="rating" value="partial">Partial</button>
+  <button class="btn btn-danger" type="submit" name="rating" value="wrong">Wrong</button>
+  <button class="btn"           type="submit" name="rating" value="skipped">Skip</button>
+</form>
+{% endblock %}

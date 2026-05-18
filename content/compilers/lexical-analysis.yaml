@@ -1,0 +1,338 @@
+section: compilers
+topic:
+  slug: lexical-analysis
+  name: Lexical Analysis
+  description: Tokens vs lexemes, regex -> NFA -> DFA, longest-match, hand-written vs generated lexers, Unicode, context-sensitive tokens.
+  sort_order: 20
+
+resources:
+  - title: "Wikipedia - Lexical analysis"
+    url: https://en.wikipedia.org/wiki/Lexical_analysis
+    description: Tokenization, longest-match, lexer generators, Python indentation, C typedef ambiguity.
+  - title: "Wikipedia - Regular expression"
+    url: https://en.wikipedia.org/wiki/Regular_expression
+    description: Thompson's construction (regex -> NFA), subset construction (NFA -> DFA), why lexers use DFAs.
+
+questions:
+  - slug: token-vs-lexeme-vs-pattern
+    title: What is the difference between a token, a lexeme, and a pattern?
+    difficulty: easy
+    frequency: high
+    tags: [tokens, lexemes, fundamentals]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Lexical_analysis
+    source_section: "Lexical analysis - Lexical token and lexical tokenization"
+    body: |
+      In the C statement `x = a + b * 2;`, what is a token, what is a
+      lexeme, and what is a pattern? Use the Wikipedia definitions
+      and apply them to that statement.
+    answer:
+      hint: Pattern matches lexemes; tokens are the (category, value) pairs the lexer hands the parser.
+      brief: |
+        Per Wikipedia, a lexeme is a string of characters of a certain
+        kind - a string literal, a sequence of letters, a number. A
+        token (lexical token) pairs a category name with an optional
+        value. A pattern is the rule, usually a regular expression,
+        that describes which strings count as which kind of lexeme.
+
+        For `x = a + b * 2;` the tokens would be like
+        `(identifier, "x"), (operator, "="), (identifier, "a"),
+        (operator, "+"), (identifier, "b"), (operator, "*"),
+        (number, 2), (punctuation, ";")`. The substrings "x", "=",
+        "a", "+", etc. are the lexemes. The pattern for an identifier
+        is something like `[a-zA-Z_][a-zA-Z_0-9]*`.
+      related_concepts: [token-stream, parser-input]
+    follow_ups:
+      - Does the parser ever see lexemes, or only tokens?
+
+  - slug: tokenization-pipeline
+    title: What are the two stages of tokenization Wikipedia describes?
+    difficulty: easy
+    frequency: medium
+    tags: [scanning, evaluation]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Lexical_analysis
+    source_section: "Lexical analysis - Lexical analysis"
+    body: |
+      Wikipedia splits lexical analysis into two conceptual stages.
+      Name them and describe what each does, using the integer
+      literal `0x2A` as a worked example.
+    answer:
+      hint: First find the boundaries, then turn the string into a value.
+      brief: |
+        Wikipedia describes them as scanning and evaluating. Scanning
+        segments the character stream into syntactic units called
+        lexemes and categorizes them into token classes. Evaluating
+        converts lexemes into processed values.
+
+        For `0x2A`: scanning identifies the substring `0x2A` and
+        categorizes it as an integer literal token. Evaluating
+        recognizes the `0x` prefix as hex and converts the literal
+        to the numeric value 42 that the parser/IR will later use.
+      related_concepts: [scanner, semantic-value]
+    follow_ups:
+      - Why don't lexers usually convert string-literal escapes during scanning?
+
+  - slug: regex-to-nfa-thompson
+    title: How does Thompson's construction turn a regex into an NFA?
+    difficulty: medium
+    frequency: medium
+    tags: [regex, nfa, automata]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Regular_expression
+    source_section: "Regular expression - Implementations and running times"
+    body: |
+      Lexers don't run regexes directly. They compile them first.
+      Explain the first half of that compilation: turning a regular
+      expression into a nondeterministic finite automaton (NFA), as
+      described in the Wikipedia regex article.
+    answer:
+      hint: Build small NFAs for atoms, then glue them with concat, union, and star.
+      brief: |
+        Wikipedia describes the standard regex implementation as first
+        running Thompson's construction algorithm to build an NFA
+        from the regex. The construction is compositional: each
+        regex operator (concatenation, alternation `|`, Kleene star
+        `*`) has a tiny NFA template, and the templates are wired
+        together with epsilon transitions to mirror the regex's
+        structure. The result is an NFA whose accepted language is
+        exactly the regex's language.
+
+        NFA, not DFA, because alternation and star naturally produce
+        multiple possible next states - it would be painful to
+        construct a DFA directly from the regex.
+      related_concepts: [epsilon-transition, kleene-theorem]
+    follow_ups:
+      - Why do we even need a separate DFA stage afterwards?
+
+  - slug: nfa-to-dfa-subset
+    title: Why convert the lexer's NFA into a DFA, and how?
+    difficulty: medium
+    frequency: medium
+    tags: [nfa, dfa, subset-construction]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Regular_expression
+    source_section: "Regular expression - Implementations and running times"
+    body: |
+      Once you have an NFA from Thompson's construction, lexers
+      typically convert it to a DFA before running it on input.
+      Explain the conversion and the runtime tradeoff Wikipedia
+      points out.
+    answer:
+      hint: Subset construction; pay O(2^m) at build time to get O(n) at run time.
+      brief: |
+        Wikipedia says the NFA is "made deterministic" via the subset
+        construction. Each DFA state corresponds to a set of possible
+        NFA states the machine could be in after reading some prefix.
+        For each input character, you compute the next set of NFA
+        states, and that set becomes the next DFA state.
+
+        The tradeoff: building the DFA can cost O(2^m) in time and
+        memory in the worst case (state explosion), but running the
+        resulting DFA on input is linear, O(n). For lexers, where
+        the same pattern set runs on huge text streams, paying the
+        construction cost once is obviously worth it.
+      related_concepts: [kleene-theorem, regular-language]
+    follow_ups:
+      - When is the DFA blow-up bad enough to matter in practice?
+
+  - slug: longest-match-rule
+    title: What is the longest-match (maximal munch) rule?
+    difficulty: easy
+    frequency: high
+    tags: [tokenization, disambiguation]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Lexical_analysis
+    source_section: "Lexical analysis - Lexical grammar"
+    body: |
+      A C lexer sees `>>`. How does it decide whether that is one
+      right-shift token or two greater-than tokens? Give the rule and
+      explain how the same rule disambiguates `==` vs `=` and
+      identifiers like `iffy` vs the keyword `if`.
+    answer:
+      hint: Keep consuming characters as long as you still match a valid token.
+      brief: |
+        Wikipedia calls it the "maximal munch, or longest match" rule.
+        The lexer keeps reading characters as long as they still
+        could be part of an acceptable token; it stops at the first
+        character that would break the match, and emits the longest
+        token it found.
+
+        So `>>` becomes one shift token because two `>` characters
+        still match the shift pattern. `==` becomes one equality
+        token, not two assignments. And `iffy` lexes as one
+        identifier rather than the keyword `if` followed by `fy`,
+        because the identifier match keeps consuming letters past
+        the second `f`.
+      common_mistakes: |
+        - Forgetting that the rule is greedy: `1.foo()` was famously
+          a problem in some languages because `1.` could be eaten as
+          a float literal.
+      related_concepts: [tokenization, ambiguity]
+    follow_ups:
+      - How did C++ historically struggle with `>>` inside templates?
+
+  - slug: keywords-vs-identifiers
+    title: How does a lexer distinguish a keyword like "if" from an identifier?
+    difficulty: easy
+    frequency: medium
+    tags: [keywords, identifiers]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Lexical_analysis
+    source_section: "Lexical analysis - Lexical grammar"
+    body: |
+      Both `if` and `iffy` look like identifiers to the regex
+      `[a-zA-Z_][a-zA-Z_0-9]*`. How does the lexer know the first
+      is a keyword and the second is an identifier?
+    answer:
+      hint: Match as an identifier first, then look up in a reserved-word table.
+      brief: |
+        The lexer matches the longest run of identifier characters
+        using the identifier pattern, then after the lexeme is built
+        it checks against a fixed table of reserved words. If the
+        lexeme is in the table - "if", "while", "return" - the lexer
+        emits a keyword token instead of an identifier token.
+
+        This is simpler than giving each keyword its own pattern,
+        and it interacts correctly with the longest-match rule: you
+        do not want `iffy` to match the keyword pattern for `if`.
+      related_concepts: [reserved-words, longest-match]
+    follow_ups:
+      - What changes for languages where keywords are contextual (e.g. "async" in some languages)?
+
+  - slug: hand-written-vs-generated
+    title: When would you hand-write a lexer instead of using a generator like flex?
+    difficulty: medium
+    frequency: medium
+    tags: [tooling, flex, performance]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Lexical_analysis
+    source_section: "Lexical analysis - Lexer generator"
+    body: |
+      Wikipedia mentions lexer generators like lex, flex, and re2c.
+      Despite these tools existing, production compilers - notably
+      Clang and rustc - hand-write their lexers. Why?
+    answer:
+      hint: Better errors, better Unicode, easier integration with the parser.
+      brief: |
+        Generators are quick: write regex rules, the tool emits a
+        DFA-driven C lexer. Wikipedia notes re2c-style generators
+        are even competitive with hand-written code in speed.
+
+        But hand-written lexers win on a few axes that matter for
+        real compilers. You get full control over error reporting -
+        precise positions, helpful messages, multi-token recovery.
+        You can do context-sensitive things easily: Python's indent
+        tracking, raw-string literals with custom delimiters, format
+        strings with embedded expressions. You can co-design with
+        your parser so the lexer hands the parser exactly the token
+        flavors it needs. And you can handle Unicode identifiers
+        correctly without fighting the generator's character-class
+        model.
+      tradeoffs: |
+        Generators are great for small DSLs and protocols where you
+        just need correctness fast. Hand-written wins for languages
+        whose lexers are themselves complex enough that they need
+        to be debugged like real code.
+      related_concepts: [flex, re2c, error-recovery]
+    follow_ups:
+      - What does Clang do specifically that flex would make hard?
+
+  - slug: lexer-error-recovery
+    title: How does a lexer report and recover from errors?
+    difficulty: medium
+    frequency: low
+    tags: [error-recovery, diagnostics]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Lexical_analysis
+    source_section: "Lexical analysis - Lexical analysis"
+    body: |
+      Your lexer sees a stray `@` in a C file, or an unterminated
+      string literal. Bailing out on the first error is a terrible
+      user experience. What strategies do real lexers use to recover?
+    answer:
+      hint: Emit an error token and keep going; skip ahead to a known synchronization point.
+      brief: |
+        The pragmatic approach is to emit a diagnostic with the
+        position, produce an "error" or "unknown" token (or simply
+        skip the bad character), and continue lexing so the rest of
+        the file is still tokenized. The parser then sees the error
+        token, reports a syntax error, and tries to recover.
+
+        For unterminated strings, lexers typically scan until they
+        hit a newline or EOF, emit the error there, and continue.
+        For invalid characters in identifiers, they often consume
+        the bad span and move on. The goal is to surface as many
+        real problems per compile as possible without cascading.
+      related_concepts: [panic-mode-recovery, diagnostics]
+    follow_ups:
+      - How does this differ from parser-level panic-mode recovery?
+
+  - slug: python-indent-context-sensitive
+    title: Why is Python's lexer context-sensitive?
+    difficulty: medium
+    frequency: medium
+    tags: [python, indentation, context-sensitive]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Lexical_analysis
+    source_section: "Lexical analysis - Lexical grammar"
+    body: |
+      Most lexers are based on regular expressions and finite
+      automata, which only recognize regular languages. Python
+      cheerfully uses indentation to denote block structure. How does
+      a Python lexer handle that, and why does Wikipedia call this
+      "non-context-free"?
+    answer:
+      hint: The lexer keeps a stack of indent levels and emits virtual INDENT/DEDENT tokens.
+      brief: |
+        Wikipedia explains that Python's lexer maintains a stack of
+        indent levels. When a line's leading whitespace is deeper
+        than the top of the stack, it pushes and emits an INDENT
+        token. When the indent shrinks, it pops and emits one
+        DEDENT for each level it pops. The parser then sees a
+        token stream that looks block-structured, like braces in C.
+
+        That stack makes the lexer remember unbounded state - it is
+        no longer a finite automaton. Wikipedia notes this makes the
+        grammar non-context-free. The trick is to push the
+        complication into the lexer so the parser can stay clean.
+      related_concepts: [off-side-rule, virtual-tokens]
+    follow_ups:
+      - How does Haskell's layout rule compare?
+
+  - slug: c-typedef-ambiguity
+    title: Why is the "typedef-name vs identifier" problem in C a lexer problem?
+    difficulty: hard
+    frequency: low
+    tags: [c, typedef, lexer-hack]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Lexical_analysis
+    source_section: "Lexical analysis - Lexical grammar"
+    body: |
+      In C, after `typedef int T;`, the source `T * x;` is a
+      declaration of a pointer to T. Without that typedef, the same
+      text is a multiplication expression. Explain why this forces
+      C lexers into the famous "lexer hack" and how it works.
+    answer:
+      hint: The lexer must consult the symbol table to decide whether T is a type.
+      brief: |
+        C's grammar is ambiguous if the lexer treats every identifier
+        the same way: `T * x;` parses as either declaration or
+        expression depending on whether `T` is a typedef name.
+        Wikipedia notes that real C compilers handle this by
+        feedback: the lexer calls the semantic analyzer (the symbol
+        table) and checks whether the identifier has been declared
+        as a typedef name. If yes, it emits TYPEDEF_NAME; if no, it
+        emits IDENTIFIER.
+
+        This is "the lexer hack" - it breaks the clean
+        lexer-then-parser-then-semantic pipeline by making the lexer
+        depend on semantic state. It is the practical solution
+        because rewriting C's grammar to avoid the ambiguity is
+        worse.
+      common_mistakes: |
+        - Thinking C has a true context-free grammar.
+        - Believing the lexer is always "dumb" - in C it is not.
+      related_concepts: [scannerless-parsing, gll, semantic-feedback]
+    follow_ups:
+      - How does C++ make this worse with templates and dependent names?

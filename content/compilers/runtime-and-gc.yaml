@@ -1,0 +1,345 @@
+section: compilers
+topic:
+  slug: runtime-and-gc
+  name: Runtime Systems and Garbage Collection
+  description: Language runtime responsibilities, tracing GC variants, write barriers, safepoints, and GC's interface with the compiler.
+  sort_order: 80
+
+resources:
+  - title: "Wikipedia: Runtime system"
+    url: https://en.wikipedia.org/wiki/Runtime_system
+    description: What a language runtime provides - memory, threading, exceptions, dynamic dispatch.
+  - title: "Wikipedia: Garbage collection (computer science)"
+    url: https://en.wikipedia.org/wiki/Garbage_collection_(computer_science)
+    description: GC overview - tracing vs reference counting, stop-the-world, tradeoffs.
+  - title: "Wikipedia: Tracing garbage collection"
+    url: https://en.wikipedia.org/wiki/Tracing_garbage_collection
+    description: Mark-and-sweep, tri-color marking, copying, generational GC, the generational hypothesis.
+  - title: "Wikipedia: Mark-compact algorithm"
+    url: https://en.wikipedia.org/wiki/Mark%E2%80%93compact_algorithm
+    description: Combining mark with compaction to eliminate fragmentation - LISP 2 algorithm and the Compressor.
+
+questions:
+  - slug: language-runtime-responsibilities
+    title: What does a language runtime actually do at execution time?
+    difficulty: easy
+    frequency: high
+    tags: [runtime, jvm, clr, overview]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Runtime_system
+    source_section: "Core Responsibilities"
+    body: |
+      A new engineer asks "what is the JVM actually doing while my Java
+      program runs - isn't all the work in the .class file?" Walk
+      through the responsibilities of a language runtime.
+    answer:
+      hint: Memory, threads, exceptions, dynamic dispatch, OS interface.
+      brief: |
+        A runtime system provides "the infrastructure necessary for
+        executing programs." The Wikipedia article enumerates the core
+        responsibilities: memory management (stack and heap allocation,
+        garbage collection), threading (creation and scheduling),
+        parameter passing mechanisms between procedures, operating
+        system interfacing (syscalls, I/O), and dynamic features (type
+        checking, method resolution, on-the-fly code generation).
+
+        The article notes that "essentially every language has a runtime
+        system," even C - its runtime is the small crt0 initializer plus
+        the C standard library. Higher-level languages have heavier
+        runtimes: the JVM, the .NET CLR, V8, CPython, PyPy. The runtime
+        is what makes "what the compiler emitted" into "what runs."
+      related_concepts: [jvm, clr, crt0, gc]
+    follow_ups:
+      - What does the C runtime (crt0) do before main?
+      - Why does a managed runtime need control over thread creation?
+
+  - slug: tracing-vs-reference-counting
+    title: Why is tracing GC more common than reference counting in modern runtimes?
+    difficulty: medium
+    frequency: high
+    tags: [gc, tracing, reference-counting, cycles]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Garbage_collection_(computer_science)
+    source_section: "Primary Strategies"
+    body: |
+      Your team is choosing a GC strategy for a new VM. One engineer
+      argues for reference counting because "it reclaims memory
+      promptly." Make the case for tracing using what the GC article
+      says about each approach.
+    answer:
+      hint: Reference counting struggles with cycles and pays a cost on every pointer assignment.
+      brief: |
+        Tracing GC determines liveness by walking reachable references
+        from a root set; everything unreached is garbage. Reference
+        counting maintains a per-object refcount, freeing when it hits
+        zero. The Wikipedia article notes RC's main weakness explicitly:
+        it "struggles with circular references between objects." A and
+        B pointing at each other never reach refcount zero even when
+        the rest of the program has dropped them.
+
+        Tracing handles cycles naturally - if neither A nor B is
+        reachable from the roots, both are collected. The tradeoff is
+        that tracing pauses (or interleaves with) the mutator, while RC
+        spreads work over every assignment. Most modern managed runtimes
+        (JVM, CLR, V8, Go) use tracing, sometimes augmented with RC for
+        specific resources. CPython uses RC plus a tracing cycle
+        detector to handle the cycles RC misses.
+      tradeoffs: |
+        Reference counting: predictable, prompt, no pause - but
+        per-assignment overhead and no cycle handling. Tracing: handles
+        cycles, lower steady-state overhead - but pause times and
+        higher peak memory (the article cites up to 5x manual to match
+        performance).
+      related_concepts: [gc-roots, cycle-collection, weak-reference]
+    follow_ups:
+      - How does CPython collect cycles despite using refcounting?
+      - Why do Objective-C and Swift use ARC successfully?
+
+  - slug: mark-sweep-vs-mark-compact-vs-copying
+    title: Compare mark-and-sweep, mark-compact, and copying collectors.
+    difficulty: hard
+    frequency: high
+    tags: [gc, mark-sweep, mark-compact, copying, fragmentation]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Mark%E2%80%93compact_algorithm
+    source_section: "Core Definition / Two Main Phases"
+    body: |
+      You are reading the JVM tuning guide and see Serial, Parallel, and
+      G1 collectors described with terms like "mark-sweep," "mark-
+      compact," and "copying." Explain the three families and the
+      tradeoffs.
+    answer:
+      hint: All three identify live objects the same way; they differ in how they reclaim space.
+      brief: |
+        All three are tracing collectors. They differ in what happens
+        after the mark phase. Mark-and-sweep walks the heap and adds
+        unmarked objects to a free list; the heap stays in place and
+        fragments over time. Mark-compact also walks the heap, then
+        "shifts live objects in memory together so the fragmentation is
+        eliminated" and updates all pointers to the new addresses.
+        Copying (Cheney's algorithm) divides the heap in two and
+        evacuates live objects from "from-space" to "to-space," then
+        flips them; the result is implicitly compacted.
+
+        The Wikipedia mark-compact article describes three compaction
+        algorithms: the table-based Haddon-Waite (O(n log n) with a
+        break table), LISP 2 (three passes, O(n), needs a forwarding
+        slot per object), and the Compressor (one relocation-map pass
+        plus one heap pass, with parallel and concurrent variants).
+      tradeoffs: |
+        Mark-sweep: cheapest per collection but fragments. Mark-compact:
+        no fragmentation but expensive (must update every pointer).
+        Copying: no fragmentation, very fast for young heaps with few
+        survivors, but doubles peak heap memory.
+      common_mistakes: |
+        - Forgetting that mark-compact must rewrite every pointer in the
+          heap, not just move the objects.
+        - Treating copying as wasteful without remembering that for
+          generational young collections, survivor counts are small so
+          the work is small.
+      related_concepts: [cheney, fragmentation, generational-gc, write-barrier]
+    follow_ups:
+      - How does Cheney's algorithm avoid an explicit recursion stack?
+      - Why is mark-compact a good fit for old generations and copying for young ones?
+
+  - slug: generational-hypothesis
+    title: What is the generational hypothesis and how does it shape modern GCs?
+    difficulty: medium
+    frequency: high
+    tags: [generational-gc, hypothesis, young-old]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Tracing_garbage_collection
+    source_section: "Generational GC"
+    body: |
+      Most production GCs - HotSpot, V8, .NET - split the heap into
+      young and old generations. Explain the empirical observation that
+      motivates this and how the collector exploits it.
+    answer:
+      hint: 'Most objects die young - so concentrate collection effort there.'
+      brief: |
+        The generational hypothesis observes that "newly created objects
+        typically become unreachable quickly" - what the article calls
+        "infant mortality." Most allocations (loop locals, temporary
+        boxes, short-lived closures) die within a few microseconds.
+        Long-lived objects (caches, configuration, framework state) are
+        a much smaller fraction of total allocations.
+
+        A generational collector splits the heap into a young generation
+        (Eden, sometimes plus survivor spaces) and one or more old
+        generations. Young GCs (minor collections) run frequently and
+        cheaply because most objects in young space are dead and the
+        live ones are few - copying is ideal here. Old GCs run rarely
+        because that space changes slowly; mark-compact or concurrent
+        mark-sweep is appropriate. The result is much shorter average
+        pause time than a single full-heap GC could achieve.
+      tradeoffs: |
+        Generational collection needs write barriers to track pointers
+        from old to young (the "remembered set"), so allocation is fast
+        but every store costs a barrier.
+      related_concepts: [write-barrier, remembered-set, copying-gc, mark-compact]
+    follow_ups:
+      - What is the remembered set and why is it necessary?
+      - When does the generational hypothesis fail (e.g., LRU cache workloads)?
+
+  - slug: write-barriers
+    title: What is a write barrier and why does a generational GC need one?
+    difficulty: hard
+    frequency: medium
+    tags: [write-barrier, generational-gc, remembered-set]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Tracing_garbage_collection
+    source_section: "Generational GC"
+    body: |
+      Compiling a managed language, you have to emit a few extra
+      instructions after every pointer store into an object. Explain
+      what the write barrier is doing and why it is fundamental to
+      generational and concurrent collectors.
+    answer:
+      hint: Track pointers that cross generation boundaries (or that mutate during a concurrent mark).
+      brief: |
+        A write barrier is a small piece of code the compiler emits
+        around every pointer store into the heap. In a generational
+        collector, when young-gen code does object.field = otherObject
+        the barrier checks whether the store creates an old-to-young
+        pointer. If it does, it records the slot in the remembered set
+        so a subsequent young GC will treat it as a root - otherwise
+        the young object might appear unreachable when the old object
+        actually still references it.
+
+        Concurrent collectors use write barriers for a different reason:
+        to maintain the tri-color invariant. If a black (already-scanned)
+        object gets a new pointer to a white (unscanned) object while
+        the collector is running, the barrier must either rescan the
+        black object or mark the white one grey, otherwise the white
+        object would be incorrectly collected.
+      tradeoffs: |
+        The barrier costs a few instructions on every pointer store.
+        Generational collectors typically use a "card marking" barrier
+        (a byte per 512 bytes of heap) that is very cheap. Concurrent
+        collectors use snapshot-at-the-beginning or
+        incremental-update barriers that are slightly more expensive.
+      common_mistakes: |
+        - Forgetting that barriers are emitted by the JIT, not written
+          by the user.
+        - Believing primitive stores need a barrier (they do not - only
+          pointer stores).
+      related_concepts: [remembered-set, tri-color, card-marking, jit]
+    follow_ups:
+      - What is the tri-color invariant?
+      - How does card marking implement a cheap write barrier?
+
+  - slug: gc-roots
+    title: What is the GC root set and how does the collector find it?
+    difficulty: medium
+    frequency: high
+    tags: [gc-roots, stack-scan, precise-gc, stackmaps]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Garbage_collection_(computer_science)
+    source_section: "Tracing Garbage Collection"
+    body: |
+      A tracing GC begins by walking from "roots." Explain what
+      constitutes the root set and how the runtime identifies roots at
+      collection time.
+    answer:
+      hint: Globals, thread stacks, CPU registers - anything outside the GC heap that may still hold a pointer in.
+      brief: |
+        The root set is every location outside the GC heap that may
+        still reference a live object. It typically includes static and
+        global variables, the operand stacks and local-variable slots
+        of every live thread, the CPU registers of every thread paused
+        for collection, JNI / FFI handles, and any thread-local storage
+        the runtime cares about.
+
+        To find them, the runtime walks each thread's stack frame by
+        frame. For each frame it consults a stackmap, a side table the
+        compiler generated that says "at this program counter, slot N
+        holds a pointer and slot N+1 holds an int." This is what makes
+        the collection "precise" - the GC knows exactly which words are
+        pointers. Conservative collectors skip stackmaps and treat
+        anything that looks like a pointer as a root, with the cost of
+        retaining some garbage.
+      related_concepts: [stackmap, safepoint, conservative-gc, jni]
+    follow_ups:
+      - Why must threads be at a safepoint before the GC scans their stacks?
+      - How does a JIT generate stackmaps for compiled code?
+
+  - slug: conservative-vs-precise-gc
+    title: What is the difference between a conservative and a precise garbage collector?
+    difficulty: medium
+    frequency: medium
+    tags: [conservative-gc, precise-gc, boehm, stackmaps]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Garbage_collection_(computer_science)
+    source_section: "Tracing Garbage Collection"
+    body: |
+      The Boehm GC is described as "conservative." A precise GC like
+      HotSpot's has more information to work with. Explain the
+      difference and what each makes possible (and impossible).
+    answer:
+      hint: Precise GCs know exactly which words are pointers; conservative GCs guess.
+      brief: |
+        A precise GC knows the type of every word in the heap and in
+        every live stack frame - it has stackmaps and object layout
+        tables generated by the compiler. It can move objects (because
+        it can find and update every pointer), can reclaim every byte
+        of garbage, and can compact safely.
+
+        A conservative GC has no such tables; it scans memory word by
+        word and treats any value that could be a pointer (lies within
+        the heap range, looks aligned) as if it were one. It cannot
+        move objects because rewriting a "pointer" that was actually an
+        integer would corrupt the program. It also retains some garbage
+        - integers that coincidentally look like pointers root real
+        objects. The advantage is that it works without compiler
+        cooperation, which is why Boehm GC is usable as a drop-in
+        library for C and C++.
+      tradeoffs: |
+        Conservative: no compiler support needed, easy to retrofit;
+        cannot compact, retains some garbage, can keep stale objects
+        alive. Precise: requires compiler cooperation throughout;
+        enables compaction and full reclamation.
+      related_concepts: [stackmap, compaction, boehm-gc, type-info]
+    follow_ups:
+      - Why can a conservative GC not safely compact the heap?
+      - Why is "mostly precise" common (precise heap, conservative stacks)?
+
+  - slug: safepoints-and-compiler-integration
+    title: What is a safepoint and why does the compiler have to cooperate with the GC?
+    difficulty: hard
+    frequency: medium
+    tags: [safepoint, stackmaps, jit, gc-integration]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Garbage_collection_(computer_science)
+    source_section: "Stop-the-World Pauses"
+    body: |
+      Before a stop-the-world GC can start, every mutator thread has
+      to "reach a safepoint." Explain what that means, why it is
+      necessary, and how the compiler makes safepoints possible.
+    answer:
+      hint: A point in compiled code where the heap and stacks are in a state the GC can safely scan.
+      brief: |
+        A safepoint is a program point at which the runtime can describe
+        every reachable reference in the program - the heap is
+        consistent, no half-finished writes are pending, and every live
+        thread is parked at a location where stackmaps are available.
+        Stop-the-world GCs need every mutator at a safepoint before
+        they can reliably trace, because otherwise a thread might be
+        mid-write and its stack registers would lie about which slots
+        hold pointers.
+
+        The compiler enables this in two ways. First, it inserts
+        safepoint polls - typically at loop back-edges, method entry,
+        and call sites - so threads notice and yield within bounded
+        time. Second, it emits stackmaps at every safepoint describing
+        which stack slots and registers hold pointers, so the GC knows
+        what to scan. JIT compilers must reproduce these tables for the
+        code they generate, which is why GC and JIT design are tightly
+        coupled.
+      common_mistakes: |
+        - Calling tight numeric loops "safepoint-free" forever. A loop
+          that never polls can stall GC indefinitely (a real-world JVM
+          tuning issue).
+      related_concepts: [stackmap, jit, stop-the-world, write-barrier]
+    follow_ups:
+      - How does HotSpot trigger a safepoint via memory protection trick?
+      - Why is "time to safepoint" a critical JVM tuning metric?

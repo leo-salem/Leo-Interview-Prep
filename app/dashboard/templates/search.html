@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Search · {{ q or "" }}{% endblock %}
+
+{% block crumbs %}
+<a href="/">Home</a><span class="sep">/</span><strong>Search</strong>
+{% endblock %}
+
+{% block content %}
+<h1>Search</h1>
+<form method="get" action="/search" style="margin-bottom:18px;">
+  <input type="search" name="q" value="{{ q or '' }}" placeholder="Search question titles and bodies..." style="width:100%;padding:10px 14px;background:var(--panel-2);color:var(--text);border:1px solid var(--border);border-radius:6px;font-size:1rem;" />
+  <div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;">
+    <select name="difficulty" style="padding:6px 8px;background:var(--panel-2);color:var(--text);border:1px solid var(--border);border-radius:4px;">
+      <option value="">Any difficulty</option>
+      <option value="easy"   {% if difficulty == 'easy'   %}selected{% endif %}>Easy</option>
+      <option value="medium" {% if difficulty == 'medium' %}selected{% endif %}>Medium</option>
+      <option value="hard"   {% if difficulty == 'hard'   %}selected{% endif %}>Hard</option>
+    </select>
+    <input type="text" name="company" placeholder="company..." value="{{ company or '' }}" style="padding:6px 8px;background:var(--panel-2);color:var(--text);border:1px solid var(--border);border-radius:4px;" />
+    <input type="text" name="tag" placeholder="tag..." value="{{ tag or '' }}" style="padding:6px 8px;background:var(--panel-2);color:var(--text);border:1px solid var(--border);border-radius:4px;" />
+    <button class="btn btn-primary" type="submit">Search</button>
+  </div>
+</form>
+
+{% if q or difficulty or company or tag %}
+<p class="muted">{{ results|length }} result{{ '' if results|length == 1 else 's' }}</p>
+<div class="qlist">
+  {% for r in results %}
+  <a class="qlist-row" href="/section/{{ r.topic.section.slug }}/{{ r.topic.slug }}/{{ r.slug }}">
+    <span class="status-dot {{ (r.progress.status.value if r.progress else 'new') }}"></span>
+    <span class="qtitle">
+      {{ r.title }}
+      <div class="muted small">{{ r.topic.section.name }} / {{ r.topic.name }}</div>
+    </span>
+    <span class="qmeta">
+      <span class="diff diff-{{ r.difficulty.value }}">{{ r.difficulty.value }}</span>
+    </span>
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<p class="muted">Type a keyword above to search across all topics.</p>
+{% endif %}
+{% endblock %}

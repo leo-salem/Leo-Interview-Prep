@@ -1,0 +1,1386 @@
+section: system-design
+topic:
+  slug: scenarios-and-failures
+  name: System Design - Scenarios and Failures
+  description: Architecture-review and incident-investigation style system design questions. Designed to feel like a real senior+ system design round.
+  sort_order: 50
+
+questions:
+  - slug: cache-hit-rate-drop-investigation
+    title: Your cache hit rate dropped from 95% to 60% during a traffic spike. Investigate.
+    difficulty: hard
+    frequency: high
+    tags: [cache, debugging, incident, capacity]
+    companies: [stripe, datadog, uber, meta]
+    body: |
+      Your service caches DB query results in Redis. Hit rate is
+      normally 95%. During a traffic spike yesterday, hit rate
+      fell to 60% and stayed there for 20 minutes, then recovered.
+      Walk me through what could cause this and how you'd
+      investigate.
+    answer:
+      hint: A drop in HIT rate means more misses - either more keys are being asked for, or existing keys are being evicted faster.
+      brief: |
+        Hit rate falls for two structural reasons:
+        - **New keys appearing** that weren't cached yet.
+        - **Existing keys being evicted** faster than they're
+          re-populated.
+
+        Likely root causes during a traffic spike:
+
+        1. **Working-set expansion**: traffic spike includes a
+           wider variety of queries, so cache size becomes
+           insufficient. More keys -> more evictions ->
+           working set no longer fits.
+        2. **Bot or attack traffic**: scrapers issuing
+           queries for sparse / non-existent keys -> cache
+           penetration. Every request misses, fills cache with
+           one-shot entries, evicting legitimate ones.
+        3. **Cache stampede after expiry**: when a hot key
+           expires, hundreds of concurrent requests all miss
+           and recompute. Visible as a temporary dip.
+        4. **Cache node failure / partition**: one of N Redis
+           shards lost, that shard's keys now all miss until
+           rebuilt.
+        5. **Hash distribution issue**: a single shard hot,
+           gets evicted aggressively while others have free
+           memory.
+
+        Investigate:
+        - Hit rate per-shard - is the drop uniform or shard-
+          specific?
+        - Top key patterns during the drop - is there a new
+          dominant pattern (bot)?
+        - Memory usage on Redis - was it at maxmemory hitting
+          eviction?
+        - Recent Redis cluster events - any node failures /
+          slot moves?
+      deep: |
+        **Cache penetration vs stampede vs avalanche**:
+
+        - **Penetration**: queries for keys that don't exist;
+          every request goes through to backend. Fix: cache
+          negative results too, with shorter TTL.
+        - **Stampede / dogpile**: a hot key expires, many
+          concurrent requests miss. Fix: single-flight,
+          stale-while-revalidate.
+        - **Avalanche**: many keys expire at once (e.g., a
+          deploy that warmed cache then they all expire 1
+          hour later). Fix: jittered TTLs.
+
+        **Hit rate math**:
+        - 95% hit rate at 10k QPS = 500 misses/sec backend
+          load.
+        - 60% hit rate at 30k QPS (3x spike) = 12k misses/sec
+          backend load = 24x increase.
+        - Backend probably can't handle that, so the spike
+          becomes a cascading failure.
+
+        **Working set vs total addressable**:
+        - 1M total possible keys, 100k accessed often (working
+          set).
+        - Cache holds 100k entries -> 95% hit rate steady.
+        - Spike adds another 200k unique keys -> working set
+          now 300k, cache evicts older entries to fit, hit
+          rate drops.
+
+        Fix design:
+        - **Two-tier caching**: small fast L1 (in-process)
+          absorbs hot working set; L2 (Redis) holds longer
+          tail.
+        - **Pre-warming**: on cold deploy, pre-populate hot
+          keys.
+        - **Negative caching**: cache "not found" results
+          (with shorter TTL) to defend against penetration.
+        - **Adaptive TTL**: hotter keys get longer TTL.
+
+        Senior signal: you reason about WORKING SET, not just
+        "the cache is big enough" or "TTL is long enough".
+      common_mistakes: |
+        Weak answers:
+
+        - "Increase cache size" without knowing if size is the
+          bottleneck.
+        - "Increase TTL" - might worsen consistency.
+        - Not considering bot / attack traffic.
+        - Not investigating per-shard.
+        - Confusing hit rate drop with cache failure (Redis
+          down).
+      real_world_examples: |
+        Strong answer pattern:
+
+        "Hit rate falling under load usually means working
+        set grew larger than cache capacity, or new
+        non-cacheable traffic is causing penetration. I'd
+        check per-shard hit rate first - if uniform, working
+        set issue; if shard-specific, hot-shard or shard
+        failure. Then top-N requested keys during the drop -
+        if a new pattern dominates that's bot traffic. The
+        fix depends on cause: more memory for working-set
+        expansion, negative caching for penetration, jittered
+        TTLs for avalanche."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you reason about HIT RATE structurally?
+        - Do you know the three names: penetration,
+          stampede, avalanche?
+        - Do you investigate before changing things?
+      related_concepts: [cache-penetration, cache-stampede, cache-avalanche, working-set, negative-caching]
+    follow_ups:
+      - How would you tell penetration from stampede in your data?
+      - What's negative caching and when do you NOT do it?
+      - How would you size your cache for known working set?
+
+  - slug: design-cache-invalidation-for-payments
+    title: Design a cache invalidation strategy for a high-scale payment platform.
+    difficulty: hard
+    frequency: medium
+    tags: [cache, invalidation, consistency, payments]
+    companies: [stripe, square, paypal]
+    body: |
+      You're building caching for a payment platform that handles
+      millions of transactions per minute. You need fast reads
+      but cannot serve stale balance / state to users. Walk through
+      the design and tradeoffs.
+    answer:
+      hint: "There are only two famously hard problems in CS: cache invalidation and naming things. Be specific about what you cache, what you don't, and how invalidation flows."
+      brief: |
+        Approach:
+
+        1. **Don't cache mutable financial state with TTL**.
+           Account balance, in-flight transactions - cache miss
+           must hit source of truth. Caching with TTL means
+           "we accept lag", which is wrong for money.
+
+        2. **Cache reference data and read-only history**.
+           Currencies, merchant info, country codes, completed
+           transactions older than N seconds (immutable) -
+           safe to cache aggressively.
+
+        3. **For mutable state, use write-through with
+           invalidation**:
+           - Writes go to DB + invalidate cache key
+             atomically (or with eventual consistency you
+             can tolerate).
+           - Subsequent reads cache-miss and re-populate.
+
+        4. **Pub/sub invalidation for fanout**:
+           - When the write service updates balance, it
+             publishes "account X invalidated" on a
+             Kafka topic.
+           - All read services consume it and evict from
+             their L1 cache.
+
+        5. **Version-tagged caching**:
+           - Cache value includes a version (or
+             monotonically increasing logical timestamp).
+           - On read, verify version is fresh enough; if
+             not, re-fetch.
+      deep: |
+        **What CAN be cached in a payment system**:
+
+        - Currency conversion rates (TTL = update frequency,
+          minutes).
+        - Country / region rules (TTL = day).
+        - Merchant config (invalidation on change).
+        - Card BIN ranges (TTL = day).
+        - Anti-fraud rules / models (invalidation on
+          deployment).
+        - Completed transaction records older than N seconds
+          (immutable - cache forever).
+
+        **What CANNOT be cached with TTL**:
+
+        - Account balance.
+        - In-flight transaction status.
+        - Authorization holds.
+        - Limits / available credit.
+
+        For these, design alternatives:
+
+        - **Read-from-primary** with replicas for OLAP only.
+        - **Strong consistency** via the DB; latency budget
+          must accommodate.
+        - **Versioned reads**: client includes "last seen
+          version" so backend can serve cached if version
+          matches, otherwise re-fetch.
+
+        **Invalidation patterns**:
+
+        - **Write-through**: write succeeds in cache + DB
+          atomically. Reads always hit cache. Risk: cache
+          write fails, divergence.
+        - **Write-around**: write goes only to DB; cache
+          invalidated. Next read re-populates. Safer for
+          consistency.
+        - **Write-back**: write to cache, async to DB.
+          Dangerous for financial data - data loss on cache
+          failure.
+
+        **Pub/sub invalidation challenge**: in a multi-region
+        active-active deployment, invalidation messages must
+        cross regions. Cross-region latency means there's
+        always a window where one region serves stale.
+        Mitigations:
+        - Tag cached values with source region; read service
+          checks if data was written elsewhere recently.
+        - Make critical reads bypass cache entirely.
+
+        **Audit and reconciliation**: in financial systems,
+        cache is an OPTIMIZATION. Reconciliation must work
+        from the durable source-of-truth. If cache is wrong,
+        recovery must not depend on cache.
+
+        Senior signal: you explicitly DIVIDE the problem
+        into "what can be cached aggressively, what
+        cautiously, what not at all" instead of trying to
+        cache everything.
+      common_mistakes: |
+        Weak answers:
+
+        - "Cache everything with short TTL" - stale data
+          for money is unacceptable.
+        - "Write-back to DB later" - data loss risk on cache
+          failure.
+        - Ignoring cross-region invalidation lag.
+        - Not distinguishing immutable from mutable data.
+      real_world_examples: |
+        Strong answer pattern:
+
+        "I'd split by mutability. Truly mutable state -
+        balances, in-flight authorizations - doesn't get TTL
+        caching at all; reads hit the source of truth and we
+        budget latency for it. Reference data and immutable
+        history get aggressive caching. For data that changes
+        on writes, write-around with explicit invalidation
+        via Kafka, fanned out to all read replicas. In a
+        multi-region setup I'd accept that there's always an
+        invalidation lag and would route money-critical reads
+        to the primary region. Cache is an optimization;
+        reconciliation must work from durable storage."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you understand consistency requirements for
+          financial data?
+        - Do you know caching patterns by name?
+        - Do you think about multi-region complications?
+      related_concepts: [write-through, write-around, write-back, cache-invalidation, pub-sub, multi-region]
+    follow_ups:
+      - How does this differ for a social feed vs a payment system?
+      - What's "last-version-wins" caching?
+      - How would you handle cache failure (Redis down)?
+      - What if invalidation messages can be lost?
+
+  - slug: when-to-bypass-redis
+    title: When would you INTENTIONALLY bypass Redis and go to the database?
+    difficulty: medium
+    frequency: medium
+    tags: [cache, redis, design, judgment]
+    companies: [stripe, datadog, meta]
+    body: |
+      Your service caches read results in Redis. List concrete
+      scenarios where you would design code paths to BYPASS
+      Redis even though a cache exists.
+    answer:
+      hint: Strong consistency requirements, expensive cache writes, debugging, security, and operations.
+      brief: |
+        Scenarios where bypassing Redis is correct:
+
+        1. **Strong consistency required**: balance reads in
+           a payment system, votes in an election, anything
+           where stale = wrong.
+
+        2. **Cache miss is acceptable, populate doesn't help**:
+           one-shot queries (user requesting their own data
+           once) - caching is overhead, no future benefit.
+
+        3. **Debugging / verification**: admin tools, support
+           ticket investigations - "what does the DB really
+           say?" matters.
+
+        4. **Security-sensitive operations**: 2FA, password
+           verification - never cache; even a microsecond of
+           stale data is a vulnerability surface.
+
+        5. **Audit/compliance**: reports that must reflect
+           current ground truth, not approximate.
+
+        6. **Cache health check / fallback path**: code that
+           runs when Redis is unavailable. Production should
+           degrade gracefully.
+
+        7. **Write-then-read in the same request**: if you
+           just wrote and your write-invalidation has
+           propagation lag, reading from Redis might give
+           you the old value. Read from DB instead, populate
+           cache after.
+
+        8. **Negative cache control**: forcing
+           re-population for a key you know is stale.
+      deep: |
+        **Pattern 1: query-string opt-out** - support
+        `?cache=false` for admin or debugging. Forces DB
+        read, no cache population.
+
+        **Pattern 2: read-after-write** - within the same
+        request, after a write, mark the entity "cache cold"
+        and read from DB. This avoids the "lap the write"
+        consistency bug:
+
+        ```
+        write(entity, new_value)        # DB updated
+        invalidate(entity, redis)       # might lag
+        read(entity)                    # could still see old if from Redis
+        ```
+
+        Fix: read from DB, then write back to Redis to bring
+        it current.
+
+        **Pattern 3: critical-path bypass** - for high-stakes
+        operations (large transfers, fraud decisions), always
+        read from primary DB regardless of cache state. The
+        few-ms latency is worth the correctness.
+
+        **Pattern 4: graceful degradation** - when Redis is
+        unreachable, code should fall through to DB instead
+        of erroring. Implement with `try-catch` + circuit
+        breaker around Redis calls. The DB takes more load
+        during cache outage but the service stays up.
+
+        **Pattern 5: lazy invalidation correctness** - if
+        invalidation is best-effort (cache key may not be
+        evicted reliably), some reads must use the DB or
+        accept eventual consistency.
+
+        Common anti-pattern: putting EVERYTHING through
+        cache "for performance". For some workloads:
+        - Cache write cost > read cost saved.
+        - Strong consistency requirements make cache wrong.
+        - Working set is too large for any practical cache.
+
+        Senior signal: you treat the cache as an
+        optimization, not as part of correctness. The cache
+        being EMPTY should never break the system.
+      common_mistakes: |
+        Weak answers:
+
+        - "Always use the cache" - has correctness implications.
+        - "Cache is for performance, DB is for correctness" -
+          true but vague.
+        - Not knowing about read-after-write inconsistency.
+        - Treating cache failure as fatal instead of degraded.
+      real_world_examples: |
+        Strong answer pattern:
+
+        "I'd bypass for anything correctness-critical -
+        balance reads, fraud decisions, auth verification.
+        I'd also bypass for read-after-write in the same
+        request, since invalidation has propagation lag.
+        Admin tooling always reads source of truth. And the
+        code path that runs when Redis is down should
+        gracefully fall through to DB - your service should
+        survive cache failure, not depend on cache for
+        correctness."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you treat caching as optimization, not
+          correctness?
+        - Do you anticipate cache failure?
+        - Do you know read-after-write consistency issues?
+      related_concepts: [cache-consistency, read-after-write, graceful-degradation, cache-failure]
+    follow_ups:
+      - How do you fall back to DB when Redis is down without thundering herd?
+      - What's the right number of retries before falling through?
+      - How do you measure whether bypassing improved correctness?
+
+  - slug: design-a-rate-limiter-for-100k-rps
+    title: Design a rate limiter for 100k RPS across a fleet of services.
+    difficulty: hard
+    frequency: high
+    tags: [rate-limit, distributed-systems, design]
+    companies: [stripe, cloudflare, aws]
+    body: |
+      Design a rate limiter that enforces "10 requests per second
+      per API key" across a fleet of 50 backend instances handling
+      100k total RPS. Walk through algorithm choice, storage,
+      consistency, and failure handling.
+    answer:
+      hint: Token bucket or sliding window; centralized state via Redis or distributed via per-node + reconciliation. Tradeoffs everywhere.
+      brief: |
+        Algorithm options:
+        - **Fixed window**: count requests per window (e.g.,
+          per second). Simple. Burst at window boundary
+          (up to 2x rate).
+        - **Sliding window log**: store timestamps of last N
+          requests. Exact but memory-hungry.
+        - **Sliding window counter**: weighted sum of current
+          and previous window. Approximate but bounded
+          memory.
+        - **Token bucket**: tokens added at rate R, capped
+          at burst B; request consumes a token, rejected if
+          empty. Smooth.
+        - **Leaky bucket**: similar but enforces output rate
+          (good for downstream protection).
+
+        Storage:
+        - **Centralized (Redis)**: every backend asks Redis
+          "may I serve?". Exact accounting, single point of
+          failure unless you cluster.
+        - **Per-node local + reconciliation**: each node
+          enforces a SHARE of the rate (e.g., 10/sec / 50
+          nodes = 0.2/sec per node). No coordination. But
+          inaccurate when traffic isn't evenly distributed.
+        - **Hybrid**: local fast path + periodic sync to
+          Redis for accounting.
+
+        Recommended for 10/sec/key at 100k total RPS:
+        - **Token bucket** algorithm.
+        - **Redis with Lua** for atomic check-and-decrement
+          (avoid race conditions).
+        - **Caching layer**: each node caches "this key has
+          tokens" for a few ms to reduce Redis pressure.
+      deep: |
+        **Why token bucket** for this scenario:
+
+        - Allows burst up to bucket size (good UX for
+          legitimate bursty clients).
+        - Smooth long-term rate enforcement.
+        - Maps naturally to two integers (tokens, last_refill_time).
+
+        **Redis + Lua atomic check-and-decrement**:
+
+        ```lua
+        local tokens, last = redis.call('HMGET', KEYS[1],
+                                        'tokens', 'last')
+        tokens = tonumber(tokens) or BURST
+        last = tonumber(last) or now
+        local elapsed = now - last
+        tokens = math.min(BURST, tokens + elapsed * RATE)
+        if tokens >= 1 then
+          tokens = tokens - 1
+          redis.call('HMSET', KEYS[1], 'tokens', tokens,
+                     'last', now)
+          return 1
+        else
+          return 0
+        end
+        ```
+
+        One Redis round-trip per request. With pipelining and
+        a dedicated rate-limit Redis cluster, can handle
+        100k RPS easily.
+
+        **Failure handling**:
+
+        - **Redis down**: fall back to per-node local limit.
+          Briefly less accurate but service stays up. Don't
+          let "we can't enforce limits" mean "we reject
+          everything".
+        - **Redis slow**: budget for the Redis call (a few
+          ms); if exceeded, allow the request and log.
+        - **Hot key**: a single API key getting all the
+          traffic. Use Redis cluster with consistent hashing;
+          worst case one shard takes the heat.
+
+        **Multi-region design**:
+
+        - Per-region rate limiters with summarization.
+        - "Global" limits enforced approximately - each
+          region gets a share, periodic rebalancing.
+        - For strict global limits, accept higher latency
+          and have a single centralized limiter.
+
+        **Trade-offs to articulate**:
+
+        - **Accuracy vs latency**: centralized = accurate
+          but slow; distributed = fast but loose.
+        - **Burst tolerance**: legitimate vs abusive bursts
+          look the same to a counter.
+        - **Cost**: every request through Redis costs cycles
+          and bandwidth; cache locally to amortize.
+
+        Senior signal: you talk about the FAILURE MODE first
+        (what if Redis is slow?) and DESIGN around it. Most
+        candidates assume Redis is always fast and accurate.
+      common_mistakes: |
+        Weak answers:
+
+        - "Use Redis INCR" without thinking about race
+          conditions or atomic-decrement.
+        - Not discussing failure modes (Redis down).
+        - Picking sliding-window-log without acknowledging
+          memory cost.
+        - Not knowing the difference between token bucket
+          and leaky bucket.
+      real_world_examples: |
+        Strong answer pattern:
+
+        "Token bucket in Redis with a Lua script for atomic
+        check-and-decrement. One round-trip per request,
+        which Redis cluster can sustain at 100k RPS. Most
+        important design question is failure - if Redis is
+        slow, I'd budget a few ms and fall through to
+        permit; if Redis is down, fall back to per-node
+        share enforcement, sacrificing accuracy for
+        availability. For hot keys, consistent-hashed
+        cluster so a single key only hits one shard."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you know algorithms by name and tradeoffs?
+        - Do you design for failure first?
+        - Do you understand why atomic operations matter?
+      related_concepts: [token-bucket, leaky-bucket, sliding-window, redis-lua, distributed-counter]
+    follow_ups:
+      - How would you handle a single API key with 1M RPS abuse?
+      - What's the difference between token bucket and leaky bucket in user-visible behavior?
+      - How would you let "premium" users have higher limits dynamically?
+
+  - slug: design-feed-generation
+    title: Design Twitter/Facebook-style feed generation. Walk through fanout-on-write vs fanout-on-read.
+    difficulty: hard
+    frequency: high
+    tags: [feed, fanout, scaling, design]
+    companies: [meta, twitter, linkedin]
+    body: |
+      Users follow other users and see a chronological/ranked
+      feed of recent posts. Walk through the fanout-on-write vs
+      fanout-on-read approaches, when each is appropriate, and
+      what a hybrid looks like.
+    answer:
+      hint: Fanout-on-write = "push" model. Fanout-on-read = "pull". Each scales differently with the distribution of followers per user.
+      brief: |
+        **Fanout-on-write (push)**:
+        - When user posts, write a copy of the post to every
+          follower's "feed" inbox.
+        - Reads are cheap: just read the inbox.
+        - Writes are expensive: 1 post -> N writes where N =
+          followers.
+        - Fails for celebrities (1 post -> millions of
+          writes).
+
+        **Fanout-on-read (pull)**:
+        - When user posts, just write to their own outbox.
+        - On read, query the outboxes of everyone the
+          reader follows and merge.
+        - Writes are cheap.
+        - Reads are expensive: query N outboxes per feed
+          load.
+        - Fails for users following thousands (read latency
+          explodes).
+
+        **Hybrid (the production answer)**:
+        - Fanout-on-write for normal users (post -> small
+          number of inboxes).
+        - Fanout-on-read for celebrity posts (don't fanout;
+          followers pull celebrity outbox at read time and
+          merge with their inbox).
+        - Define "celebrity" threshold dynamically (e.g.,
+          >1M followers).
+
+        Storage:
+        - Inbox: Redis or DynamoDB per user, capped to most
+          recent N entries.
+        - Outbox: per-user partition of a write-optimized
+          store.
+      deep: |
+        **Why pure fanout-on-write fails**:
+
+        - Justin Bieber has ~100M followers. One tweet =
+          100M inbox writes. Many seconds of fanout, lots
+          of write amplification.
+        - Most of those followers won't even open the app
+          today - wasted writes.
+
+        **Why pure fanout-on-read fails**:
+
+        - User following 5000 accounts. Each feed load
+          queries 5000 outboxes, merges, ranks. Latency too
+          high.
+
+        **The hybrid in practice**:
+
+        On read:
+        ```
+        inbox = read_user_inbox(reader_id, limit=200)
+        celebrity_outboxes = for each celebrity reader follows:
+                               read_outbox(celeb_id, limit=50)
+        feed = merge_sorted(inbox + celebrity_outboxes)
+        rank(feed)
+        ```
+
+        On write by a normal user: fanout to all followers'
+        inboxes (small number).
+        On write by a celebrity: do NOT fanout. Followers
+        pull at read time.
+
+        **Read amplification math**:
+        - User follows 1000 normal + 50 celebrities.
+        - Read = 1 inbox query + 50 celebrity outbox queries.
+          51 reads per feed load.
+        - vs. pure pull = 1050 reads. Much better.
+
+        **Ranking layer** (separate concern):
+        - After producing the candidate set, score each post
+          (recency, engagement, affinity).
+        - May involve ML models, more service hops.
+        - Cache rankings per user for a few minutes.
+
+        **Multi-region considerations**:
+        - Inbox should be in user's region.
+        - Cross-region fanout adds latency but is acceptable
+          for write path.
+
+        Senior signal: you talk about the celebrity problem
+        BEFORE the interviewer asks, and you describe how
+        you'd detect celebrities dynamically.
+
+        Real-world: Twitter built fanout-on-write originally,
+        hit celebrity problem, evolved to hybrid. Their
+        rendition is called "fanout service" and the
+        celebrity-detection logic is called the "Vincent"
+        algorithm internally.
+      common_mistakes: |
+        Weak answers:
+
+        - "Just fanout on write" - falls apart for
+          celebrities.
+        - "Just query on read" - falls apart for users with
+          many follows.
+        - Forgetting ranking is a separate layer from
+          generation.
+        - Not capping inbox size, leading to unbounded growth.
+      real_world_examples: |
+        Strong answer pattern:
+
+        "Push model fans out posts to follower inboxes at
+        write time - cheap reads, expensive writes; falls
+        over for celebrities. Pull model queries followee
+        outboxes at read time - cheap writes, expensive
+        reads; falls over for users following many people.
+        The production answer is hybrid: push for normal
+        accounts, pull for celebrities. We'd define a
+        celebrity threshold (~1M followers) and detect
+        dynamically. Each read becomes 'read your inbox +
+        pull from celebrities you follow + merge'.
+        Separately, ranking happens after candidate
+        generation."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you know push vs pull and their failure modes?
+        - Do you spot the celebrity problem unprompted?
+        - Do you separate generation from ranking?
+      related_concepts: [fanout, push-vs-pull, celebrity-problem, inbox-outbox, feed-ranking]
+    follow_ups:
+      - How would you detect celebrities dynamically?
+      - What happens if a celebrity's outbox is unavailable at read time?
+      - How would you handle ranking separately?
+      - What's the inbox eviction policy?
+
+  - slug: design-for-eventual-consistency
+    title: A product manager wants "real-time" updates across regions. You have eventual consistency. How do you have this conversation?
+    difficulty: medium
+    frequency: high
+    tags: [consistency, multi-region, communication, product]
+    companies: [stripe, datadog, atlassian]
+    body: |
+      Your global multi-region service is eventually consistent.
+      A PM wants users in different regions to see each other's
+      changes "instantly". How do you have this conversation -
+      what do you ask, what do you propose, what do you push
+      back on?
+    answer:
+      hint: Don't say "no". Quantify the actual lag, ask what UX the user perceives, and offer choices.
+      brief: |
+        Questions to ask:
+        1. **What's the user-visible scenario?** Who needs to
+           see what change, when?
+        2. **How "real-time" is acceptable?** Sub-second?
+           Few-second? Five-second? Each has a different
+           cost.
+        3. **Which fields?** Often only a few critical fields
+           need it (notification count, presence) - not all
+           state.
+        4. **Is this a hard requirement or a perception
+           thing?** Many "real-time" needs are met by
+           optimistic UI without actually being real-time.
+
+        Options to propose, in increasing cost:
+
+        - **Optimistic UI**: show the change locally
+          instantly. Sync in background. Looks real-time;
+          isn't. Reconcile on conflict. (Often the right
+          answer.)
+        - **Region-pinning**: user's session stays in their
+          region; they see their own changes immediately,
+          other-region changes have lag.
+        - **Server-Sent Events / WebSocket**: push changes
+          over an open channel. Adds infrastructure.
+        - **Synchronous cross-region replication**: strong
+          consistency, but every write pays cross-region
+          latency (often 100+ms). Often unacceptable for
+          UX.
+        - **Single-master with regional read replicas**:
+          writes go to one region, reads everywhere. Read
+          lag visible cross-region.
+
+        What to push back on: "instant globally" usually
+        means 200+ms latency on every write because of CAP.
+        Most users don't actually need this.
+      deep: |
+        **The CAP / PACELC frame**:
+
+        - CAP: under partition, you choose Consistency or
+          Availability.
+        - PACELC: even when there's no partition, you choose
+          Latency or Consistency.
+
+        Strong cross-region consistency means every write
+        round-trips between regions before acknowledging.
+        US East -> EU West is ~80ms RTT. Every write becomes
+        100+ms. That's noticeable to users.
+
+        **What "real-time" actually means in product
+        contexts**:
+
+        - "Within 1 second" - achievable with pub/sub
+          fanout.
+        - "Within a few seconds" - achievable with periodic
+          polling.
+        - "Within an unspecified short time, with reasonable
+          UX" - this is the usual ask, met by optimistic UI.
+
+        **Optimistic UI pattern**:
+
+        ```
+        user clicks "like"
+          -> UI shows liked instantly (local state)
+          -> send POST to backend
+          -> backend acks
+          -> if conflict / failure, UI reconciles
+        ```
+
+        The user perceives instant. Other users see the
+        change within whatever your replication lag is.
+        Best UX-to-engineering-cost ratio.
+
+        **When you actually need synchronous global
+        consistency**:
+
+        - Banking: account balance must be globally
+          consistent before transfer succeeds.
+        - Inventory: don't double-sell the last item.
+        - Auth tokens: revocation should propagate.
+
+        For these, accept the latency cost AND design the
+        UX to mask it (loading spinner, "processing...").
+
+        **Negotiation framing**:
+
+        Don't say "no". Say "here are three options at
+        different cost/latency points - which UX matters
+        most?". PMs respond to choices, not refusals.
+
+        Senior signal: you treat this as a product
+        conversation, not a technical "we can't". You quantify
+        the cost of each option.
+      common_mistakes: |
+        Weak answers:
+
+        - "Just say we can't" - PM goes around you to
+          another engineer who says yes.
+        - "Yes we can" without understanding the cost.
+        - Implementing synchronous replication without
+          measuring UX impact.
+        - Not knowing CAP / PACELC by name.
+      real_world_examples: |
+        Strong answer pattern:
+
+        "Before debating implementation I'd ask what UX
+        matters - which fields, what 'real-time' means in
+        their head, who needs to see what. Most 'real-time'
+        asks are met by optimistic UI: show the change
+        locally, sync in background, reconcile on conflict.
+        It LOOKS real-time without actually being so. True
+        synchronous global consistency costs cross-region
+        RTT on every write - 100+ms - which is usually a
+        bigger UX problem than the lag itself. I'd present
+        three options at different cost/latency points and
+        let product choose."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Can you talk to non-engineers about tradeoffs?
+        - Do you know CAP / PACELC?
+        - Do you reach for optimistic UI before synchronous
+          replication?
+      related_concepts: [cap-theorem, pacelc, optimistic-ui, eventual-consistency, cross-region]
+    follow_ups:
+      - When does optimistic UI fail catastrophically?
+      - How would you design conflict resolution for cross-region writes?
+      - What's the difference between strong and bounded staleness consistency?
+
+  - slug: scaling-bottleneck-investigation
+    title: Your service scales linearly to 10k RPS, then plateaus. What are likely bottlenecks?
+    difficulty: hard
+    frequency: medium
+    tags: [scaling, bottleneck, debugging, architecture-review]
+    companies: [stripe, datadog, uber]
+    body: |
+      Your stateless service handles requests well up to 10k
+      RPS. Adding more pods stops helping at that point - latency
+      climbs and total throughput plateaus. Walk through what
+      could be the bottleneck and how you'd investigate.
+    answer:
+      hint: Stateless services usually plateau at some SHARED RESOURCE - database, cache, downstream service, or network.
+      brief: |
+        Plateau means a SHARED resource is saturated, not your
+        compute. Candidates:
+
+        1. **Database connection pool / DB capacity** - most
+           common. 100 DB connections / 50 pods = 2 each;
+           more pods just queue.
+        2. **Downstream service capacity** - any external
+           dependency is shared. If it caps at 10k RPS,
+           you can't exceed.
+        3. **Cache layer** - Redis cluster saturated CPU or
+           network on a single shard.
+        4. **Network bandwidth** - either egress from your
+          fleet or to a single downstream.
+        5. **Authorization / auth service** - often a shared
+           single point of dependency.
+        6. **DNS / service discovery** - rate-limited or
+           unreliable at high QPS.
+        7. **Cloud provider quotas** - request quotas on
+           AWS APIs you call.
+        8. **Single-thread bottleneck** in your code (lock
+           contention) - looks like compute saturation per
+           pod but caps total throughput.
+
+        Investigate:
+        - Per-pod resource usage - CPU/memory/network
+          should plateau too if it's truly per-pod
+          bottleneck.
+        - DB metrics during the plateau - active connections,
+          query latency.
+        - Downstream service latency during plateau.
+        - Distributed traces showing where time goes at
+          10k RPS vs. 5k RPS.
+      deep: |
+        **Investigation methodology**:
+
+        At 5k RPS (working) vs. 10k RPS (plateaued), what's
+        different in:
+        - Per-request latency breakdown (trace).
+        - DB query time.
+        - Connection wait time.
+        - Downstream service P99.
+
+        The component whose latency CHANGES most between the
+        two load levels is the bottleneck.
+
+        **Little's Law for capacity planning**:
+
+        `concurrency = throughput * latency`
+
+        - DB has 100 connections, each query takes 10ms.
+          DB capacity = 100 / 0.010 = 10,000 QPS.
+        - Past that, requests queue on connection acquire.
+        - The 10k plateau matches a DB connection ceiling
+          perfectly.
+
+        **Common architectural fixes**:
+
+        1. **Add cache layer** in front of the DB to absorb
+           reads.
+        2. **Read replicas** for read scaling.
+        3. **Connection pooling middleware** (PgBouncer)
+           to multiplex more connections.
+        4. **Sharding** to add DB capacity for both reads
+           and writes.
+        5. **Async / eventual** patterns to remove DB from
+           the hot path.
+
+        **Per-pod-only fixes (won't help cross-pod plateau)**:
+        - Adding pods (won't help if the shared resource
+          is the bottleneck).
+        - Per-pod tuning (heap, GC) - already saturated
+          at the pod level too.
+
+        **Bottleneck identification heuristics**:
+        - DB CPU >70% during plateau -> DB-bound.
+        - DB connection wait time growing -> pool-bound.
+        - Downstream service latency growing -> downstream-
+          bound.
+        - Network egress at NIC limit -> bandwidth-bound.
+        - All cluster nodes at low CPU during plateau -> NOT
+          compute, definitely a shared resource.
+
+        Senior signal: you reason about the SHAPE of the
+        scaling curve. Linear scaling means per-request
+        cost is fixed; plateau means a shared cost. The
+        moment of plateau tells you the resource limit.
+      common_mistakes: |
+        Weak answers:
+
+        - "Add more pods" - won't help if the bottleneck is
+          downstream.
+        - "Scale the database" without confirming it's the
+          bottleneck.
+        - Not knowing Little's Law applies to capacity
+          planning.
+        - Profiling one pod without looking at shared resources.
+      real_world_examples: |
+        Strong answer pattern:
+
+        "Plateau under load means a SHARED resource is
+        saturated. I'd diff per-component latency at 5k vs
+        10k RPS - whichever component's latency grew most
+        is the bottleneck. By Little's Law, a 100-connection
+        DB serving 10ms queries caps at 10k QPS exactly, so
+        that's my first hypothesis. If confirmed, the fix
+        isn't 'more pods'; it's PgBouncer to multiplex, or
+        read replicas, or caching to remove the DB from the
+        hot path. If the DB isn't the bottleneck, look at
+        downstream services and network."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you reason about scaling curves?
+        - Do you know Little's Law?
+        - Do you investigate shared resources before scaling
+          stateless components?
+      related_concepts: [little-law, scaling-bottleneck, db-connection-pool, read-replicas, pgbouncer, sharding]
+    follow_ups:
+      - How would you confirm the DB is the bottleneck quickly?
+      - When does adding read replicas NOT help?
+      - What's the difference between scaling up and scaling out for DBs?
+
+  - slug: design-idempotent-api
+    title: Design an API endpoint that's safe to retry. What does "safe to retry" actually require?
+    difficulty: medium
+    frequency: high
+    tags: [api-design, idempotency, distributed-systems]
+    companies: [stripe, square, aws]
+    body: |
+      Walk through what "safe to retry" means for an API,
+      what the client and server each need to do, and where
+      naive implementations break.
+    answer:
+      hint: "Idempotency = same request, same effect, regardless of how many times sent. The hard part is the SAME EFFECT."
+      brief: |
+        Requirements:
+
+        1. **Idempotency key** from client - unique per
+           logical operation (often a UUID). Client retries
+           with the same key.
+        2. **Server records the key + result atomically with
+           the side effect**. On retry, server returns the
+           recorded result without re-executing.
+        3. **Key TTL** - keep records long enough that
+           legitimate retries hit them (24h+).
+        4. **Request validation** - reject "same key,
+           different request body" as a client bug.
+        5. **Server idempotency propagates downstream** -
+           if your operation calls other services, pass the
+           idempotency key (or derived keys) to them too.
+
+        What "safe to retry" requires:
+
+        - **HTTP method semantics**: GET/PUT/DELETE
+          inherently idempotent (by spec). POST not, but
+          can be made so with idempotency keys.
+        - **Side-effect atomicity**: if your operation
+          writes to two systems, both must commit or neither.
+          Outbox pattern, two-phase commit, sagas.
+        - **Retry budget on client**: exponential backoff +
+          jitter, max attempts, give up gracefully.
+      deep: |
+        **Idempotency at different layers**:
+
+        - **HTTP layer**: GET, PUT, DELETE idempotent by
+          spec. POST not, but accepts `Idempotency-Key`
+          header (Stripe convention).
+        - **App layer**: idempotency records in DB with
+          unique constraint on the key.
+        - **Storage layer**: writes are idempotent only if
+          the storage supports "if-not-exists" semantics
+          or CAS.
+
+        **Correct request flow**:
+
+        ```
+        client: POST /charge with Idempotency-Key: abc123
+
+        server:
+          BEGIN TX
+            INSERT INTO idempotency_records (key, status)
+              VALUES ('abc123', 'pending')
+              -- UNIQUE constraint on key
+              -- ON CONFLICT: examine existing row
+            IF existing row.status == 'succeeded':
+              return existing row.response
+            IF existing row.status == 'pending':
+              return 409 Conflict (or wait briefly)
+            IF existing row.status == 'failed':
+              return existing row.error (or policy-based)
+          COMMIT
+          do work, update record with result
+          return result
+        ```
+
+        **The "side effect before record" trap**:
+
+        Wrong:
+        ```
+        if not seen(key): charge_card(); record(key, charged)
+        ```
+        Race: two concurrent requests both pass `not seen`,
+        both charge. Double charge.
+
+        Right:
+        ```
+        insert record(key, pending)  -- UNIQUE constraint
+        try: charge_card(idempotency_key=key)
+        update record(succeeded)
+        ```
+
+        **What's hard about "same effect"**:
+
+        - If your operation is "send an email", a retry sends
+          another email unless you dedup at the email service.
+        - If your operation publishes a Kafka event, a retry
+          publishes again unless you use a transactional outbox.
+        - If your operation calls 5 external services, each
+          must be made idempotent OR you need compensating
+          actions (saga) on partial failure.
+
+        **Outbox pattern** for "DB write + publish event":
+
+        ```
+        BEGIN TX
+          insert business_data
+          insert outbox_table (event_to_publish)
+        COMMIT
+        -- separate process polls outbox and publishes to Kafka
+        -- includes idempotency key for downstream
+        ```
+
+        Both the DB write and the event are atomic via the
+        single transaction. The publisher is idempotent (won't
+        publish the same outbox row twice).
+
+        Senior signal: you explicitly call out that "same
+        effect" is the hard part - distributed side effects
+        across multiple services are where idempotency breaks.
+      common_mistakes: |
+        Weak answers:
+
+        - "Just check if it's already done" without locking -
+          race condition.
+        - Storing only "key seen", not the response - retries
+          re-execute.
+        - Not propagating the idempotency key to downstream
+          services.
+        - Treating only the DB write as idempotent, ignoring
+          side effects like emails and events.
+      real_world_examples: |
+        Strong answer pattern:
+
+        "Client sends a unique Idempotency-Key per logical
+        operation, server stores it with the result
+        atomically with the side effect. On retry, server
+        returns the stored result without re-executing.
+        The trap is that 'side effect' might span multiple
+        systems - your DB write, your Kafka event, your
+        downstream API call. Each needs idempotency too;
+        the cleanest pattern is the transactional outbox
+        for DB+event, and passing idempotency keys downstream
+        for service calls. Stripe's whole API works this
+        way - their docs are a good reference."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you understand idempotency end-to-end?
+        - Do you know the outbox pattern?
+        - Do you propagate idempotency through service
+          boundaries?
+      related_concepts: [idempotency, outbox-pattern, saga, exactly-once, http-semantics]
+    follow_ups:
+      - How does this differ for HTTP PUT vs POST?
+      - What's the outbox pattern and what does it solve?
+      - How long should idempotency records live?
+
+  - slug: design-an-incident-response-runbook
+    title: Walk through what should be in an incident response runbook for a critical service.
+    difficulty: medium
+    frequency: medium
+    tags: [incident, runbook, observability, production]
+    companies: [datadog, stripe, amazon]
+    body: |
+      Your team owns a critical service. A new on-call engineer
+      should be able to handle a P1 alert at 3am without paging
+      you. What goes in the runbook?
+    answer:
+      hint: Symptoms -> diagnose -> mitigate -> escalate. Specific commands, dashboards, contacts.
+      brief: |
+        Runbook sections:
+
+        1. **Alert -> meaning**: for each alert, what user
+           impact, what's likely happening.
+        2. **Quick diagnostic checklist** (5 min): "Check
+           dashboard X for Y. If Z, go to section A. If W,
+           go to section B."
+        3. **Known mitigation steps** for each common cause:
+           - Specific commands to run.
+           - Where to find logs and what to grep for.
+           - Rollback procedure (when, how).
+           - Restart procedure (when, how, blast radius).
+           - Failover (manual or automatic).
+        4. **Escalation paths**: who to page after N
+           minutes if not resolved, with phone numbers.
+        5. **Customer comms**: what to post on status page,
+           who owns it.
+        6. **Postmortem requirements**: what to capture for
+           the post-incident review.
+
+        Specific things every runbook should have:
+        - Link to relevant dashboards (with the right
+          time range pre-set).
+        - Last 5 incidents and how they were resolved.
+        - Service dependency map.
+        - On-call rotation contact info.
+      deep: |
+        **What separates a good runbook from a bad one**:
+
+        Bad: "Check Datadog for errors." (Which dashboard?
+        Which metric? What threshold?)
+
+        Good: "Open https://datadog/dashboard/abc123 with
+        time range = last 1 hour. If P99 > 200ms AND error
+        rate > 1%, this is the standard 'downstream slow'
+        scenario - go to Section 4."
+
+        Bad: "Restart the service if needed."
+
+        Good: "Restart procedure: `kubectl rollout restart
+        deploy/api-service`. This causes ~30 seconds of
+        elevated 5xx during pod cycling. Only do this if
+        confident the issue is JVM-state-related (heap
+        exhaustion, thread pool wedged). Otherwise it just
+        delays diagnosis."
+
+        Bad: "Page the team lead."
+
+        Good: "After 15 minutes without progress, page
+        @on-call-lead-2 (Sarah Smith, +1-555-...). After 30
+        minutes, also page Engineering Manager (Bob, +1-
+        555-...)."
+
+        **The 'last 5 incidents' section is gold**: 80% of
+        new incidents look like a previous one. New on-call
+        can read the past postmortems and recognize the
+        pattern immediately.
+
+        **Test the runbook with game days**: senior engineer
+        introduces a contrived failure (kill a pod, blackhole
+        a downstream); on-call must respond using only the
+        runbook. Update runbook with gaps discovered.
+
+        **Living document**: runbook should be updated within
+        24h of every incident. If the on-call needed
+        information not in the runbook, that's a runbook bug.
+
+        **Common anti-patterns**:
+        - "I'll figure it out from the dashboards" - the
+          dashboards alone aren't enough at 3am.
+        - One giant document instead of section-per-alert.
+        - Out-of-date contact info.
+        - Pseudo-procedures that don't actually work.
+
+        Senior signal: you've actually been on-call and
+        know what happens when you're paged for something
+        you don't recognize at 3am. You write runbooks for
+        your future tired self.
+      common_mistakes: |
+        Weak answers:
+
+        - Vague advice ("check the logs").
+        - No specific commands.
+        - No escalation timing.
+        - Forgetting customer communication.
+        - Treating runbooks as one-time deliverables, not
+          living documents.
+      real_world_examples: |
+        Strong answer pattern:
+
+        "The runbook is for tired engineers at 3am. Each
+        alert maps to a SPECIFIC dashboard with pre-set
+        filters, then a checklist of likely causes with
+        concrete commands to run, then known mitigations
+        (including when NOT to restart, since that destroys
+        diagnostic state), then escalation paths with phone
+        numbers. The most valuable section is 'last 5
+        incidents and how they were resolved' - 80% of new
+        incidents look like a past one. We test the runbook
+        with periodic game days: senior engineer introduces
+        a contrived failure and the on-call has to respond
+        using only the runbook. Gaps become runbook
+        updates."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Have you actually been on-call?
+        - Do you build runbooks for your future self?
+        - Do you treat them as living documents?
+      related_concepts: [incident-response, runbook, on-call, game-day, postmortem]
+    follow_ups:
+      - How do you keep runbooks fresh?
+      - What's a "game day" and how does it test runbooks?
+      - What goes in a customer-facing status page update?
+
+  - slug: capacity-planning-for-launch
+    title: A new feature will 5x your service's traffic on launch day. How do you prepare?
+    difficulty: medium
+    frequency: medium
+    tags: [capacity-planning, launch, scaling]
+    companies: [stripe, datadog, meta]
+    body: |
+      Marketing is launching a campaign expected to 5x your
+      service's RPS for the launch week. How do you prepare in
+      the 2 weeks before?
+    answer:
+      hint: Test FIRST, then scale based on results. Don't just "add 5x capacity" blindly.
+      brief: |
+        2-week prep checklist:
+
+        1. **Load test at 5x current peak**. Find what
+           breaks first. Don't assume.
+        2. **Pre-scale based on test results** - not based
+           on traffic projection alone. The first bottleneck
+           usually isn't the obvious one.
+        3. **Review downstream dependencies** - they have
+           capacity limits too. Coordinate with their
+           owners.
+        4. **Confirm rate limits / quotas** - cloud provider
+           APIs, third-party services. Request increases
+           before launch.
+        5. **Review database / cache capacity** - usually
+           the first bottleneck. Pre-scale or add read
+           replicas.
+        6. **Test failure modes** - what happens at 6x? 10x?
+           Load shedding behavior.
+        7. **Increase observability** - more granular
+           metrics, lower alert thresholds during launch
+           window.
+        8. **Game day** - simulated incident at 5x with the
+           on-call rotation. Update runbooks.
+        9. **Comms plan** - what's the rollback if launch
+           goes badly? Who owns the call?
+        10. **Pre-launch checklist sign-off** by all
+            dependency owners.
+      deep: |
+        **Why load testing FIRST**:
+
+        Traffic projections are guesses. Bottlenecks are
+        often counterintuitive - the "obvious" scaling
+        concern might be fine while a forgotten component
+        (auth service, DNS, a rate-limited downstream)
+        becomes the choke point.
+
+        Load test methodology:
+        - Start at 2x current peak, ramp to 6x.
+        - Use traffic that mirrors real distribution -
+          replaying captured prod traffic is gold.
+        - Measure each component's behavior, not just
+          end-to-end latency.
+        - Find the FIRST thing to break; fix it; retest.
+
+        **What downstream coordination looks like**:
+
+        - List every external dependency.
+        - Email each owner: "we expect to 5x our calls to
+          you between dates X and Y. Are you prepared?
+          What's your peak capacity?"
+        - Get explicit confirmation before launch.
+
+        **Cloud quotas often forgotten**:
+        - AWS API rate limits (DescribeInstances, etc.).
+        - Database connection limits.
+        - Outbound network bandwidth quotas.
+        - S3 PUT rate per partition.
+        - Per-region resource quotas (EC2 instances, EBS,
+          etc.).
+
+        File quota increase requests 2 weeks before -
+        AWS support sometimes takes a week.
+
+        **Observability ramp-up**:
+        - Add 1-minute granularity metrics where you usually
+          have 5-minute.
+        - Lower alert thresholds (so anomalies fire earlier).
+        - Pre-build dashboards specifically for launch:
+          launch traffic vs. baseline.
+        - Have monitors WATCHING the launch in real-time
+          with engineers ready.
+
+        **Failure mode planning**:
+
+        What happens at 10x? Some options to design in:
+        - Graceful degradation: feature flag to disable
+          new feature without rollback.
+        - Load shedding: reject some traffic at the edge
+          to protect the rest.
+        - Geographic rollout: launch to one region first,
+          observe, expand.
+        - Percentage rollout: 1% of users first.
+
+        **The launch checklist sign-off**:
+
+        Before launch, a senior engineer reviews:
+        - Load test results.
+        - Pre-scaled capacity.
+        - Downstream confirmations.
+        - Quota confirmations.
+        - Runbook updates.
+        - Rollback plan.
+
+        Cancels launch if anything is missing. This is the
+        most important meeting; it prevents launches that
+        cause outages.
+
+        Senior signal: you talk about INVESTIGATION
+        (load testing) before SCALING (adding capacity).
+        Capacity without measurement is over-provisioning
+        or under-provisioning.
+      common_mistakes: |
+        Weak answers:
+
+        - "Just auto-scale" - auto-scaling has reaction
+          time; spike traffic might exceed it.
+        - "Add 5x pods" - won't help if the bottleneck is
+          DB or downstream.
+        - Not coordinating with downstream owners.
+        - Skipping the game day.
+        - No rollback plan.
+      real_world_examples: |
+        Strong answer pattern:
+
+        "Load test FIRST at the target volume - traffic
+        projections are guesses and bottlenecks are
+        rarely where you think. Pre-scale based on what the
+        test reveals. Coordinate with every downstream
+        owner - they have capacity limits too. File any
+        cloud quota requests two weeks ahead because they
+        sometimes take a week. Run a game day with the
+        on-call rotation. And design failure paths: a
+        feature flag to disable the new feature, percentage
+        rollout, geographic staging. Most botched launches
+        I've seen weren't from missing capacity - they were
+        from missing rollback plans or forgotten quotas."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you reach for load testing first?
+        - Do you think about downstream and quota
+          dependencies?
+        - Do you plan for failure modes, not just success?
+      related_concepts: [load-testing, capacity-planning, game-day, feature-flag, graceful-degradation]
+    follow_ups:
+      - How would you replay production traffic for a load test safely?
+      - What's the right rollback granularity (revert deploy vs feature flag)?
+      - How would you handle a launch that exceeds even your worst-case?

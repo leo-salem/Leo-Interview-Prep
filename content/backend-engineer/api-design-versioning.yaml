@@ -1,0 +1,369 @@
+section: backend-engineer
+topic:
+  slug: api-design-versioning
+  name: API Design and Versioning
+  description: Versioning strategies, breaking changes, pagination, error schemas, HATEOAS, additive change discipline.
+  sort_order: 50
+
+resources:
+  - title: "Microsoft / Azure REST API Guidelines"
+    url: https://github.com/microsoft/api-guidelines
+    description: Microsoft's public REST/Azure API design guidelines covering versioning, pagination, error model, and change management.
+  - title: "Stripe API - Versioning"
+    url: https://docs.stripe.com/api/versioning
+    description: Stripe's documented approach to API versions, monthly vs major releases, SDK pinning, and webhook version selection.
+  - title: "Stripe API - Pagination"
+    url: https://docs.stripe.com/api/pagination
+    description: Stripe's cursor pagination model with starting_after / ending_before / limit / has_more.
+  - title: "Stripe API - Error Handling"
+    url: https://docs.stripe.com/error-handling
+    description: Stripe's structured error model (type, code, message, param, request_id, doc_url) and recommended retry behavior.
+  - title: "HATEOAS - Wikipedia"
+    url: https://en.wikipedia.org/wiki/HATEOAS
+    description: Hypermedia as the Engine of Application State - definition and example.
+
+questions:
+  - slug: url-vs-header-versioning
+    title: "URL path versioning vs header/query versioning: how do you choose?"
+    difficulty: medium
+    frequency: high
+    tags: [versioning, rest, api-design]
+    source_repo: microsoft/api-guidelines
+    source_url: https://github.com/microsoft/api-guidelines
+    source_section: "API Versioning Strategy"
+    body: |
+      You're designing a new public API and the team is split between
+      `/v2/users` (path versioning) and `Accept: application/vnd.myapi.v2+json`
+      (header versioning) or `?api-version=2024-03-15` (query versioning).
+      Which one do you pick, and why?
+    answer:
+      hint: All three "work" - pick the one that matches who your callers are.
+      brief: |
+        URL path versioning (`/v1/...`, `/v2/...`) is the most visible
+        and easiest to route, test, and document. cURL-friendly, cache
+        keys are obvious, and you can run two major versions side-by-side
+        behind the same gateway. Most public, third-party-facing APIs use
+        this because it's the least surprising for new integrators.
+
+        Header versioning (custom `Accept` media type) keeps URLs stable
+        and is more "RESTful" in the academic sense - the same resource
+        URI returns different representations. The cost is operational:
+        people testing with browsers, curl one-liners, or simple HTTP
+        clients keep forgetting the header.
+
+        Query versioning (`?api-version=2024-03-15`) is what the Azure
+        REST API Guidelines recommend, with date-based versions. It keeps
+        the URI stable, is easy to specify per call, and lets you reject
+        unversioned requests with a clear 400 error code such as
+        `MissingApiVersionParameter`.
+      common_mistakes: |
+        - Picking the prettiest scheme without thinking about who calls
+          the API - internal microservices, third-party SDKs, and browser
+          apps have very different needs.
+        - Mixing styles (path for some, header for others) so callers
+          have to remember which is which.
+      tradeoffs: |
+        Path versioning is operationally simplest but most disruptive
+        when you bump versions. Header/query versioning preserves URIs
+        but adds a class of "I forgot the header" support tickets.
+      related_concepts: [content-negotiation, sunset-header, deprecation-policy]
+    follow_ups:
+      - How do you communicate deprecation to clients still on the old version?
+      - What does Azure's "extensible enum" pattern buy you versioning-wise?
+
+  - slug: breaking-vs-non-breaking
+    title: What counts as a breaking change in a JSON API?
+    difficulty: medium
+    frequency: high
+    tags: [versioning, breaking-changes, contracts]
+    source_repo: microsoft/api-guidelines
+    source_url: https://github.com/microsoft/api-guidelines
+    source_section: "Breaking vs. Non-Breaking Changes"
+    body: |
+      Your team wants to "just add" a few things to an existing endpoint
+      next sprint. Walk through which changes are safe and which silently
+      break existing clients.
+    answer:
+      hint: Removing or tightening = breaking. Adding optional = safe.
+      brief: |
+        Per the Azure API Guidelines, the customer's workload must never
+        break due to a service change - existing clients must be able to
+        keep working without code changes.
+
+        Non-breaking (safe) changes include adding new optional response
+        fields, adding new endpoints, adding new optional query
+        parameters, and adding new values to enums **only if** the enum
+        was declared extensible from day one (Azure uses
+        `modelAsString: true` for this).
+
+        Breaking changes include removing a field, renaming a field,
+        making an optional field required, changing a field's type,
+        tightening validation, removing or renaming an endpoint, removing
+        an enum value, and changing error codes. Error codes specifically
+        are part of the contract - clients branch on them.
+      common_mistakes: |
+        - Adding a new required field to a request body and shipping it
+          as a "minor" change.
+        - Returning a new enum value to clients that built a closed
+          switch over the previous values.
+        - Renaming a field with the rationale "it was a typo" - the
+          typo is now part of the contract.
+      related_concepts: [additive-change, semver, backwards-compatibility]
+    follow_ups:
+      - How do you safely rename a field over two releases?
+      - Why does Stripe treat new enum values as breaking by default?
+
+  - slug: stripe-versioning-model
+    title: How does Stripe's date-based, account-pinned API versioning work?
+    difficulty: medium
+    frequency: medium
+    tags: [versioning, stripe, sdk]
+    source_repo: stripe-docs
+    source_url: https://docs.stripe.com/api/versioning
+    source_section: "Version Release Strategy"
+    body: |
+      Stripe's API version looks like `2026-04-22.dahlia` and your
+      account has a "default version" pinned somewhere. Explain how their
+      versioning model works in practice and what trips people up.
+    answer:
+      hint: Date plus codename; per-account default; SDK pins override.
+      brief: |
+        Stripe ships **major releases** roughly yearly, each given a
+        codename (e.g. "Dahlia"). Major releases can contain
+        non-backward-compatible changes and need code updates to adopt.
+        Between majors, Stripe ships **monthly releases** that only
+        contain backward-compatible changes, reusing the last major's
+        codename.
+
+        Every Stripe account has a default API version configured in the
+        dashboard. Newer SDKs (Ruby v9+, Python v6+, PHP v11+, Node v12+,
+        and the strongly-typed Java/Go/.NET clients) are **pinned to the
+        API version that existed when that SDK was released**, ignoring
+        the account default. Older SDK majors fall back to the account
+        default.
+
+        Webhook endpoints have their own API version, set when the
+        endpoint is created. If you upgrade your SDK but forget to bump
+        your webhook endpoint version, the JSON shape your handler
+        receives can drift from what your SDK expects.
+      common_mistakes: |
+        - Upgrading the SDK and forgetting the webhook endpoint is still
+          on the old version.
+        - Changing the account default version "to see what happens" -
+          this affects every integration sharing that account.
+      related_concepts: [version-pinning, webhook-versioning, sdk-release-strategy]
+    follow_ups:
+      - Why pin SDK to a fixed version instead of always using the latest?
+      - How would you test against the next API version without flipping prod?
+
+  - slug: cursor-vs-offset-pagination
+    title: When should an API use cursor pagination instead of offset/page?
+    difficulty: medium
+    frequency: high
+    tags: [pagination, performance, api-design]
+    source_repo: stripe-docs
+    source_url: https://docs.stripe.com/api/pagination
+    source_section: "Cursor-based pagination"
+    body: |
+      Two engineers on your team disagree. One wants `?page=5&size=20`
+      because the frontend wants a page picker. The other points at
+      Stripe and Slack and says everyone uses cursor pagination now.
+      What's the right call?
+    answer:
+      hint: Offset is convenient and wrong on big or churning datasets.
+      brief: |
+        Offset pagination (`?page=N&size=K`) is easy to build and lets
+        the UI jump to "page 50." The cost: the database literally scans
+        and discards `N*K` rows for every request, so deep pages get
+        slow, and any insert/delete during browsing causes duplicated or
+        skipped items between pages.
+
+        Cursor pagination, as Stripe implements it, threads opaque IDs
+        through the response (`starting_after`, `ending_before`) along
+        with a `limit` and a `has_more` boolean. The server queries
+        `WHERE id < cursor ORDER BY id DESC LIMIT k`, which is O(k)
+        regardless of how deep you are. It's stable under concurrent
+        inserts because each page anchors on a real row.
+
+        Pick cursor for any large, append-heavy, or user-visible feed.
+        Pick offset only when the dataset is small, stable, and the UX
+        truly needs random page access (rare - infinite scroll and
+        "load more" are the dominant patterns).
+      tradeoffs: |
+        Cursor pagination cannot jump to "page 50" and is forward-only
+        unless you also support `ending_before`. Sorting is constrained
+        to whatever the cursor encodes.
+      related_concepts: [keyset-pagination, has-more, opaque-cursor]
+    follow_ups:
+      - How do you encode a cursor that survives backend changes?
+      - What does Azure's `nextLink` style buy you vs Stripe's `has_more`?
+
+  - slug: rfc7807-problem-details
+    title: Why standardize error responses with RFC 7807 Problem Details?
+    difficulty: easy
+    frequency: medium
+    tags: [errors, rfc7807, api-design]
+    source_repo: stripe-docs
+    source_url: https://docs.stripe.com/error-handling
+    source_section: "Error Response Structure"
+    body: |
+      Every service in your company invented its own error JSON.
+      Frontend has to special-case ten shapes. You suggest adopting RFC
+      7807 ("Problem Details for HTTP APIs"). What does that actually
+      look like, and how does it compare to Stripe's error model?
+    answer:
+      hint: One stable shape, machine-readable type URI, free-form extensions.
+      brief: |
+        RFC 7807 defines a JSON document with a small fixed schema:
+        `type` (a URI identifying the problem class), `title` (a short
+        human summary), `status` (the HTTP status), `detail` (a
+        human-readable explanation for this occurrence), and `instance`
+        (a URI for this specific occurrence). Responses use the
+        `application/problem+json` media type so clients can detect the
+        format from the `Content-Type`.
+
+        Stripe's error model is in the same spirit but with their own
+        names: `type` (error category), `code` (machine-readable error
+        code), `message` (human text), `param` (which field caused it),
+        `doc_url` (link to the docs page), and a `request_id` header for
+        support. The lesson is the same: clients should branch on a
+        stable machine field (`type`/`code`), not on the human message.
+
+        Whatever shape you pick, freeze it across the whole API surface,
+        document the type/code vocabulary, and treat changes to it as
+        breaking.
+      common_mistakes: |
+        - Branching client logic on `message` text, which marketing
+          rewrites quarterly.
+        - Returning 200 OK with a body that says "error" - kills HTTP
+          caches, retries, and middleware error handling.
+      related_concepts: [error-codes, request-id, problem-json]
+    follow_ups:
+      - How do you correlate a Problem Details response with server logs?
+      - When would you embed multiple errors (e.g. validation) in one response?
+
+  - slug: hateoas-in-practice
+    title: Why do real APIs skip HATEOAS in practice?
+    difficulty: medium
+    frequency: low
+    tags: [hateoas, rest, api-design]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/HATEOAS
+    source_section: "HATEOAS"
+    body: |
+      A senior reviewer comments on your PR that "this isn't really REST
+      because it doesn't use HATEOAS." Defend or rebut.
+    answer:
+      hint: Most "REST APIs" are HTTP+JSON APIs. That's usually fine.
+      brief: |
+        HATEOAS ("Hypermedia as the Engine of Application State") is
+        Fielding's constraint that responses embed links describing the
+        next legal transitions. The classic example: an account resource
+        returns a `withdraw` link when the balance is positive and only a
+        `deposit` link once it's overdrawn. The benefit is that clients
+        discover available actions from responses instead of hardcoding
+        URL templates, so the server can evolve its routes
+        independently.
+
+        In practice few public APIs implement it. Most clients are
+        generated from OpenAPI specs that hardcode paths, and developers
+        find it easier to read a docs page than to crawl link relations.
+        The decoupling HATEOAS promises (server can change URIs without
+        breaking clients) is usually solved instead by versioning the
+        API.
+
+        It's worth implementing when state transitions are complex and
+        you want the server to authoritatively express what's possible
+        right now (workflow engines, long-running approvals, payment
+        flows with branchy state machines). For typical CRUD, it's
+        overhead with little payoff.
+      related_concepts: [rest-constraints, link-relations, openapi]
+    follow_ups:
+      - How would link relations replace API versioning in theory?
+      - What is the Richardson Maturity Model and where does HATEOAS sit?
+
+  - slug: additive-change-discipline
+    title: How do you grow an API for years without breaking clients?
+    difficulty: hard
+    frequency: medium
+    tags: [api-design, evolution, versioning]
+    source_repo: microsoft/api-guidelines
+    source_url: https://github.com/microsoft/api-guidelines
+    source_section: "Additive Change Discipline"
+    body: |
+      Your API is two years old, has dozens of integrators, and product
+      keeps shipping new fields and new behaviors. How do you keep the
+      API evolving without forcing every client to redeploy on your
+      schedule?
+    answer:
+      hint: Add, never remove or tighten; design extensibility in from day one.
+      brief: |
+        The discipline is "additive only." New fields are introduced as
+        optional. Existing fields are never renamed, retyped, or made
+        required after the fact. The same JSON shape is used for PUT,
+        PATCH, GET, and POST so clients don't have to learn variants
+        per verb.
+
+        Design enums as extensible from day one (Azure marks them with
+        `modelAsString: true`) so adding a new value is non-breaking -
+        otherwise clients with closed switches blow up the first time
+        you ship a new value. Document error codes and treat the set of
+        codes as part of the contract.
+
+        When something genuinely must change, do it across versions:
+        keep the old field populated for the old version, ship the new
+        field alongside, communicate a deprecation window using `Sunset`
+        and `Deprecation` HTTP headers, and only remove after enough
+        clients have migrated.
+      common_mistakes: |
+        - Tightening validation on an existing endpoint as a "bug fix"
+          and breaking integrators in production.
+        - Letting frontend rename fields in shared request/response
+          schemas to suit a refactor.
+      related_concepts: [extensible-enum, sunset-header, deprecation, contracts]
+    follow_ups:
+      - How do you discover which clients still depend on a deprecated field?
+      - What is consumer-driven contract testing and how does it help here?
+
+  - slug: pagination-stability
+    title: How do you keep pagination stable while data is being inserted and deleted?
+    difficulty: hard
+    frequency: medium
+    tags: [pagination, consistency, api-design]
+    source_repo: microsoft/api-guidelines
+    source_url: https://github.com/microsoft/api-guidelines
+    source_section: "Pagination Strategy"
+    body: |
+      A client paginating through `/orders` reports that items appear
+      twice on different pages and others are missed entirely. The
+      backing table is being written to constantly. How do you address
+      this?
+    answer:
+      hint: Cursor over a stable, sortable key; document the guarantee you actually offer.
+      brief: |
+        The root cause is using offset pagination over a moving target.
+        With `LIMIT 20 OFFSET 200`, an insert near the top shifts every
+        subsequent row down one, so item #221 becomes #220 and shows
+        up on both page 11 and page 12.
+
+        The fix is cursor pagination over a stable, monotonically
+        ordered key - the row's primary key or creation timestamp.
+        Each page returns `nextLink` / `starting_after` anchored on the
+        last row's key. New inserts that sort "earlier" than the cursor
+        are simply not visible to that scan, which is the correct
+        behavior for a point-in-time traversal.
+
+        Both Azure and Stripe also explicitly tell callers what they
+        get: Azure's guidelines say to document that resources may be
+        skipped or duplicated unless the operation specifically prevents
+        it, and Stripe documents the cursor's anchor object. Don't
+        promise transactional snapshots you can't deliver.
+      tradeoffs: |
+        A truly stable snapshot across pages requires either a serializable
+        transaction (won't scale), a frozen replica, or copying the
+        result set into a temp table - all expensive. Cursor pagination
+        gives "stable forward traversal" which is what callers really need.
+      related_concepts: [keyset-pagination, snapshot-isolation, monotonic-id]
+    follow_ups:
+      - What changes if the sort key isn't unique (e.g. created_at with collisions)?
+      - How does Postgres' MVCC interact with long-running paginated reads?

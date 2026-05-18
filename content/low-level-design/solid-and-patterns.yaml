@@ -1,0 +1,247 @@
+section: low-level-design
+topic:
+  slug: solid-and-patterns
+  name: SOLID & Design Patterns
+  description: SOLID principles and the design patterns you actually use.
+  sort_order: 10
+
+questions:
+  - slug: solid-principles
+    title: What are the SOLID principles?
+    difficulty: medium
+    tags: [solid, oop, fundamentals]
+    companies: [amazon, google, microsoft]
+    answer:
+      brief: |
+        - **S**ingle Responsibility — one class, one reason to change.
+        - **O**pen/Closed — open to extension, closed to modification.
+          Add a strategy, don't fork the original class.
+        - **L**iskov Substitution — subclasses must be usable wherever
+          the parent is, without breaking caller assumptions.
+        - **I**nterface Segregation — many small interfaces beat one
+          fat one. Don't force clients to depend on methods they don't use.
+        - **D**ependency Inversion — depend on abstractions, not
+          concretions. (This is what enables DI containers.)
+      deep: |
+        Most "violation" is fine in practice — these are heuristics, not
+        laws. The valuable signal: when you find yourself adding a new
+        `if` branch every feature, you probably want OCP (a strategy or
+        polymorphic dispatch). When a parent's contract is "throw
+        UnsupportedOperationException" in subclasses, you have an LSP smell.
+
+  - slug: singleton-pattern
+    title: When (and when not) to use Singleton?
+    difficulty: easy
+    tags: [patterns, singleton]
+    answer:
+      brief: |
+        Use when: there must be exactly one instance globally AND clients
+        need easy access (logging, config, connection pools).
+
+        Don't use when: you really just want "one instance per
+        application" — let your DI container give you a singleton-scoped
+        bean. That's testable; the classic GoF singleton is not (global
+        state, hard to mock, hidden dependency).
+
+        If you must write one in Java today: enum-based singleton, since
+        the JVM guarantees single instance and handles serialization.
+
+  - slug: factory-vs-abstract-factory
+    title: Factory Method vs Abstract Factory?
+    difficulty: medium
+    tags: [patterns, factory]
+    answer:
+      brief: |
+        - **Factory Method** — a method (often in a base class) that
+          subclasses override to decide which concrete object to create.
+          One product type per factory.
+        - **Abstract Factory** — an interface for creating *families* of
+          related objects. One factory implementation = one family.
+          Example: `WidgetFactory` produces a `Button`, `Checkbox`,
+          `Scrollbar` all themed Windows OR all themed macOS.
+
+        Use Factory Method for "I need to vary which subclass gets
+        instantiated"; Abstract Factory for "I need to swap an entire
+        family of related products at once".
+
+  - slug: strategy-pattern
+    title: Explain the Strategy pattern with an example.
+    difficulty: easy
+    tags: [patterns, strategy]
+    answer:
+      brief: |
+        Encapsulate an algorithm in a class with a uniform interface, and
+        let the caller swap implementations at runtime.
+
+        Example: shipping cost calculation. Instead of a giant
+        `if (carrier == FEDEX) ... else if (carrier == UPS) ...`, define
+        `ShippingStrategy.cost(order)` and three implementations. The
+        client picks the strategy. Adding a new carrier = new class,
+        no modification to existing code (OCP win).
+      code_snippets:
+        - language: java
+          caption: Strategy in Java
+          code: |
+            interface ShippingStrategy {
+              BigDecimal cost(Order o);
+            }
+            class FedExStrategy implements ShippingStrategy { ... }
+            class UpsStrategy   implements ShippingStrategy { ... }
+
+            class CheckoutService {
+              private final ShippingStrategy shipping;
+              CheckoutService(ShippingStrategy s) { this.shipping = s; }
+              BigDecimal total(Order o) { return o.subtotal().add(shipping.cost(o)); }
+            }
+
+  - slug: observer-pattern
+    title: When to use the Observer pattern?
+    difficulty: easy
+    tags: [patterns, observer]
+    answer:
+      brief: |
+        One-to-many notification: the subject doesn't know who's
+        listening; observers register and react.
+
+        Modern Java: prefer the JDK's `Flow` API (reactive streams),
+        Project Reactor, or just CompletableFuture / event bus, rather
+        than rolling your own observer.
+
+  - slug: dependency-injection-pattern
+    title: How does DI relate to the SOLID principles?
+    difficulty: medium
+    tags: [di, solid]
+    answer:
+      brief: |
+        DI is the practical realization of **Dependency Inversion**: the
+        class accepts collaborators (typically through the constructor)
+        rather than constructing them itself. This makes the class:
+
+        - **Testable** — pass mocks in tests.
+        - **Reusable** — swap implementations without modifying the class.
+        - **Honest** — its public constructor declares everything it needs.
+
+        Constructor injection > setter injection > field injection.
+        Field injection (`@Autowired` directly on fields) is convenient
+        but hides dependencies and breaks immutability.
+
+  - slug: design-parking-lot
+    title: Design a parking lot system (LLD).
+    difficulty: medium
+    tags: [lld, design]
+    companies: [amazon, google, uber]
+    answer:
+      hint: Spaces, levels, vehicles, ticket, payment.
+      brief: |
+        **Entities**:
+
+        - `Vehicle` (abstract): subclasses Car, Bike, Truck — each has a
+          size enum.
+        - `ParkingSpot`: id, size, occupied flag, current vehicle.
+        - `Level`: list of spots, capacity, available count per size.
+        - `ParkingLot`: list of levels, entry/exit gates.
+        - `Ticket`: vehicle id, spot id, entry time.
+        - `Payment` (abstract): subclasses Cash, Card.
+
+        **Operations**:
+
+        - `parkVehicle(vehicle) -> Ticket`: find smallest available spot
+          that fits this vehicle's size, mark occupied, issue ticket.
+        - `unparkVehicle(ticket) -> Payment`: calculate fee from
+          (now - entryTime) using a `PricingStrategy`, free the spot.
+
+        **Design choices to discuss**:
+
+        - **Spot search** — naive linear scan O(spots) vs maintain
+          per-size free-list/queue O(1).
+        - **Concurrency** — multiple gates parking simultaneously; use
+          per-level locks or atomic counters.
+        - **Pricing** — strategy pattern (flat, tiered, dynamic).
+        - **Reservation** — extension via separate ReservationService.
+
+  - slug: design-elevator
+    title: Design an elevator system (LLD).
+    difficulty: hard
+    tags: [lld, design]
+    companies: [amazon, google]
+    answer:
+      brief: |
+        **Entities**:
+
+        - `Elevator`: id, current floor, direction, queue of stops, state
+          (MOVING, IDLE, DOORS_OPEN).
+        - `Floor`: number, up-button-pressed, down-button-pressed.
+        - `Request`: source floor, destination floor (internal) OR just
+          source + direction (external).
+        - `ElevatorController`: orchestrates the bank of elevators.
+
+        **Scheduling algorithm** — the heart of the problem:
+
+        - **FCFS** — simple, terrible UX (zig-zags).
+        - **SCAN (look)** — go one direction servicing all requests
+          until none remain that direction, then reverse. Standard
+          elevator behavior.
+        - **Nearest-car** — multi-elevator: assign new request to the
+          car that can serve it soonest.
+
+        **Discuss**:
+
+        - Concurrency (request queue, state machine per elevator).
+        - Priority for emergency / maintenance.
+        - Power-saving (idle elevator parks on busiest floor).
+
+  - slug: liskov-violation
+    title: Classic Liskov Substitution violation - the Square / Rectangle problem?
+    difficulty: medium
+    tags: [solid, lsp]
+    answer:
+      brief: |
+        `Square extends Rectangle` looks natural — a square IS a
+        rectangle, mathematically. But:
+      code_snippets:
+        - language: java
+          caption: The bug
+          code: |
+            Rectangle r = new Square();
+            r.setWidth(5);
+            r.setHeight(10);
+            assert r.area() == 50;   // Square forced height=width, area is 100
+        - language: text
+          caption: Lesson
+          code: |
+            Inheritance models behavior, not data. A Square doesn't behave
+            like a Rectangle for callers that expect independent width/
+            height. Fix: don't extend; make both implement a Shape
+            interface with read-only area().
+
+  - slug: open-closed-example
+    title: Concrete example of the Open/Closed Principle?
+    difficulty: easy
+    tags: [solid, ocp]
+    answer:
+      brief: |
+        Bad — every new payment method requires editing `process()`:
+      code_snippets:
+        - language: java
+          caption: Bad
+          code: |
+            class PaymentProcessor {
+              void process(Payment p) {
+                if (p.type == CARD)      handleCard(p);
+                else if (p.type == ACH)  handleAch(p);
+                else if (p.type == PAYPAL) handlePaypal(p);
+                // adding crypto means modifying this method
+              }
+            }
+        - language: java
+          caption: Good (polymorphic dispatch)
+          code: |
+            interface PaymentMethod { void process(Payment p); }
+            class CardPayment   implements PaymentMethod { ... }
+            class AchPayment    implements PaymentMethod { ... }
+            class PaypalPayment implements PaymentMethod { ... }
+
+            class PaymentProcessor {
+              void process(PaymentMethod m, Payment p) { m.process(p); }
+            }
+            // adding CryptoPayment = new class, no edits

@@ -1,0 +1,999 @@
+section: system-design
+topic:
+  slug: payment-systems
+  name: Payment Systems (Ledgers, Reconciliation, Retries)
+  description: Double-entry ledger schemas, reconciliation, double-spend prevention, retry policy, refunds, disputes, currency precision, audit and PCI-DSS at a high level.
+  sort_order: 210
+
+resources:
+  - title: "Stripe Engineering Blog - Online migrations at scale"
+    url: https://stripe.com/blog/online-migrations
+    description: Stripe's four-step pattern for moving billions of payment records with zero downtime, with the audit and reconciliation discipline that underpins payments work.
+  - title: "Stripe Engineering Blog - API versioning"
+    url: https://stripe.com/blog/api-versioning
+    description: How Stripe maintains backward compatibility for payment APIs across years - critical because payment integrations are long-lived.
+  - title: "Martin Fowler - Event Sourcing"
+    url: https://martinfowler.com/eaaDev/EventSourcing.html
+    description: The canonical pattern for append-only ledger-style state, foundational to payment systems.
+  - title: "Increase - Articles"
+    url: https://increase.com/articles
+    description: A modern banking-as-a-service company whose docs and blog explain ledgering, ACH, and reconciliation in production terms.
+  - title: "Wikipedia - Double-entry bookkeeping"
+    url: https://en.wikipedia.org/wiki/Double-entry_bookkeeping
+    description: The 700-year-old accounting model that underpins every modern payment ledger.
+  - title: "Wikipedia - Atomicity (database systems)"
+    url: https://en.wikipedia.org/wiki/Atomicity_(database_systems)
+    description: The 'all or nothing' property foundational to money movement.
+
+questions:
+  - slug: double-entry-ledger-schema
+    title: Why do payment systems use double-entry bookkeeping, and what does the schema look like?
+    difficulty: medium
+    frequency: high
+    tags: [ledger, double-entry, accounting, payments]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Double-entry_bookkeeping
+    source_section: "Double-entry bookkeeping - Approach"
+    body: |
+      Every modern payment system - Stripe, Square, banks,
+      Increase - uses double-entry bookkeeping rather than
+      single-row "balance" tables. Explain why, and sketch the
+      schema.
+    answer:
+      hint: Every movement of money has two equal and opposite entries. The sum of all entries is always zero. Mistakes are caught structurally.
+      brief: |
+        Double-entry bookkeeping is the accounting model
+        invented in the 15th century and still used universally
+        today. The core rule: every transaction creates at least
+        two entries, debits and credits, that sum to zero.
+
+        Schema sketch:
+
+        - accounts: (id, name, type, currency)
+        - entries: (id, transaction_id, account_id, amount,
+          direction)
+        - transactions: (id, created_at, description, metadata)
+
+        A $10 payment from Alice to Bob is ONE transaction with
+        TWO entries: -$10 on Alice's account, +$10 on Bob's
+        account. The sum across both entries is zero.
+
+        Why this matters for payments:
+        - Conservation. Money never appears or disappears; it
+          only moves between accounts. The structural invariant
+          "sum of all entries = 0" is checkable and catches
+          most bugs.
+        - Auditability. Every change to a balance is traceable
+          to a transaction with two sides. Regulators and
+          accountants can reconstruct the whole history.
+        - Append-only. Entries are immutable. Corrections are
+          done with new offsetting transactions, not edits.
+      deep: |
+        Why "balance = balance + amount" UPDATE statements
+        are wrong for payments:
+
+        - Lost history. Once you UPDATE, you cannot answer
+          "what was Alice's balance at 2 PM yesterday?" or
+          "how did this $10 end up here?"
+        - Race conditions. Concurrent updates need locks or
+          CAS; bugs in either cause silent corruption.
+        - No structural check. A buggy code path that adds
+          $10 without subtracting it elsewhere creates money.
+          Single-row schemas have no built-in way to detect
+          this.
+
+        Real schemas add:
+        - Account types (asset, liability, equity, revenue,
+          expense) with sign rules.
+        - Per-account currency, with currency conversion as
+          its own transaction.
+        - Pending vs posted entries (a card auth is pending,
+          settlement makes it posted).
+        - A periodic "trial balance" job that asserts the
+          sum-to-zero invariant globally.
+
+        Balances are then a DERIVED view: SELECT SUM(amount)
+        FROM entries WHERE account_id = X. For performance,
+        cache them, but the entries table is the source of
+        truth.
+      common_mistakes: |
+        - Single-row balance updates - guaranteed to drift
+          over time.
+        - Skipping the zero-sum invariant check.
+        - Mixing currencies in a single account.
+        - Mutating posted entries instead of issuing
+          offsetting corrections.
+      tradeoffs: |
+        Append-only entries grow forever. Storage cost is real
+        but cheap. The real cost is computing balances from
+        millions of rows; solved with cached balance
+        snapshots refreshed periodically, or with running
+        totals materialized per-account.
+      related_concepts: [event-sourcing, append-only, audit-trail, accounting]
+    follow_ups:
+      - How do you compute balances efficiently from an entries table?
+      - What is a trial balance and how is it run in production?
+      - How are corrections issued in a double-entry system?
+
+  - slug: stripe-idempotency-payments-cross-ref
+    title: How does the Stripe Idempotency-Key header protect payment APIs from double-charges?
+    difficulty: medium
+    tags: [cross-reference, idempotency, payments]
+    related_to: ["system-design/idempotency/stripe-idempotency-key-header"]
+    answer:
+      brief: |
+        Canonical treatment lives at system-design/idempotency
+        (stripe-idempotency-key-header). Short version: the
+        client sends a UUID per logical payment intent; Stripe
+        stores the response against that key for 24h+; retries
+        return the stored response without re-executing the
+        charge. For payments specifically this is the primary
+        mechanism that turns an unreliable network into a
+        reliable money-movement API.
+
+  - slug: idempotency-atomic-storage-cross-ref
+    title: Why must idempotency token storage be atomic with the side effect, in a payment context?
+    difficulty: hard
+    tags: [cross-reference, idempotency, atomicity, payments]
+    related_to: ["system-design/idempotency/aws-atomic-storage-pattern"]
+    answer:
+      brief: |
+        Canonical treatment lives at system-design/idempotency
+        (aws-atomic-storage-pattern). For payments: if the
+        idempotency token saves but the charge does not, you
+        report success on something that never happened. If
+        the charge succeeds but the token does not save, a
+        retry double-charges. Both are catastrophic in
+        opposite ways; atomic storage is the only fix.
+
+  - slug: idempotency-token-format-cross-ref
+    title: Why use random UUIDs instead of content-derived hashes for payment idempotency keys?
+    difficulty: medium
+    tags: [cross-reference, idempotency, payments]
+    related_to: ["system-design/idempotency/idempotency-token-format"]
+    answer:
+      brief: |
+        Canonical treatment lives at system-design/idempotency
+        (idempotency-token-format). For payments specifically:
+        a user might legitimately want to send $10 to the same
+        recipient twice. A content hash would silently dedup
+        the second send. A random per-intent token preserves
+        the user's intent.
+
+  - slug: idempotency-retention-payments-cross-ref
+    title: How long should a payment system retain idempotency records?
+    difficulty: medium
+    tags: [cross-reference, idempotency, payments]
+    related_to: ["system-design/idempotency/idempotency-retention-period"]
+    answer:
+      brief: |
+        Canonical treatment lives at system-design/idempotency
+        (idempotency-retention-period). For payments: Stripe
+        keeps keys at least 24 hours; for batch and ACH-style
+        flows you may want days or weeks. The window must
+        outlive the longest plausible retry path (mobile
+        offline, queued job retry, processor outage).
+
+  - slug: reconciliation-between-systems
+    title: What is reconciliation and why does every payment system run it?
+    difficulty: hard
+    frequency: high
+    tags: [reconciliation, audit, ledger, payments]
+    source_repo: increase
+    source_url: https://increase.com/articles
+    source_section: "Increase articles - reconciliation and ledgering"
+    body: |
+      Payment systems run a "reconciliation" process to compare
+      their internal ledger against external systems (banks,
+      card networks, processors). Explain what reconciliation
+      is, why it is required, and what it does when it finds a
+      mismatch.
+    answer:
+      hint: Two systems hold a record of the same money. They must agree. Reconciliation is the daily process that finds and resolves the differences.
+      brief: |
+        Reconciliation is the process of comparing two
+        independent records of the same set of financial
+        events and resolving the differences.
+
+        Examples of records that must reconcile:
+        - Your internal ledger vs your processor's report
+          (Stripe daily payout file).
+        - Your processor's report vs your bank's statement.
+        - Card auth (real-time) vs card settlement (T+1 from
+          the card network).
+        - Your ledger vs the customer's view of their balance.
+
+        Reconciliation runs on a schedule (usually daily) and
+        for each pair compares: did every event in source A
+        appear in source B with the same amount, currency,
+        and direction? Discrepancies (called "breaks") are
+        logged and worked by ops/finance.
+
+        Why it is required:
+        - Independent systems drift. Networks fail mid-call,
+          messages are duplicated, clock skew matters, fees
+          are computed differently.
+        - Regulators and auditors require it. SOX, PCI, and
+          banking regulators all require evidence that
+          internal records match external sources.
+        - Drift accumulates silently. A 0.001% mismatch rate
+          on a million daily transactions is 10 unexplained
+          breaks per day; over a year, thousands.
+      deep: |
+        Structure of a reconciliation pipeline:
+
+        1. Ingest external file (CSV/JSON from processor,
+           CAMT.053 from bank, etc.).
+        2. Normalize timestamps, currency codes, transaction
+           IDs to your internal schema.
+        3. Match: for each external row, find the
+           corresponding internal entry. Match by external
+           reference ID if present; otherwise by
+           (amount, date, counterparty) tuple.
+        4. Classify breaks: missing internal entry, missing
+           external entry, amount mismatch, timing
+           difference (settle later), known fee delta.
+        5. Auto-resolve where the rules are known (e.g.,
+           interchange fees). File the rest as ops tickets.
+
+        Common break causes:
+        - Timing: auth on Monday, settle on Wednesday;
+          reconciliation must understand the lag.
+        - Fees: processor takes a cut you have to model.
+        - Currency conversion: rounding at the processor
+          differs from your calculation.
+        - Duplicates: same event reported twice; idempotency
+          on ingestion is required.
+        - Mid-flight transactions: created locally but
+          processor crashed mid-call. Status unknown until
+          reconciliation.
+
+        Reconciliation findings often drive product fixes
+        upstream - a recurring break class means a bug in
+        how the ledger is being written.
+      common_mistakes: |
+        - "We do not need reconciliation, our code is correct."
+          You will discover a 6-month-old silent bug. They
+          all do.
+        - Reconciling by checksum of total amount only.
+          Misses internal mismatches that cancel out.
+        - Auto-resolving breaks without human review.
+          Hides bugs.
+        - Running reconciliation but not acting on the
+          breaks. Defeats the point.
+      tradeoffs: |
+        Real-time reconciliation is tempting but the
+        external sources usually only publish daily. Most
+        teams settle for T+1 reconciliation with intraday
+        monitoring on derivative metrics (auth/settle ratios,
+        funding totals).
+      related_concepts: [audit, ledger, settlement, processor, breaks]
+    follow_ups:
+      - What does a "break" mean and how is it resolved?
+      - How do you reconcile across timing differences?
+      - What is the difference between auth and settle for cards?
+
+  - slug: double-spend-prevention
+    title: How do payment systems prevent double-spend at the database level?
+    difficulty: hard
+    frequency: high
+    tags: [double-spend, concurrency, balance, payments]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Atomicity_(database_systems)
+    source_section: "Atomicity - ACID transactions"
+    body: |
+      A user has $10. Two concurrent requests both try to spend
+      $10. Without care, both can succeed and the balance goes
+      to -$10. How do real payment systems prevent this?
+    answer:
+      hint: Either lock the row (serial), or use conditional update with version/check (optimistic). Both work; both must be inside the transaction with the entry write.
+      brief: |
+        The bug is a classic read-modify-write race. Solutions:
+
+        1. Pessimistic lock: SELECT FOR UPDATE on the account
+           row at the start of the transaction. The second
+           request waits until the first commits, then sees
+           the new balance and (correctly) rejects.
+
+        2. Optimistic concurrency: balance row has a version
+           column. UPDATE balance SET version = version + 1,
+           amount = amount - 10 WHERE id = X AND version = V
+           AND amount >= 10. If 0 rows affected, retry with
+           fresh balance.
+
+        3. Compute balance from entries with a transactional
+           check: in one transaction, INSERT the debit entry
+           AND assert SUM(entries) >= 0 via a constraint or
+           trigger. Postgres can do this with a deferred
+           constraint or by checking inside the txn.
+
+        All three rely on the wider transaction containing
+        both the balance check AND the entry write atomically.
+        If the check and write are in different transactions,
+        the race window opens up.
+      deep: |
+        Distributed twist: what if the balance is sharded
+        across multiple DBs?
+
+        - Co-locate the account with its ledger entries
+          on the same shard. Single-shard transactions
+          remain atomic.
+        - Cross-account transfers (Alice's shard to Bob's
+          shard) need 2PC or saga. Most systems
+          implement transfers as two single-shard
+          operations: debit Alice (sync), then credit
+          Bob (async via outbox). The window between is
+          owned by an "in-flight transfers" account.
+        - The "in-flight" account is itself in the
+          ledger - sum(all real accounts) + sum(in-flight)
+          = 0 always.
+
+        Why not just check balance > 0 in app code:
+        - The check and the write are separated by
+          network latency. Two concurrent app instances
+          both see balance = $10 and both write.
+        - Cache lies. Reading from a stale cache and
+          writing through is the same race amplified.
+
+        High-scale designs (Stripe, Increase) put the
+        balance check, the entry write, and the
+        idempotency token write all in the same ACID
+        transaction. No exceptions.
+      common_mistakes: |
+        - Checking balance in app code before submitting
+          the debit. Classic TOCTOU race.
+        - Caching the balance and trusting the cache to
+          authorize.
+        - Allowing the balance to go negative briefly and
+          "fixing it up later." The fix-up window is
+          when fraud happens.
+        - Sharding the entry write away from the balance
+          row.
+      tradeoffs: |
+        Pessimistic locking is simple but limits per-account
+        throughput (one writer at a time). For a single
+        user account this is fine. For a hot system
+        account (e.g., the platform fee bucket), use
+        running-total approaches or partition the system
+        account into many sub-accounts.
+      related_concepts: [acid, optimistic-concurrency, pessimistic-lock, toctou, 2pc, saga]
+    follow_ups:
+      - How do you implement balance check + write atomically?
+      - How do hot system accounts handle high throughput?
+      - What is the role of the "in-flight" account?
+
+  - slug: retry-policy-payment-charges
+    title: Design a retry policy for an external payment-processor charge call.
+    difficulty: hard
+    frequency: high
+    tags: [retry, payments, processor, reliability]
+    source_repo: stripe-blog
+    source_url: https://stripe.com/blog/online-migrations
+    source_section: "Online migrations - the four-step pattern (which uses the same idempotency + retry primitives)"
+    body: |
+      Your service calls Stripe to charge a card. The call can
+      fail in many ways. Design a retry policy that does not
+      double-charge and does not give up too easily.
+    answer:
+      hint: Idempotency key on every attempt, classify failures, bounded jittered backoff, deadline, reconciliation for stuck states.
+      brief: |
+        A correct retry policy has four parts.
+
+        1. Idempotency key. Generate once per logical
+           charge attempt, pass on every retry. The
+           processor dedups identical retries on its side.
+
+        2. Failure classification. Retry only on transient
+           failures.
+           - Network timeout / 5xx: retry.
+           - Connection refused: retry.
+           - 4xx (card declined, invalid amount): do NOT
+             retry. The card is going to keep declining.
+           - 409 idempotency conflict (different params on
+             retry): code bug, alert.
+
+        3. Bounded backoff with jitter.
+           - Cap the number of attempts (e.g., 5).
+           - Exponential backoff (500ms, 1s, 2s, 4s, ...).
+           - Add full jitter to avoid synchronized retries.
+           - Total budget deadline (e.g., 30s for sync
+             flows, longer for async).
+
+        4. Reconciliation for stuck states. If retries are
+           exhausted with an unknown final state ("network
+           died after submit but before response"), record
+           the attempt as PENDING and let an async reconciler
+           query the processor to determine actual state.
+
+        Critical invariant: the idempotency key must be the
+        same across ALL retries of the same logical charge.
+        New key = new charge.
+      deep: |
+        Asynchronous retries:
+
+        - Sync (during user request): tight deadline,
+          maybe 2-3 retries totaling <2s, then either
+          return success or "we will keep trying" to the
+          user.
+        - Async (after user request): long deadline, more
+          retries, exponential up to hours-long sleeps.
+          Used for retriable failures the user does not
+          need to wait for (subscription renewals,
+          batched payouts).
+
+        Backoff math: full jitter as recommended by AWS:
+        sleep = random_between(0, base * 2^attempt). Avoids
+        the "thundering herd" pattern where all clients
+        wake at the same time.
+
+        The hard case: the call timed out, you do not know
+        if the charge happened. Three answers:
+
+        - Always retry with the same idempotency key. If
+          the original succeeded, the retry returns the
+          stored response (no double-charge). If the
+          original failed, the retry actually charges.
+          This is the design pattern Stripe and AWS both
+          recommend.
+
+        - If retries are also timing out: mark the charge
+          PENDING with a wide deadline, then queue a
+          reconciliation task.
+
+        - Never: send a fresh key on retry of an unknown
+          state. Guaranteed double-charge on success.
+      common_mistakes: |
+        - Generating a new idempotency key per retry.
+          Defeats dedup, double-charges.
+        - Retrying 4xx errors. Card declines do not
+          recover by retrying immediately.
+        - Unbounded retries. Card networks rate-limit, you
+          get banned.
+        - No jitter. Synchronized waves of retry traffic.
+        - Forgetting to reconcile PENDING states. They
+          accumulate and never resolve.
+      tradeoffs: |
+        Aggressive retry helps revenue during transient
+        outages but at the cost of higher load on the
+        processor (which may bill per API call). Tune the
+        retry budget against revenue lift vs processor cost
+        vs customer experience (a multi-second checkout
+        page is bad UX).
+      related_concepts: [idempotency, jitter, exponential-backoff, reconciliation, processor]
+    follow_ups:
+      - How do you reconcile a charge in PENDING state?
+      - Why use full jitter instead of plain exponential backoff?
+      - When should retries be sync vs async?
+
+  - slug: refund-flow-correctness
+    title: Design a refund flow that is correct under partial failure.
+    difficulty: hard
+    frequency: medium
+    tags: [refund, payments, reversal, ledger]
+    source_repo: increase
+    source_url: https://increase.com/articles
+    source_section: "Increase articles - refunds and reversals"
+    body: |
+      A customer requests a refund. The system must reverse the
+      original charge end-to-end without leaving anything in an
+      inconsistent state. Walk through the flow including the
+      ledger writes.
+    answer:
+      hint: Refund is a new transaction with reversed entries, linked to the original, idempotent, with its own processor call and reconciliation.
+      brief: |
+        A refund is not a delete or an update of the original
+        charge. It is a NEW transaction with offsetting
+        entries.
+
+        Ledger model:
+        - Original charge transaction: -$100 customer, +$100
+          merchant.
+        - Refund transaction: +$100 customer, -$100 merchant.
+        - The refund row references the original charge ID,
+          forming an audit trail.
+        - Net balance: zero, as if the charge never happened.
+
+        Operational flow:
+        1. User clicks "refund." Service generates a refund
+           idempotency key and records the refund as
+           PENDING in the ledger.
+        2. Service calls processor's refund API with the
+           original charge ID and the idempotency key.
+        3. Processor returns success (or pending). Service
+           updates the refund record to COMPLETED (or
+           leaves as PENDING for processor callback).
+        4. Webhook from processor confirms final state.
+           Service writes the refund entries to the ledger.
+        5. Reconciliation: the next day's reconciliation
+           confirms the refund appears in the processor's
+           settlement file.
+
+        Edge cases the design must handle:
+        - Partial refund (refund $30 of a $100 charge).
+        - Refund of a charge that has been disputed
+          (chargeback): refund is moot.
+        - Refund of a charge that is not yet settled
+          (auth-only). Cancel the auth instead.
+        - Refund attempt after refund window expired
+          (typically 60-180 days). Processor rejects.
+      deep: |
+        Why "delete the charge" is wrong:
+
+        - Audit. The original charge happened; pretending
+          it did not breaks every downstream report.
+        - Tax. The original sale and the refund are
+          separately reportable events.
+        - Accounting. Revenue recognized at sale must be
+          explicitly reversed by a refund line.
+
+        Linking refunds to charges:
+        - One charge can have multiple partial refunds
+          (one-to-many).
+        - Sum of refund amounts must be <= original charge
+          amount; enforce in the DB or in app logic with
+          a row lock.
+        - Cross-link both ways: charge has refund_ids[],
+          refund has charge_id.
+
+        Concurrency: two CSRs both initiate a refund for the
+        same charge at the same time. Without a check, both
+        succeed and the customer gets double-refunded. Fix:
+        in the same DB transaction, sum existing refunds +
+        new refund <= original charge, with a row lock on
+        the charge row.
+
+        Webhook ordering: the processor may send "refund
+        created" and "refund settled" out of order. Refund
+        record needs a state machine
+        (initiated -> submitted -> succeeded -> failed)
+        that tolerates out-of-order events using
+        idempotency on the event ID.
+      common_mistakes: |
+        - Refund as a balance update without a transaction
+          record.
+        - No idempotency on the refund call. Multiple clicks
+          cause double-refunds.
+        - No check that refund amount <= remaining
+          refundable amount. Customer gets refunded more
+          than they paid.
+        - Webhook processed twice (no dedup) writes the
+          refund entries twice.
+      tradeoffs: |
+        Synchronous refund flow (wait for processor
+        confirmation) is simple but slower for the user.
+        Async (return "refund pending" immediately, settle
+        in the background) is faster but requires the
+        refund state machine to handle webhook callbacks
+        and reconciliation.
+      related_concepts: [ledger, idempotency, webhook, state-machine, reconciliation]
+    follow_ups:
+      - How do partial refunds work?
+      - What is the difference between voiding an auth and refunding a charge?
+      - How do you handle webhook ordering for refund events?
+
+  - slug: chargeback-dispute-state-machine
+    title: Design the state machine for chargebacks and disputes.
+    difficulty: hard
+    frequency: medium
+    tags: [chargeback, dispute, state-machine, payments]
+    source_repo: increase
+    source_url: https://increase.com/articles
+    source_section: "Increase articles - disputes and chargebacks"
+    body: |
+      A customer disputes a charge with their bank. The card
+      network kicks off a chargeback flow that can span weeks
+      and multiple back-and-forth steps. Design the state
+      machine on the merchant side.
+    answer:
+      hint: NEEDS_RESPONSE, RESPONDED, WARNING_RESOLVED, WON, LOST. Funds reserved on chargeback receipt, released or charged on outcome.
+      brief: |
+        A chargeback is a customer-initiated reversal through
+        the card network. Merchant has no choice; the funds
+        are pulled immediately and the merchant must either
+        respond with evidence ("respond") or accept the loss.
+
+        State machine (simplified, network-specific
+        variations apply):
+
+        - DISPUTE_RECEIVED: card network notifies merchant
+          of dispute; funds debited from merchant. Deadline
+          set (typically 7-21 days for evidence).
+        - NEEDS_RESPONSE: waiting on merchant to submit
+          evidence (transaction records, shipping proof,
+          customer communication).
+        - RESPONDED: evidence submitted to the network.
+          Awaiting network decision.
+        - WON: dispute decided in merchant favor; funds
+          returned. Ledger reverses the debit.
+        - LOST: dispute decided against merchant; debit
+          stands. May also incur a chargeback fee.
+        - ARBITRATION: in some networks (Visa), a second
+          round if the merchant disagrees with the
+          decision. Costly.
+        - EXPIRED: merchant did not respond by deadline;
+          treated as LOST.
+
+        Ledger view:
+        - On DISPUTE_RECEIVED: reserve funds (debit
+          merchant account, credit "disputed funds"
+          account). The original charge is NOT reversed
+          here - the dispute is separate.
+        - On WON: reverse the reservation.
+        - On LOST: convert the reservation to a permanent
+          loss (debit loss account).
+      deep: |
+        Why a state machine and not flags:
+
+        - The transitions are tightly constrained
+          (NEEDS_RESPONSE cannot go directly to WON
+          without RESPONDED).
+        - Webhooks from the processor arrive out of order
+          and sometimes duplicate; the state machine
+          rejects invalid transitions and is idempotent
+          on event IDs.
+        - Compliance audits inspect the full transition
+          log for each dispute.
+
+        Evidence collection: integrate with the merchant's
+        order system to auto-populate evidence (order ID,
+        ship date, signature, customer IP at purchase).
+        Most disputes are lost because the merchant did
+        not submit evidence in time, not because the
+        evidence was weak.
+
+        Cross-link to fraud: chargeback rate above ~1% gets
+        a merchant flagged by the card network (Visa's
+        VAMP / Mastercard's Excessive Chargeback Program).
+        Above ~2% they can lose card processing. This is
+        why merchant-side fraud detection is funded -
+        chargebacks are an existential threat.
+
+        Dispute fees: even WON disputes often incur a
+        non-refundable fee from the processor. The "win"
+        is not a full restoration.
+      common_mistakes: |
+        - Treating chargeback as just another refund.
+          Different state machine, different deadlines,
+          different ledger accounts.
+        - No reminder system for evidence deadlines.
+          Auto-loss on expiration.
+        - No dispute-rate monitoring. Discovered when the
+          card network sends a warning letter.
+        - Allowing the same charge to be in dispute and
+          refunded simultaneously without coordination.
+      tradeoffs: |
+        Some merchants choose not to fight low-value
+        disputes (response work costs more than the
+        amount). Others fight every dispute on principle.
+        The economic tradeoff depends on dispute volume,
+        average ticket size, and the merchant's
+        chargeback rate (which affects their card
+        processing risk tier).
+      related_concepts: [state-machine, fraud, webhook, reconciliation, evidence]
+    follow_ups:
+      - How do you avoid the chargeback rate triggering Visa VAMP?
+      - What evidence is collected for a "service not delivered" dispute?
+      - When is it economical not to respond?
+
+  - slug: currency-precision-no-floats
+    title: Why do payment systems use integer minor units instead of floats, and what is the right schema?
+    difficulty: medium
+    frequency: high
+    tags: [currency, precision, money, decimal, payments]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Double-entry_bookkeeping
+    source_section: "Double-entry bookkeeping - precision requirements"
+    body: |
+      Storing money as a float is a textbook bug. Explain why,
+      what to do instead, and the edge cases (zero-decimal
+      currencies, very high precision needs).
+    answer:
+      hint: Floats cannot represent 0.10 exactly. Use integer minor units (cents) or a fixed-point decimal type. Always store the currency.
+      brief: |
+        Floats are wrong for money for one reason: 0.1 + 0.2
+        != 0.3 in IEEE 754 binary floating point. Across
+        millions of transactions, the rounding errors
+        accumulate and your ledger no longer sums to zero.
+
+        Right approaches:
+
+        1. Integer minor units (most common): store amounts
+           as integers in the smallest currency unit. $1.00
+           = 100 cents. EUR 1.00 = 100 cents. Multiplication
+           and addition are exact. Conversion to display
+           format happens only at the boundary.
+
+        2. Fixed-point decimal: language types like Java
+           BigDecimal, Python Decimal, Postgres NUMERIC.
+           Slower but more flexible (FX rates need
+           sub-cent precision).
+
+        Schema:
+        - amount: BIGINT (large enough for the largest
+          conceivable amount in minor units).
+        - currency: CHAR(3) ISO 4217 code (USD, EUR, JPY).
+        - Always store amount AND currency together;
+          never compare or sum across currencies.
+
+        Edge cases:
+        - JPY and KRW have ZERO decimal places. 100 JPY =
+          100 (not 10000). Hardcoding "*100" breaks these.
+        - BHD (Bahraini Dinar) has THREE decimal places.
+          1.000 BHD = 1000 fils.
+        - FX conversion rates need sub-cent precision
+          (e.g., 1 USD = 0.9234 EUR). Store rates as
+          NUMERIC(18, 8) or similar.
+      deep: |
+        The exponent table for ISO 4217:
+
+        - Most currencies: exponent 2 (cents).
+        - Some Middle East / North Africa: exponent 3.
+        - Some Asian (JPY, KRW, IDR depending on context):
+          exponent 0.
+        - Bitcoin and similar: exponent 8 (satoshis).
+
+        Production schemas store the exponent per currency
+        OR look it up from a currencies table at display
+        time. Hardcoding "divide by 100" is a bug waiting
+        for an international rollout.
+
+        Arithmetic discipline:
+        - All math in the smallest unit.
+        - Currency conversion is ITSELF a financial
+          operation that creates two entries: debit source
+          currency, credit target currency, with the FX
+          rate explicit. Both sides recorded.
+        - Rounding rules must be specified (banker's
+          rounding vs round-half-up); they affect
+          aggregate totals over time.
+
+        Database types comparison:
+        - INTEGER/BIGINT: fast, exact, but loses currency
+          metadata; you must enforce currency at the app
+          layer.
+        - NUMERIC(precision, scale): exact, supports
+          arithmetic, but slower and serializes as string
+          over the wire in some drivers.
+        - FLOAT/DOUBLE: never.
+      common_mistakes: |
+        - Storing prices as DOUBLE. The 0.1+0.2 bug shows
+          up in totals.
+        - Storing amount without currency. Implicit USD
+          everywhere; breaks on international rollout.
+        - Multiplying by 100 to get cents - fails for JPY
+          (no decimals) and BHD (3 decimals).
+        - Rounding before aggregation. Different from
+          aggregating then rounding; produces different
+          totals.
+      tradeoffs: |
+        Integer minor units are simpler and faster but
+        require the application to track which currency
+        an integer represents. Fixed-point decimals carry
+        the currency separately (often in a tuple type)
+        and handle FX rates uniformly but at higher CPU
+        cost.
+      related_concepts: [ieee-754, iso-4217, fixed-point, fx-rate, rounding]
+    follow_ups:
+      - How do you store FX rates with enough precision?
+      - "What rounding rule should FX conversions use?"
+      - How do you handle JPY and BHD differently?
+
+  - slug: audit-trail-requirements
+    title: What does a payment system's audit trail need to record, and why is it append-only?
+    difficulty: medium
+    frequency: medium
+    tags: [audit, compliance, append-only, event-sourcing, payments]
+    source_repo: martinfowler
+    source_url: https://martinfowler.com/eaaDev/EventSourcing.html
+    source_section: "Event Sourcing - Definition"
+    body: |
+      Regulators, auditors, and the merchant's own finance team
+      all need to be able to answer "what happened to this $10,
+      step by step, with who and when." Describe the audit
+      requirements and how event sourcing supports them.
+    answer:
+      hint: Every state change is an immutable event, timestamped, attributed, replayable. Current state is a fold over events.
+      brief: |
+        Audit requirements for payments:
+
+        - Every state change recorded as a separate event,
+          never as an in-place update.
+        - Each event timestamped (created_at, ideally with
+          monotonic ordering within an entity).
+        - Each event attributed (actor_id - user, system,
+          or API client).
+        - Each event has a stable, globally-unique ID for
+          dedup and reference.
+        - Events are immutable; corrections are issued as
+          new offsetting events, not edits.
+        - The full history is queryable for any entity for
+          its full retention period (typically 7+ years for
+          financial records).
+
+        Per Martin Fowler's Event Sourcing definition:
+        "Capture all changes to an application state as a
+        sequence of events." Current state is then a fold
+        (replay) over the events. The events ARE the
+        source of truth.
+
+        Why append-only:
+        - Auditors must trust that the history was not
+          rewritten. Append-only enforced at the DB level
+          (no UPDATE/DELETE grants on the events table)
+          is verifiable.
+        - Forensics: when a bug or fraud is suspected, the
+          investigator needs the original record, not the
+          "fixed" version.
+        - Replay: bug in balance calculation? Recompute
+          from events. Cannot do this if events were
+          mutated.
+      deep: |
+        Audit event schema (typical):
+
+        - event_id (UUID, immutable)
+        - aggregate_id (the entity it pertains to)
+        - event_type (CHARGE_CREATED, CHARGE_REFUNDED,
+          DISPUTE_OPENED, etc.)
+        - event_data (JSONB or typed columns)
+        - actor_id, actor_type (user, system, admin)
+        - request_id (link to the originating HTTP
+          request)
+        - created_at (server time)
+        - source_ip (where the request came from)
+        - sequence_number (monotonic per aggregate)
+
+        Replay and projection:
+        - Current balance = sum of all charge / refund /
+          fee events for the account.
+        - Projections (read models) are recomputed from
+          events; can be rebuilt from scratch if buggy.
+
+        Append-only enforcement:
+        - DB grants: app role has INSERT and SELECT but
+          not UPDATE or DELETE on the events table.
+        - Backups: WORM (Write Once Read Many) storage
+          for the event log.
+        - Cryptographic hash chains (each event includes
+          hash of previous) for tamper-evidence; rarely
+          required but common in higher-compliance
+          settings.
+
+        Retention: 7 years for tax records in most
+        jurisdictions. Longer for some banking
+        regulations (10+ years). Events are typically
+        cold-stored after the active window but never
+        deleted.
+      common_mistakes: |
+        - Logging UPDATEs to a "history" table but allowing
+          direct edits to current state. The history can
+          drift from current state.
+        - Skipping actor_id ("we will figure out who did
+          it from logs"). Logs disappear; events are
+          forever.
+        - Recording event_data as a stringified snapshot
+          rather than typed fields. Hard to query later.
+        - No replay test. You only find out your event
+          log is broken when you try to replay it.
+      tradeoffs: |
+        Event sourcing adds complexity: every state change
+        is two writes (the event AND the projection
+        update). Storage cost is real. For pure CRUD
+        services this is overkill. For payments it is
+        non-negotiable: the audit and replay value pays
+        for itself the first time you need them.
+      related_concepts: [event-sourcing, append-only, projection, replay, compliance]
+    follow_ups:
+      - How does event sourcing interact with double-entry ledgers?
+      - What is a projection and how is it rebuilt?
+      - How do you handle PII in an immutable event log (GDPR right to erasure)?
+
+  - slug: pci-dss-high-level
+    title: What is PCI-DSS at a high level, and what are the architectural implications?
+    difficulty: medium
+    frequency: medium
+    tags: [pci, compliance, security, payments]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Payment_Card_Industry_Data_Security_Standard
+    source_section: "PCI DSS - Requirements (high level)"
+    body: |
+      PCI-DSS is the compliance standard for handling card data.
+      You do not need to recite every control, but you should
+      know what it forces architecturally and how teams avoid
+      most of its scope.
+    answer:
+      hint: 12 control families; storing the PAN puts you in scope; most teams use a tokenization vendor (Stripe, Braintree) to shrink scope to near zero.
+      brief: |
+        PCI-DSS is the Payment Card Industry Data Security
+        Standard. It applies to any system that stores,
+        processes, or transmits cardholder data
+        (specifically PAN - Primary Account Number).
+
+        Twelve high-level requirements grouped into six
+        domains: build and maintain a secure network,
+        protect cardholder data, vulnerability management,
+        strong access control, regular monitoring, and an
+        information security policy.
+
+        The architectural reality: full PCI-DSS Level 1
+        compliance is expensive (annual on-site audit,
+        quarterly scans, dedicated team). Most companies
+        avoid the bulk of it by:
+
+        - Never touching the raw PAN. Card data is
+          submitted directly from the user's browser to
+          the processor (Stripe.js, Braintree.js,
+          Checkout.com). A token is returned. The
+          merchant's servers see only the token.
+        - The processor is PCI-DSS Level 1 certified.
+          The merchant's scope is dramatically smaller
+          (SAQ A or SAQ A-EP, much shorter
+          self-assessment).
+        - The merchant stores only the token, never the
+          PAN, CVV, or full magnetic stripe data.
+
+        This pattern - tokenization at the edge - is the
+        default for new payment integrations.
+      deep: |
+        Scope minimization:
+
+        - In-scope: any server that touches PAN, CVV, or
+          full track data. Every system on the same
+          network segment as an in-scope server is also
+          in scope (network segmentation matters).
+        - Out-of-scope: systems that only see a token.
+          A token is meaningless without the processor;
+          it cannot be used to charge a different
+          merchant.
+
+        Tokenization in practice:
+
+        - Browser: Stripe Elements (an iframe served from
+          stripe.com) collects card details. The
+          merchant's page never sees the card.
+        - Stripe returns a payment_method_id to the
+          merchant.
+        - Merchant calls Stripe to charge with
+          payment_method_id + customer_id.
+        - Merchant's database stores payment_method_id,
+          not card details.
+
+        What you can store without scope:
+        - The token (payment_method_id).
+        - Last 4 digits of card (useful for UX, not
+          considered cardholder data).
+        - Card brand (Visa/MC/Amex).
+        - Expiration month/year.
+
+        What you must never store:
+        - Full PAN (16 digits) - puts you in scope.
+        - CVV (3-4 digit security code) - PCI prohibits
+          storing it AT ALL, even encrypted, even briefly.
+        - Full magnetic stripe / chip data.
+
+        Logging trap: a debug log that prints the request
+        body containing a PAN puts the log destination in
+        scope. Standard mitigation: PAN filter on log
+        pipelines.
+      common_mistakes: |
+        - Building a "we'll store card numbers ourselves"
+          path because tokenization felt limiting. Scope
+          explodes; cost balloons.
+        - Logging full request bodies including card data.
+        - Caching the PAN in Redis briefly. In scope.
+        - Treating tokens as cards. Tokens are NOT
+          cardholder data and have different security
+          properties (worthless to attackers outside your
+          processor account).
+      tradeoffs: |
+        Building your own card vault means full PCI Level 1
+        compliance: 6+ figures annually in audit, dedicated
+        security team, segregated infrastructure. Almost no
+        company does this who does not have to (only the
+        processors themselves and a handful of giants).
+        The tokenization-vendor approach is the default
+        because the scope reduction is massive.
+      related_concepts: [tokenization, pan, cvv, network-segmentation, compliance]
+    follow_ups:
+      - What is the difference between SAQ A and SAQ D?
+      - Why is CVV never allowed to be stored?
+      - How does Stripe.js / Elements reduce scope to SAQ A?

@@ -1,0 +1,408 @@
+section: backend-engineer
+topic:
+  slug: messaging-queues
+  name: Messaging - Kafka, RabbitMQ, SQS
+  description: Partitions, ordering, consumer groups, rebalance, exactly-once myths, retries, DLQs.
+  sort_order: 40
+
+questions:
+  - slug: kafka-partitions-and-ordering
+    title: What ordering guarantees does Kafka actually give?
+    difficulty: hard
+    frequency: high
+    tags: [kafka, ordering, partitions]
+    companies: [amazon, stripe, uber]
+    answer:
+      hint: Per-partition, not per-topic.
+      brief: |
+        Kafka guarantees ordering **within a single partition**, NOT
+        across partitions. Messages in a partition are appended,
+        offsets are monotonically increasing, consumers read them in
+        order.
+
+        To preserve ordering for related events (e.g. "all events for
+        order_id=42"), produce them with the same partition key so
+        they land on the same partition. The default partitioner
+        hashes the key.
+
+        Across partitions, order is undefined — even messages
+        produced from the same producer at the same time can be
+        consumed in different order.
+      common_mistakes: |
+        - Setting partition count = 1 to get global ordering →
+          throughput cap of one consumer thread, kills parallelism.
+        - Forgetting that adding partitions later breaks key-based
+          ordering (the same key now hashes to a different partition).
+        - Assuming "key = same partition forever" — true while
+          partition count is stable; not true across resizes.
+      real_world_examples: |
+        - Order events partitioned by order_id → guaranteed ordering
+          per order, parallelism across orders.
+        - Bank transactions partitioned by account_id.
+        - Outbox events partitioned by aggregate_id.
+      tradeoffs: |
+        Strong ordering = low parallelism (one partition). Loose
+        ordering = high parallelism (many partitions). Almost every
+        system wants the parallelism, with per-entity ordering via
+        partition key.
+      related_concepts: [partition-key, consumer-group, outbox, exactly-once]
+    follow_ups:
+      - What happens to ordering if you add partitions to an existing topic?
+      - How would you ensure ordered processing across multiple consumers?
+
+  - slug: consumer-group-rebalance
+    title: What problems appear when Kafka consumers rebalance frequently?
+    difficulty: hard
+    frequency: high
+    tags: [kafka, consumer-group, rebalance]
+    companies: [stripe, uber, amazon]
+    answer:
+      hint: Stop-the-world; partition reassignment; in-flight work lost.
+      brief: |
+        A rebalance happens when the consumer group membership
+        changes — a consumer joins, leaves, or stops heartbeating
+        (slow processing, GC pause, network blip). The group
+        coordinator pauses ALL consumers, reassigns partitions, and
+        resumes.
+
+        Pathologies:
+
+        - **Cascading rebalances** — slow consumer times out (default
+          10s session.timeout) → rebalance starts → partitions
+          reassigned → new consumer is slow with the unfamiliar
+          state → it times out → rebalance → ...
+        - **Duplicate processing** — if a consumer was mid-batch when
+          its session expired, the partition is reassigned BEFORE its
+          last commit. The new owner re-reads from the last committed
+          offset; the in-flight batch gets processed twice.
+        - **Cold-cache problems** — newly-assigned consumer doesn't
+          have warm caches / DB connections for that partition; first
+          batches are slow.
+      deep: |
+        Mitigations:
+
+        - **`max.poll.interval.ms`** — give yourself enough time to
+          process a batch. Default 5 min.
+        - **`max.poll.records`** — smaller batches finish faster.
+        - **Incremental cooperative rebalancing** (cooperative-sticky
+          assignor) — only the partitions that actually change are
+          paused, not the whole group. Greatly reduces rebalance pain.
+        - **Static membership** (`group.instance.id`) — survives
+          short restarts without triggering rebalance.
+      common_mistakes: |
+        - Long blocking calls inside `poll()` loop → session timeout →
+          rebalance.
+        - Auto-commit (`enable.auto.commit=true`) → commits happen
+          on poll boundaries, you can lose in-flight work on
+          rebalance.
+        - Manually committing AFTER processing without idempotent
+          consumer logic — duplicates on rebalance.
+      real_world_examples: |
+        Cooperative rebalancing (KIP-429) was a huge production win
+        for high-throughput Kafka users. Confluent's docs cite ~10x
+        improvement in pause-time during rebalance.
+      tradeoffs: |
+        Smaller batches + tighter timeouts = faster recovery but
+        higher overhead per message. Static membership = fewer
+        rebalances but slow recovery from genuine node death.
+      related_concepts: [cooperative-rebalance, static-membership, idempotent-consumer]
+    follow_ups:
+      - What's the difference between eager and cooperative rebalance?
+      - When should you use static membership?
+
+  - slug: exactly-once-semantics
+    title: Does Kafka give "exactly-once" delivery? Be precise.
+    difficulty: hard
+    frequency: high
+    tags: [kafka, exactly-once, transactions]
+    companies: [stripe, amazon, confluent]
+    answer:
+      hint: Exactly-once SEMANTICS within Kafka. Not end-to-end across systems.
+      brief: |
+        Kafka offers **Exactly-Once Semantics (EOS)** for read-process-
+        write pipelines THAT STAY WITHIN KAFKA — i.e., consume from
+        topic A, transform, produce to topic B, atomically commit
+        offsets + produces in one transaction. Available since 0.11.
+
+        It does NOT give exactly-once delivery to external systems
+        (DBs, HTTP APIs). The moment you write to something Kafka
+        doesn't control, you're back to at-least-once + idempotency.
+
+        Common confusion: "we use Kafka so it's exactly-once". No —
+        your downstream write to Postgres / Redis / Stripe is the
+        weak link.
+      deep: |
+        How EOS works inside Kafka:
+
+        - Producer gets a transactional ID, opens a transaction.
+        - Writes to topic B (and offset commit topic for the source
+          partition).
+        - Commit transaction — either all writes appear, or none.
+
+        Cost: 2-phase commit overhead (~10-30% throughput hit),
+        consumers must use `read_committed` isolation to skip
+        aborted transactions.
+
+        For Kafka -> external system, use **at-least-once + consumer
+        idempotency**: tag every message with a unique id, consumer
+        deduplicates before applying.
+      common_mistakes: |
+        - Calling Kafka EOS a "solved exactly-once across systems".
+        - Producing to an external DB inside a Kafka transaction —
+          doesn't atomically commit with Kafka.
+        - Forgetting `isolation.level=read_committed` on the
+          downstream consumer.
+      real_world_examples: |
+        - Kafka Streams uses EOS internally for stateful
+          transformations.
+        - Confluent's "Designing Event-Driven Systems" book has the
+          canonical writeup.
+      tradeoffs: |
+        EOS within Kafka: real, useful, ~20% throughput cost. EOS to
+        external systems: doesn't exist; design with idempotency.
+      related_concepts: [outbox, idempotency, two-phase-commit, kafka-streams]
+    follow_ups:
+      - How do Kafka transactions work under the hood?
+      - Why is true exactly-once across systems impossible?
+
+  - slug: kafka-vs-rabbitmq-deep
+    title: Pick Kafka or RabbitMQ for a payment-processing pipeline. Justify.
+    difficulty: hard
+    frequency: medium
+    tags: [kafka, rabbitmq, architecture-choice]
+    companies: [stripe, amazon]
+    answer:
+      brief: |
+        Depends on requirements:
+
+        **RabbitMQ wins when**:
+        - Per-message routing complexity (topic exchanges, headers,
+          dead-letter routing).
+        - Need per-message acks with selective requeue.
+        - Lower throughput (~10k msg/sec is plenty), but rich
+          delivery guarantees.
+        - Smaller team / simpler ops.
+
+        **Kafka wins when**:
+        - High throughput (100k+ msg/sec).
+        - Need replay — payment audit / analytics consumers come
+          along later and want to re-process history.
+        - Multiple independent consumers reading the same stream.
+        - Source of truth for an event log (event sourcing).
+
+        For Stripe-scale payments: Kafka for the durable event log,
+        with idempotent consumers writing to Postgres. RabbitMQ in
+        the same architecture for things like "send email to merchant"
+        where you want flexible routing and don't need replay.
+      common_mistakes: |
+        - Picking Kafka for low throughput "because everyone uses it"
+          — RabbitMQ is much simpler if you don't need Kafka's scale.
+        - Picking RabbitMQ for an event log and being surprised when
+          you can't replay 6 months of events.
+      real_world_examples: |
+        Stripe (Kafka for event log + per-team service queues),
+        Shopify (Kafka for the main event bus, NSQ for some legacy),
+        Trivago (RabbitMQ for routing, Kafka for analytics).
+      related_concepts: [event-sourcing, dead-letter-queue, fan-out, replay]
+
+  - slug: dead-letter-queues
+    title: How do you design a Dead Letter Queue (DLQ)?
+    difficulty: medium
+    frequency: high
+    tags: [dlq, retries, kafka, rabbitmq]
+    companies: [stripe, amazon, uber]
+    answer:
+      hint: Bounded retries, then route off to a separate queue for human/automated review.
+      brief: |
+        Pattern: consumer attempts to process a message, fails, retries
+        N times with backoff, then publishes the message to a DLQ
+        topic/queue along with metadata (original topic, attempt
+        count, last error) and commits the offset.
+
+        Goals:
+
+        - **Don't block the partition** — a single poison message
+          should not stop progress for everything behind it.
+        - **Don't lose data** — the message lives on in the DLQ for
+          investigation.
+        - **Observability** — alert on DLQ depth growing.
+
+        Implementations:
+
+        - Kafka: `RetryTopicConfigurer` (Spring Kafka) creates
+          `topic`, `topic.retry`, `topic.dlt` automatically.
+        - RabbitMQ: built-in DLX (dead-letter exchange) with TTL
+          per retry tier.
+      common_mistakes: |
+        - Infinite in-process retries with `Thread.sleep()` →
+          consumer session times out → rebalance.
+        - No DLQ at all → first poison message blocks the partition
+          forever.
+        - DLQ with no monitoring → silently fills up; nobody notices
+          for weeks.
+        - Auto-replaying the DLQ without fixing the root cause →
+          infinite cycle.
+      real_world_examples: |
+        Stripe / Shopify / Uber all expose internal DLQ dashboards.
+        Engineering culture: DLQ depth is a tracked SLO.
+      tradeoffs: |
+        More tiers = better retry/backoff but more topics to manage.
+        Sweet spot is 3 tiers: immediate retry, delayed retry (e.g.
+        5 min), DLQ.
+      related_concepts: [retry, backoff, idempotency, poison-message]
+    follow_ups:
+      - How would you design exponential backoff across retry tiers?
+      - When would you choose to auto-replay vs manual review?
+
+  - slug: idempotent-consumer
+    title: What does it take to make a consumer truly idempotent?
+    difficulty: hard
+    frequency: high
+    tags: [idempotency, consumer, exactly-once]
+    companies: [stripe, amazon, datadog]
+    answer:
+      brief: |
+        Three approaches in increasing strength:
+
+        1. **Naturally idempotent operations** — UPSERT by primary
+           key, SET (not INCREMENT) a value, idempotent HTTP PUTs.
+           Re-processing the same message has no extra effect.
+        2. **Dedup table** — consumer keeps a table of processed
+           event_ids; checks before applying. Bound it with a TTL.
+        3. **Outbox + dedup** — combine event sourcing with a dedup
+           cache.
+
+        Note: just having "unique event_id" isn't enough. You need to
+        check it BEFORE the side effect, atomically with the side
+        effect (or via UPSERT). A read-then-write race lets dupes
+        through.
+      deep: |
+        Atomicity story:
+
+        ```sql
+        INSERT INTO processed_events (event_id) VALUES (?)
+          ON CONFLICT (event_id) DO NOTHING;
+        -- If affected rows = 1, this is the first time. Process.
+        -- If affected rows = 0, already processed. Skip.
+        ```
+
+        Wrap the dedup insert + the business write in one
+        transaction. If business write fails, the dedup row should
+        roll back so retry works.
+      common_mistakes: |
+        - Checking dedup table, then sleeping/doing work, then writing
+          — race window.
+        - Bounded dedup table with too-short TTL → eventual dupes
+          when a delayed redelivery lands after TTL.
+        - "Idempotent" UPSERT where the message contains a count
+          that should be added, not set — the natural-idempotency
+          assumption is violated.
+      real_world_examples: |
+        Stripe's idempotency keys are this exact pattern, applied to
+        the public API. Internally their event pipelines use the
+        same.
+      related_concepts: [outbox, dedup, exactly-once, upsert]
+
+  - slug: kafka-vs-redis-streams
+    title: When would you pick Redis Streams over Kafka?
+    difficulty: medium
+    frequency: low
+    tags: [redis, streams, kafka]
+    answer:
+      brief: |
+        **Redis Streams** wins when:
+        - You already have Redis and don't want a Kafka cluster.
+        - Throughput is moderate (tens of thousands/sec, not
+          millions).
+        - You need low setup overhead, simple ops.
+        - Use cases: real-time notifications, transient task queues,
+          per-user activity streams.
+
+        **Kafka** wins when:
+        - Throughput / durability / replay across long retention.
+        - Multiple independent consumer groups at scale.
+        - You need broker-side stream processing (Kafka Streams,
+          Flink).
+        - You want true horizontal scaling.
+
+        Redis Streams supports consumer groups (`XGROUP`), acks,
+        pending lists — looks superficially like Kafka, but it's a
+        single-node store underneath (with replication). Don't pick
+        it for a Kafka-scale workload.
+      related_concepts: [kafka, redis, fan-out, durability]
+
+  - slug: schema-evolution
+    title: How do you handle schema evolution in a Kafka pipeline?
+    difficulty: hard
+    frequency: medium
+    tags: [schema, avro, protobuf, kafka]
+    answer:
+      brief: |
+        Use a **schema registry** (Confluent Schema Registry / Apicurio)
+        with a binary format (Avro, Protobuf, JSON Schema).
+        Producers register the schema, consumers fetch by id. The
+        registry enforces compatibility rules per subject:
+
+        - **BACKWARD** — new consumers can read old messages.
+        - **FORWARD** — old consumers can read new messages.
+        - **FULL** — both.
+        - **NONE** — no checks (don't).
+
+        Practical rules:
+
+        - **Add optional fields with defaults** → backward + forward
+          compatible.
+        - **Remove fields with defaults** → backward compatible.
+        - **Renaming or changing types** → break; need an aliased
+          field or new topic version.
+      common_mistakes: |
+        - JSON without schema registry → producers send slightly
+          different shapes, consumers crash on unknown fields.
+        - Adding a required field without a default → breaks
+          consumers.
+        - Skipping compatibility checks "to ship fast" → 3 months
+          later, a service rolls back to an older version and can't
+          read current messages.
+      real_world_examples: |
+        Most large Kafka shops (LinkedIn, Confluent customers,
+        many fintechs) standardize on Avro + Schema Registry for
+        anything beyond toy data.
+      related_concepts: [avro, protobuf, schema-registry, compatibility]
+
+  - slug: redis-persistence
+    title: How does Redis persist data, and what does each mode cost?
+    difficulty: medium
+    frequency: medium
+    tags: [redis, persistence, aof, rdb]
+    answer:
+      brief: |
+        Two modes (can be combined):
+
+        - **RDB (snapshot)** — fork + write the whole dataset to disk
+          periodically. Fast restart, small files. Loses everything
+          between snapshots on crash.
+        - **AOF (append-only file)** — log every write command. On
+          restart, replay. Three fsync policies:
+          - `always` — fsync per command (slowest, safest)
+          - `everysec` — fsync once a second (default, ~1s loss
+            window)
+          - `no` — never fsync (OS decides)
+
+        Best of both: AOF + occasional RDB rewrites
+        (`appendonly yes` + `aof-use-rdb-preamble yes`). AOF is
+        durable; RDB preamble keeps file small and replay fast.
+      common_mistakes: |
+        - Treating Redis as durable with default config
+          (`appendonly no`, only RDB snapshots every minute). Will
+          lose data on crash.
+        - Enabling AOF without thinking about disk I/O cost — every
+          write hits disk, throughput drops.
+        - Using a Redis cluster for important data without a backup
+          policy.
+      real_world_examples: |
+        - Redis as session store: usually AOF + replica.
+        - Redis as cache: persistence often disabled entirely (cache
+          is rebuilt from origin).
+        - Redis as primary DB (e.g. Twitter timeline cache): AOF +
+          frequent backups + replication.
+      related_concepts: [aof, rdb, fsync, replication]

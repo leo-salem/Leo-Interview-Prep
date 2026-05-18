@@ -1,0 +1,613 @@
+section: system-design
+topic:
+  slug: cap-theorem
+  name: CAP Theorem and PACELC
+  description: Brewer's CAP conjecture, Gilbert-Lynch formal proof, common misconceptions, and the PACELC extension. Every question sourced.
+  sort_order: 60
+
+resources:
+  - title: "System Design Primer - CAP theorem"
+    url: https://github.com/donnemartin/system-design-primer#cap-theorem
+    description: donnemartin/system-design-primer canonical CAP section
+    source_repo: donnemartin/system-design-primer
+  - title: "Wikipedia - CAP theorem"
+    url: https://en.wikipedia.org/wiki/CAP_theorem
+    description: Brewer's 2000 conjecture, Gilbert-Lynch 2002 formal proof, common misunderstandings
+  - title: "Please stop calling databases CP or AP - Martin Kleppmann"
+    url: https://martin.kleppmann.com/2015/05/11/please-stop-calling-databases-cp-or-ap.html
+    description: Why the CP/AP labelling is misleading and what CAP actually covers
+  - title: "Wikipedia - PACELC design principle"
+    url: https://en.wikipedia.org/wiki/PACELC_design_principle
+    description: Abadi's extension of CAP that covers the latency/consistency tradeoff in normal operation
+
+questions:
+  - slug: cap-formal-statement
+    title: State the CAP theorem formally - what does it actually guarantee?
+    difficulty: medium
+    frequency: high
+    tags: [cap, distributed-systems, consistency]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/CAP_theorem
+    source_section: "Formal definition (Gilbert & Lynch, 2002)"
+    body: |
+      Eric Brewer presented CAP as a conjecture at PODC 2000. Seth
+      Gilbert and Nancy Lynch (MIT) published a formal proof in 2002.
+      State the formal definitions of each property and what the
+      theorem says is impossible.
+    answer:
+      hint: Three properties; the theorem says you can guarantee at most TWO under network partitions, not all three at once.
+      brief: |
+        Per Gilbert and Lynch's formal proof, the three properties
+        of a distributed data store are:
+
+        - **Consistency (C)**: every read receives the most recent
+          write or an error.
+        - **Availability (A)**: every request received by a
+          non-failing node must result in a response.
+        - **Partition Tolerance (P)**: the system continues to
+          operate despite messages being dropped (or arbitrarily
+          delayed) by the network.
+
+        The theorem proves that no distributed data store can
+        simultaneously guarantee all three. When a network partition
+        occurs, the system must choose between consistency and
+        availability.
+      deep: |
+        The formal model in the Gilbert-Lynch paper is intentionally
+        narrow: a single read/write register. Within that model the
+        impossibility is rigorous. Outside that model (multi-object
+        transactions, replication topology, latency) CAP doesn't say
+        much - which is the source of most popular misuse.
+
+        Key terms in the formal definitions:
+        - "Most recent write" in the Consistency definition means
+          linearizability - a stronger notion than "eventual
+          consistency" or "session consistency".
+        - "Non-failing node" in the Availability definition: a
+          response from a partitioned-away node is still
+          considered availability.
+        - "Partition tolerance" is unusual among the three because
+          it's a property of the WORLD (networks fail) rather than
+          a property of the system. You don't really get to choose
+          P; you get to choose how the system reacts.
+      tradeoffs: |
+        What the formal statement does NOT cover:
+        - Crashes, disk failures, software bugs.
+        - Multi-object transactions.
+        - Latency / performance tradeoffs (that's PACELC's domain).
+        - Degree of consistency (linearizable vs sequential vs
+          causal vs eventual).
+      related_concepts: [linearizability, partition-tolerance, pacelc]
+    follow_ups:
+      - When does the CAP impossibility actually trigger?
+      - What's the difference between linearizability and "consistency"?
+      - Does CAP apply to a single-node database?
+
+  - slug: cap-two-of-three-misconception
+    title: "Is it true that you must always pick 2 of 3 from CAP?"
+    difficulty: medium
+    frequency: high
+    tags: [cap, misconceptions, distributed-systems]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/CAP_theorem
+    source_section: "Misunderstandings (Brewer 2012 clarification)"
+    body: |
+      A common shorthand for CAP is "pick two of three". Brewer
+      himself called this framing misleading in 2012. What's the
+      more accurate statement?
+    answer:
+      hint: The tradeoff is during PARTITIONS, not continuously. Most of the time you can have both C and A.
+      brief: |
+        The "pick 2 of 3" framing is misleading because:
+
+        1. **You don't get to choose P** - networks DO partition.
+           So in practice the only real choice is between C and A
+           during a partition.
+        2. **The choice is conditional** - when there's no partition,
+           a well-designed system can offer both consistency AND
+           availability. Brewer's 2012 clarification:
+           "System designers only need to sacrifice consistency or
+           availability in the presence of partitions; partition
+           management and recovery techniques exist."
+
+        The accurate statement is: during a network partition, a
+        distributed data store must choose between consistency and
+        availability for affected operations. Outside of partitions,
+        both are achievable.
+      deep: |
+        Practical implications:
+
+        - Most modern systems aren't statically "CP" or "AP" - they
+          shift behavior based on partition detection.
+        - You can have different consistency choices PER OPERATION
+          within one system (e.g. strong consistency for writes,
+          eventual for reads).
+        - "Recovery" after a partition matters as much as the
+          behavior during one - the system has to reconcile divergent
+          state without data loss.
+
+        Brewer's 2012 essay ("CAP Twelve Years Later") reframed the
+        original conjecture as a guideline for designing partition-
+        aware systems, not a strict either/or constraint.
+      common_mistakes: |
+        Wrong takes interview candidates often have:
+        - "Postgres is CP" - more accurate per PACELC is PC/EC.
+        - "DynamoDB is AP" - actually defaults to strongly-consistent
+          reads via a strong leader, with optional eventual reads.
+        - "Cassandra is AP, therefore inconsistent" - Cassandra
+          offers tunable consistency per query (ONE / QUORUM / ALL).
+      tradeoffs: |
+        Practical reframe to use in interviews:
+        - Don't label a database CP or AP - describe its behavior
+          DURING a partition and the consistency levels it offers
+          per operation.
+      related_concepts: [pacelc, partition-recovery, tunable-consistency]
+    follow_ups:
+      - How does Cassandra's tunable consistency interact with CAP?
+      - What's "partition recovery" and why does it matter?
+      - When have you knowingly chosen A over C in your own work?
+
+  - slug: cp-vs-ap-examples
+    title: Give concrete examples of CP and AP systems and when each is appropriate.
+    difficulty: medium
+    frequency: high
+    tags: [cap, examples, design-decisions]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer#cap-theorem
+    source_section: "CP - consistency and partition tolerance / AP - availability and partition tolerance"
+    body: |
+      Walk through the canonical CP and AP positioning per the
+      system-design-primer, and give examples of where each fits a
+      product requirement.
+    answer:
+      hint: CP - banking, locks, leadership election. AP - feeds, caches, anything tolerant of eventual consistency.
+      brief: |
+        Per the system-design-primer characterizations:
+
+        - **CP (Consistency + Partition Tolerance)**: "Waiting for a
+          response from the partitioned node might result in a
+          timeout error. CP is a good choice if your business needs
+          require atomic reads and writes."
+
+          Examples: banking transactions, distributed locks,
+          leadership election, inventory counters where overselling
+          is unacceptable.
+
+        - **AP (Availability + Partition Tolerance)**: "Responses
+          return the most readily available version of the data
+          available on any node, which might not be the latest.
+          Writes might take some time to propagate when the
+          partition is resolved. AP is a good choice if the business
+          needs to allow for eventual consistency or when the system
+          needs to continue working despite external errors."
+
+          Examples: social feeds, like counters, shopping cart
+          contents (often), DNS, CDNs.
+      deep: |
+        The choice often hinges on the cost of being wrong:
+
+        - **Counting money**: CP - a brief unavailability is far
+          better than a wrong balance.
+        - **Counting likes**: AP - missing a like for 30 seconds is
+          fine; refusing to serve a post is not.
+
+        Within ONE product you typically need BOTH:
+        - Payment processing: CP.
+        - User feed of recent payments: AP, eventually consistent.
+
+        Practical pattern: route different operations through
+        different storage layers based on their consistency
+        requirements. Don't try to make one DB serve both extremes.
+      tradeoffs: |
+        Recovery characteristics matter as much as runtime choice:
+        - CP systems may be unavailable during a partition but
+          have an easier reconciliation story.
+        - AP systems remain available but must reconcile divergent
+          state when the partition heals (last-write-wins, CRDTs,
+          application-level merging).
+      related_concepts: [eventual-consistency, strong-consistency, crdts, conflict-resolution]
+    follow_ups:
+      - How does Cassandra's tunable consistency interact with this?
+      - When would you intentionally have a CP service in front of an AP one (or vice versa)?
+      - What's a CRDT and when does it help with AP reconciliation?
+
+  - slug: kleppmann-stop-cp-or-ap
+    title: Why does Martin Kleppmann argue we should "stop calling databases CP or AP"?
+    difficulty: hard
+    frequency: medium
+    tags: [cap, kleppmann, critique]
+    source_repo: kleppmann-blog
+    source_url: https://martin.kleppmann.com/2015/05/11/please-stop-calling-databases-cp-or-ap.html
+    source_section: "Please stop calling databases CP or AP"
+    body: |
+      Kleppmann (author of "Designing Data-Intensive Applications")
+      published a widely-cited critique of the CP/AP labeling. What
+      are his main arguments?
+    answer:
+      hint: The CAP model is narrow (single read/write register); real databases don't fit either bucket cleanly; the labels invite misuse.
+      brief: |
+        Kleppmann's main arguments:
+
+        1. **The CAP model is a single read/write register** - that's
+           it. Modern databases handle transactions across many
+           objects, replicas, partitions; the model doesn't say
+           anything about those richer behaviors.
+
+        2. **Most software doesn't neatly fit one of two buckets** -
+           "even though most software doesn't neatly fit one of those
+           two buckets, people try to shoehorn software into one."
+           A single system may have different consistency
+           characteristics for different operations.
+
+        3. **CAP-available is not "highly available"** - the CAP
+           definition allows a system to be arbitrarily slow; that's
+           not what most engineers mean by "available".
+
+        4. **CAP doesn't cover most real-world faults** - crashes,
+           reboots, disk failures, software bugs, latency. It only
+           proves an impossibility under a narrow fault model
+           (network partitions).
+
+        Recommendation: use more precise terminology (Doug Terry's
+        consistency levels, Peter Bailis's isolation work) and
+        reason about tradeoffs case by case rather than applying
+        binary labels.
+      deep: |
+        Why this matters for interviews:
+
+        Saying "Postgres is CP" or "Cassandra is AP" sounds
+        confident but is technically a category error. A better
+        answer describes the SPECIFIC tradeoffs a database makes:
+
+        - What does a write commit guarantee?
+        - What's the read consistency level by default? Per-query?
+        - What happens during a leader failover?
+        - What happens during a network partition between replicas?
+        - What's the recovery mechanism?
+
+        Engineers who have read Kleppmann's DDIA tend to think
+        about consistency along a spectrum (linearizable ->
+        sequential -> causal -> eventual) rather than a binary.
+
+        Kleppmann mentions PACELC but says he doesn't find it more
+        enlightening than CAP - he prefers describing actual
+        behavior over framework labeling.
+      common_mistakes: |
+        Mistakes Kleppmann is pushing back against:
+        - Treating CAP categories as immutable database properties.
+        - Confusing "available" in the CAP sense with general
+          uptime/availability.
+        - Treating eventual consistency as a single thing (it's a
+          family with many flavors).
+      tradeoffs: |
+        Practical guidance from Kleppmann:
+        - Describe consistency per-operation, not per-database.
+        - Distinguish "available" (any response) from "low latency"
+          (response within X ms).
+        - Treat partition tolerance as something the world forces,
+          not a choice.
+      related_concepts: [linearizability, ddia, consistency-spectrum]
+    follow_ups:
+      - What's the difference between linearizability and serializability?
+      - What's Doug Terry's consistency spectrum?
+      - How would you describe Postgres' consistency model WITHOUT using "CP"?
+
+  - slug: pacelc-extension
+    title: What is PACELC and how does it extend CAP?
+    difficulty: medium
+    frequency: medium
+    tags: [pacelc, abadi, latency]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/PACELC_design_principle
+    source_section: "Definition - PACELC formulation by Daniel Abadi"
+    body: |
+      Daniel Abadi proposed PACELC to address what he saw as a major
+      omission in CAP. What does PACELC stand for and what does it
+      add?
+    answer:
+      hint: It adds the latency-vs-consistency tradeoff that exists even WHEN THERE IS NO PARTITION.
+      brief: |
+        PACELC stands for:
+        - **PA** / **PC**: under a Partition, choose Availability
+          or Consistency (this is CAP).
+        - **EL** / **EC**: Else (no partition), choose Latency or
+          Consistency.
+
+        Abadi's argument, in his own words: "Ignoring the
+        consistency/latency trade-off of replicated systems is a
+        major oversight [in CAP], as it is present at all times
+        during system operation, whereas CAP is only relevant in
+        the arguably rare case of a network partition."
+
+        Standard PACELC classifications:
+        - **Cassandra**: PA/EL - under partition gives up
+          consistency for availability; under normal operation
+          gives up consistency for lower latency.
+        - **PostgreSQL**: PC/EC - refuses to give up consistency,
+          paying availability and latency costs.
+        - **MongoDB**: PA/EC - under partition gives up consistency
+          for availability, but under normal operation favors
+          consistency.
+        - **DynamoDB**: strong-leader writes (PC-ish), tunable
+          read consistency.
+      deep: |
+        Why PACELC matters more than CAP for real architectural
+        decisions:
+
+        Partitions are RARE (a few times per year on most
+        production networks). Latency vs consistency is a tradeoff
+        you face EVERY READ. So PACELC captures the dominant cost
+        you'll actually pay for choosing strong consistency.
+
+        Concretely:
+        - A strongly-consistent read from a leader may take 5ms
+          locally but 100ms cross-region. That's an EC choice.
+        - An eventually-consistent read from a local replica takes
+          1ms regardless of region. That's an EL choice.
+
+        Most modern globally-distributed systems are EL by default,
+        with optional EC mode for specific operations.
+      tradeoffs: |
+        Limitations of PACELC:
+        - Still binary (E-L vs E-C). Real systems are spectrum.
+        - Doesn't cover write latency separately from read
+          latency.
+        - Doesn't model the COST of being wrong (some apps tolerate
+          inconsistency cheaply; others lose money).
+        - Kleppmann's critique: not really more enlightening than
+          CAP for understanding specific behaviors.
+      related_concepts: [cap-theorem, abadi, eventual-consistency, multi-region]
+    follow_ups:
+      - Would you rather have PC/EC or PA/EL for a payment system?
+      - How does cross-region latency interact with EC choice?
+      - When is EL clearly wrong?
+
+  - slug: cap-during-vs-outside-partition
+    title: What does a "CP" database do during a partition vs. when there's no partition?
+    difficulty: medium
+    frequency: medium
+    tags: [cap, partition-handling, recovery]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer#cap-theorem
+    source_section: "CP - consistency and partition tolerance"
+    body: |
+      "CP" describes behavior under partition. But what's the actual
+      runtime experience - what does a client see during and after
+      a partition?
+    answer:
+      hint: During partition - timeouts or errors on the unreachable side. After partition - reconciliation might roll back uncommitted writes.
+      brief: |
+        Per the system-design-primer's CP characterization:
+        "Waiting for a response from the partitioned node might
+        result in a timeout error."
+
+        Practical experience:
+
+        **During the partition**:
+        - On the side that retains quorum: writes succeed, reads
+          are consistent.
+        - On the partitioned-away minority: writes are REJECTED
+          or HANG until they can reach the quorum side. Reads may
+          serve stale data, return errors, or block.
+        - Clients hitting the minority side see elevated error rate
+          or latency.
+
+        **After the partition heals**:
+        - The minority side rejoins, catches up on missed writes.
+        - Any writes that were in-flight on the minority side at
+          the moment of partition are typically discarded (they
+          never committed).
+        - Cluster returns to normal operation within seconds.
+      deep: |
+        Specific implementations vary:
+
+        - **Raft / Paxos clusters** (etcd, Consul, Zookeeper): the
+          side without quorum is unable to commit writes or serve
+          consistent reads. New leader elected if leader was on
+          the minority side.
+
+        - **MongoDB replica set**: primary on majority side stays
+          primary; minority secondaries can't replicate, may serve
+          stale reads if configured.
+
+        - **Postgres with synchronous replication**: writes block
+          if the synchronous replica is unreachable; you choose
+          whether to allow asynchronous fallback.
+
+        A subtle CP behavior: even READS can be unavailable on the
+        minority side, because without quorum you can't prove the
+        data you're reading is current.
+
+        Recovery is usually automated but the application MUST be
+        prepared for elevated latency / errors during the window.
+        Idempotent operations + retries with backoff are the
+        standard client-side coping mechanism.
+      common_mistakes: |
+        Mistakes to avoid:
+        - Assuming "CP" means the database always returns a
+          consistent answer - it might return AN ERROR instead.
+        - Assuming the application can ignore CP failures - any
+          synchronous code path through a CP database needs error
+          handling.
+        - Treating leader failover as instantaneous - typical
+          Raft failover is 5-30 seconds.
+      tradeoffs: |
+        CP databases trade away tail-availability for consistency.
+        Plan for:
+        - Application-level retries.
+        - Circuit breakers around DB calls.
+        - Graceful degradation when DB is unavailable.
+      related_concepts: [raft, paxos, quorum, leader-election, partition-recovery]
+    follow_ups:
+      - What's the difference between a Raft majority partition and a Paxos one?
+      - How long does Raft leader election typically take?
+      - How does this interact with synchronous vs async replication?
+
+  - slug: kleppmann-cap-doesnt-cover
+    title: What kinds of failures does CAP NOT cover?
+    difficulty: hard
+    frequency: low
+    tags: [cap, faults, real-world]
+    source_repo: kleppmann-blog
+    source_url: https://martin.kleppmann.com/2015/05/11/please-stop-calling-databases-cp-or-ap.html
+    source_section: "What does the CAP theorem actually prove?"
+    body: |
+      The popular framing treats CAP as covering "the tradeoffs in
+      distributed systems". Kleppmann argues it covers a much
+      narrower scenario. What's outside CAP's scope?
+    answer:
+      hint: CAP's fault model is just "messages dropped between nodes". It says nothing about crashes, disk failures, software bugs, latency, or multi-object transactions.
+      brief: |
+        Per Kleppmann's analysis, CAP's formal proof covers ONLY:
+        - A single read/write register.
+        - Network message loss as the fault.
+        - Linearizability as the consistency model.
+        - "Availability" defined as "any response" (no latency bound).
+
+        Real-world concerns CAP DOES NOT address:
+
+        1. **Node crashes, reboots, OOMs** - not in the model.
+        2. **Disk failures, data corruption** - not in the model.
+        3. **Software bugs** - not in the model.
+        4. **Latency** - CAP-available allows arbitrarily slow
+           responses. Most engineers wouldn't call a 60-second
+           response "available".
+        5. **Multi-object transactions** - CAP's register-level
+           model says nothing about cross-object consistency.
+        6. **Stronger or weaker consistency** - CAP only addresses
+           linearizability vs nothing; doesn't differentiate
+           sequential / causal / eventual / read-your-writes.
+        7. **Geographically distributed replication** - the cost of
+           cross-region consistency vs latency (this is what
+           PACELC tries to address).
+      deep: |
+        Why this matters: CAP is often invoked to JUSTIFY a design
+        decision ("we chose AP for availability"). But most real
+        availability problems aren't caused by network partitions -
+        they're caused by:
+        - Hardware failures (single-node crash, disk full).
+        - Resource exhaustion (memory leak, connection pool).
+        - Deployment errors (bad config, schema mismatch).
+        - Cascading failures (downstream slow -> timeouts pile up).
+        - Hot keys / hot partitions (scale issue, not consistency).
+
+        None of these are CAP problems. They're operational,
+        capacity, or design problems that CAP terminology doesn't
+        help you reason about.
+
+        A better mental model for production reliability includes:
+        - The actual failure modes you see (not just "network
+          partitions").
+        - The recovery time for each failure mode.
+        - The blast radius of each failure (one tenant, one
+          region, global).
+        - The cost of being wrong for each operation type.
+
+        Use CAP for the specific question it answers
+        (consistency vs availability under network partition), and
+        reach for other frameworks for the broader reliability
+        question.
+      common_mistakes: |
+        Misuses of CAP in interviews / design docs:
+        - "We chose AP" used to justify decisions that have nothing
+          to do with partition behavior.
+        - "It's CP, so we'll have downtime" - your downtime is
+          much more likely from a deploy bug than a partition.
+        - Treating CAP as a complete framework for reliability
+          engineering - it isn't.
+      tradeoffs: |
+        Reach for CAP only when:
+        - The question is specifically "during a network partition,
+          what do we choose?"
+        - Both sides of the partition need to serve writes
+          independently.
+        - You're explicitly designing partition-tolerance behavior.
+
+        For everything else use:
+        - Reliability engineering frameworks (SRE book).
+        - Specific consistency-model literature (DDIA, Bailis).
+        - Concrete failure-mode analysis from your own service.
+      related_concepts: [reliability-engineering, fault-tolerance, ddia, sre]
+    follow_ups:
+      - What's the difference between availability and uptime?
+      - How would you reason about latency vs consistency without invoking PACELC?
+      - What's the most common cause of unavailability in your experience?
+
+  - slug: cap-postgres-mongo-cassandra
+    title: Position Postgres, MongoDB, Cassandra, and DynamoDB under PACELC. Justify each.
+    difficulty: hard
+    frequency: medium
+    tags: [cap, pacelc, database-comparison]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/PACELC_design_principle
+    source_section: "Database classification under PACELC"
+    body: |
+      Place four common databases on the PACELC matrix. For each,
+      describe what they do under partition and in normal operation.
+    answer:
+      hint: Postgres PC/EC. Cassandra PA/EL. MongoDB PA/EC. DynamoDB has strong-leader writes; reads are tunable.
+      brief: |
+        Per the PACELC classifications:
+
+        - **PostgreSQL: PC/EC** - "refuses to give up consistency,
+          and will pay the availability and latency costs to
+          achieve it." Synchronous replication blocks if replicas
+          are unreachable; reads from the primary are linearizable.
+
+        - **Cassandra: PA/EL** - "if a partition occurs, gives up
+          consistency for availability, and under normal operation
+          gives up consistency for lower latency." Default reads
+          and writes are eventually consistent unless you ask for
+          QUORUM or ALL.
+
+        - **MongoDB: PA/EC** - "guarantees reads and writes to be
+          consistent" by default in normal operation, but during a
+          partition, the minority side may serve stale reads to
+          stay available depending on read preference config.
+
+        - **DynamoDB**: strong-leader writes (every write strictly
+          serialized through a leader); reads default to strongly
+          consistent but eventually consistent reads are available
+          opt-in.
+      deep: |
+        Important caveats - "default" matters:
+
+        - Cassandra's CL (consistency level) is per-operation. You
+          can write at QUORUM and read at QUORUM to get strong
+          consistency (R + W > N rule); the "PA/EL" label is the
+          default behavior. Per-query tuning makes Cassandra not
+          a single point on PACELC.
+
+        - MongoDB read concerns (local, majority, linearizable) and
+          write concerns (w:1, w:majority) similarly shift the
+          PACELC behavior per operation.
+
+        - DynamoDB's strong-consistent reads pay 2x the RCU cost
+          and have higher latency than eventually-consistent
+          reads - the EL/EC choice is literally a billing line.
+
+        - Postgres can be configured for ASYNCHRONOUS replication,
+          which makes it more PA/EL between primary and replicas
+          while remaining PC at the primary.
+
+        Bottom line: PACELC labels describe DEFAULTS. Real
+        production deployments tune per-operation.
+      common_mistakes: |
+        Pitfalls:
+        - Treating "Cassandra is AP" as final. It's tunable.
+        - Treating "Postgres is CP" without distinguishing
+          synchronous vs async replication.
+        - Forgetting that DynamoDB's two read modes have different
+          consistency AND different cost.
+        - Confusing MongoDB's read preferences (where to read
+          from) with read concerns (consistency level).
+      tradeoffs: |
+        How to USE this in an interview:
+        - When asked "which database for X?", articulate which
+          operations need which consistency, not just which DB.
+        - Avoid one-line labels; describe the configuration.
+      related_concepts: [tunable-consistency, read-concern, write-concern, quorum]
+    follow_ups:
+      - How do Cassandra's R, W, N values produce strong consistency?
+      - What's the difference between MongoDB's read concern and read preference?
+      - When would you use DynamoDB strongly-consistent reads despite the extra cost?

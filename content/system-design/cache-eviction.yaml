@@ -1,0 +1,331 @@
+section: system-design
+topic:
+  slug: cache-eviction
+  name: Cache Eviction Policies
+  description: LRU, LFU, FIFO, ARC, TinyLFU, and Redis maxmemory-policy options.
+  sort_order: 145
+
+resources:
+  - title: "Redis Key Eviction"
+    url: https://redis.io/docs/latest/develop/reference/eviction/
+    description: Official Redis docs covering maxmemory and every eviction policy.
+  - title: "Cache Replacement Policies - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Cache_replacement_policies
+    description: General overview of LRU, LFU, FIFO, MRU, ARC, Clock, and related algorithms.
+
+questions:
+  - slug: why-cache-eviction
+    title: Why does a cache need an eviction policy at all?
+    difficulty: easy
+    frequency: high
+    tags: [cache, eviction, memory]
+    source_repo: redis
+    source_url: https://redis.io/docs/latest/develop/reference/eviction/
+    source_section: "Overview"
+    body: |
+      A junior engineer asks why Redis cannot just keep growing its memory forever.
+      Explain why eviction exists and what the alternative looks like.
+    answer:
+      hint: Memory is bounded; you either evict, error, or crash.
+      brief: |
+        A cache lives in RAM, which is finite. Once it hits its memory limit (Redis's
+        maxmemory setting, for instance), the engine has three options: refuse new
+        writes, crash, or remove something. Eviction is the third option and the only
+        one that keeps the cache useful.
+
+        The eviction policy is the rule the engine uses to decide which key to remove.
+        Redis even ships a noeviction policy that returns an error on writes - useful
+        when the cache is also the source of truth and silent data loss is unacceptable.
+      related_concepts: [memory-management, ttl, maxmemory]
+    follow_ups:
+      - When does noeviction make sense?
+      - What is the difference between eviction and TTL-based expiration?
+
+  - slug: lru-vs-lfu
+    title: Compare LRU and LFU eviction.
+    difficulty: medium
+    frequency: high
+    tags: [lru, lfu, recency, frequency]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Cache_replacement_policies
+    source_section: "LRU and LFU"
+    body: |
+      Walk through the two most common cache replacement policies and the workloads
+      where each one wins.
+    answer:
+      hint: LRU bets on recency; LFU bets on long-term popularity.
+      brief: |
+        LRU (Least Recently Used) evicts whatever has not been touched for the longest
+        time. It assumes that recently accessed items are likely to be accessed again -
+        the temporal locality assumption. It is simple, works well for most general
+        workloads, and is the default for many caches.
+
+        LFU (Least Frequently Used) tracks how often each item has been accessed and
+        evicts the rarest. It captures long-term popularity: a celebrity profile that is
+        always hot stays cached even if it happened not to be touched in the last few
+        seconds.
+      deep: |
+        LRU's weakness is scan resistance. A one-time bulk scan (a backup job, an
+        analytics query) reads every key once, which pushes all the genuinely popular
+        keys out of the cache. The scan then ends, the cache is cold, and hit rate
+        crashes.
+
+        LFU resists scans because the scan keys never accumulate frequency, but it has
+        its own problem: yesterday's hot key stays cached forever even after it stops
+        being popular. Real LFU implementations - including Redis's - add time decay so
+        old counts fade, blending LFU and LRU behaviour.
+      tradeoffs: |
+        Recency bias (LRU) vs frequency bias (LFU). Mixed workloads often want a hybrid
+        like ARC or TinyLFU.
+      related_concepts: [scan-resistance, temporal-locality, arc, tinylfu]
+    follow_ups:
+      - What is scan resistance and which policies have it?
+      - Why does pure LFU need a decay mechanism?
+
+  - slug: fifo-and-random
+    title: When is FIFO or random eviction good enough?
+    difficulty: medium
+    frequency: low
+    tags: [fifo, random, eviction]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Cache_replacement_policies
+    source_section: "FIFO and Random"
+    body: |
+      LRU and LFU sound smarter than FIFO or random eviction. When would you actually
+      pick the simpler ones?
+    answer:
+      hint: When the access pattern is uniform or when bookkeeping cost dominates.
+      brief: |
+        FIFO simply evicts the oldest insertion, regardless of how often it has been
+        used. It needs almost no bookkeeping - one queue pointer - so it is attractive
+        in hardware caches and embedded systems.
+
+        Random eviction picks a victim uniformly at random. It also needs no metadata
+        and, surprisingly, performs competitively with LRU on workloads where access is
+        roughly uniform. The Wikipedia article notes that ARM processors use random
+        replacement specifically for its simplicity.
+
+        If your workload has clear locality, LRU or LFU will beat both. If it does not,
+        the smarter policy buys nothing while costing memory and CPU per access.
+      tradeoffs: |
+        Hit rate vs implementation cost. Smarter policies need per-key metadata that
+        eats into the cache itself.
+      related_concepts: [eviction-cost, uniform-access]
+    follow_ups:
+      - Why is the metadata cost of LRU non-trivial in a billion-key cache?
+      - When does Redis use allkeys-random and what workload fits it?
+
+  - slug: clock-and-approximated-lru
+    title: How does Redis approximate LRU instead of implementing it exactly?
+    difficulty: hard
+    frequency: medium
+    tags: [redis, lru, approximation, sampling]
+    source_repo: redis
+    source_url: https://redis.io/docs/latest/develop/reference/eviction/
+    source_section: "LRU Approximation"
+    body: |
+      True LRU requires a doubly-linked list updated on every access. Redis serves
+      millions of ops per second. Explain how it avoids paying full LRU cost.
+    answer:
+      hint: Sample N random keys per eviction and evict the oldest seen.
+      brief: |
+        Redis does not maintain a strict global LRU order. Instead, on each eviction it
+        samples a small number of random keys (maxmemory-samples, default 5) and evicts
+        the one with the oldest access timestamp. With Redis 3+, it also keeps a pool of
+        the best eviction candidates seen across samples, so quality improves over time.
+
+        Increasing maxmemory-samples to 10 makes the approximation closer to true LRU at
+        the cost of CPU per eviction. The tradeoff is deliberate: a perfect LRU
+        implementation would require a linked-list pointer per key, which on a billion
+        keys is a lot of RAM.
+      deep: |
+        The Clock algorithm (also known as second-chance) is a similar idea used in OS
+        page replacement: each entry has a reference bit, a hand sweeps the entries, and
+        clears the bit; if it finds an entry whose bit is already clear, that entry is
+        evicted. It approximates LRU using one bit per page instead of a list pointer.
+
+        Both Clock and Redis's sampling are concessions to the practical cost of LRU at
+        scale. The lesson is that pure algorithms from textbooks are usually too
+        expensive in their literal form - production systems use cheap approximations
+        that give 95% of the hit rate at 5% of the bookkeeping cost.
+      tradeoffs: |
+        Hit-rate fidelity vs per-operation overhead and per-key memory.
+      related_concepts: [clock-algorithm, sampling, lru]
+    follow_ups:
+      - Why does increasing maxmemory-samples help, and what's the cost?
+      - How does the Clock algorithm work and where is it used?
+
+  - slug: arc-and-tinylfu
+    title: What problems do ARC and TinyLFU solve over plain LRU?
+    difficulty: hard
+    frequency: low
+    tags: [arc, tinylfu, hybrid, adaptive]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Cache_replacement_policies
+    source_section: "Advanced Variants"
+    body: |
+      Two advanced policies show up in modern caches (Caffeine, ZFS): ARC and TinyLFU.
+      What are they trying to fix?
+    answer:
+      hint: Adapt to workload shape, and admit only items likely to be reused.
+      brief: |
+        ARC (Adaptive Replacement Cache) maintains two LRU lists - one for recently
+        accessed and one for frequently accessed items - plus ghost lists tracking
+        recently evicted keys. It dynamically rebalances how much space each list gets
+        based on which ghost list is being hit, so it adapts to whether the workload is
+        more recency-biased or more frequency-biased.
+
+        TinyLFU sits in front of any underlying eviction policy and acts as an admission
+        filter. When a new item arrives, TinyLFU checks an approximate frequency sketch
+        and only admits the new item if it is likely to be reused more than the item
+        already in the cache. This is what gives Caffeine its very high hit rates on
+        mixed workloads.
+      deep: |
+        Both algorithms try to fix the same underlying weakness: pure LRU is fooled by
+        scans, and pure LFU is fooled by changing popularity. ARC fixes it by adapting
+        the policy on the fly; TinyLFU fixes it by being skeptical of new arrivals.
+
+        The cost is complexity. ARC was patented for years (which kept Linux from
+        adopting it) and the ghost-list bookkeeping is non-trivial. TinyLFU relies on a
+        count-min sketch with periodic decay. For most application caches, LRU or LFU
+        with TTL is good enough; you reach for these when hit rate matters at the bottom
+        line.
+      tradeoffs: |
+        Higher hit rate vs more complex bookkeeping and harder reasoning about
+        worst-case behaviour.
+      related_concepts: [count-min-sketch, ghost-list, caffeine]
+    follow_ups:
+      - How does TinyLFU avoid admitting one-time scan keys?
+      - Why did Linux historically avoid ARC?
+
+  - slug: redis-maxmemory-policies
+    title: List Redis's maxmemory-policy options and when to use each.
+    difficulty: medium
+    frequency: high
+    tags: [redis, maxmemory-policy, ttl]
+    source_repo: redis
+    source_url: https://redis.io/docs/latest/develop/reference/eviction/
+    source_section: "Eviction Policies"
+    body: |
+      You are configuring a Redis instance. Walk through the maxmemory-policy choices
+      and which one fits which workload.
+    answer:
+      hint: allkeys-* evicts anything; volatile-* only evicts keys with TTL.
+      brief: |
+        Redis offers two families. The allkeys family treats every key as evictable:
+        allkeys-lru evicts the least recently used, allkeys-lfu the least frequently
+        used, allkeys-random picks at random. There is also allkeys-lrm in newer Redis,
+        which uses the timestamp of the last write rather than the last access.
+
+        The volatile family only considers keys that have an explicit TTL set:
+        volatile-lru, volatile-lfu, volatile-random, and volatile-ttl (which evicts the
+        key with the shortest remaining TTL). And noeviction refuses new writes once
+        memory is full.
+      deep: |
+        The Redis docs recommend allkeys-lru as the default when a subset of keys is
+        accessed far more often than the rest (the Pareto case typical of caches).
+        allkeys-lfu is better when popularity is the main signal and recent bursts are
+        noise. allkeys-random fits cyclic workloads where every key is hit roughly
+        equally.
+
+        volatile-* policies make sense when the Redis instance mixes ephemeral cache
+        data (with TTL) and persistent state (without TTL). The persistent keys are
+        protected from eviction. The docs note that running two separate Redis instances
+        is often a cleaner answer than this mixed-use pattern.
+
+        volatile-ttl is useful when you can encode "I won't need this much longer" into
+        the TTL itself - for example, session tokens with progressively shorter TTLs
+        based on idle time.
+      tradeoffs: |
+        Mixing persistent and ephemeral keys in one Redis with volatile-* is convenient
+        but couples two concerns; two Redis instances is cleaner but doubles operational
+        cost.
+      related_concepts: [ttl, redis-config, hit-rate]
+    follow_ups:
+      - When would you choose allkeys-lfu over allkeys-lru?
+      - Why is noeviction dangerous on a write-heavy cache?
+
+  - slug: matching-policy-to-workload
+    title: How do you pick an eviction policy for an unfamiliar workload?
+    difficulty: hard
+    frequency: medium
+    tags: [eviction, hit-rate, observability]
+    source_repo: redis
+    source_url: https://redis.io/docs/latest/develop/reference/eviction/
+    source_section: "Monitoring Cache Performance"
+    body: |
+      You inherit a service with a Redis cache and a poor hit rate. How do you decide
+      whether the eviction policy is to blame, and how do you choose a better one?
+    answer:
+      hint: Measure hit rate, evicted_keys, and the shape of access distribution.
+      brief: |
+        Start with the INFO command and compute keyspace_hits / (keyspace_hits +
+        keyspace_misses). A hit rate well below the cache's working-set ratio means
+        either too little memory or the wrong policy. The evicted_keys counter tells you
+        if the cache is constantly recycling - if it is high while hit rate is low, the
+        policy is probably evicting the wrong things.
+
+        Next, characterize the access distribution. If a small subset of keys gets most
+        of the traffic (Pareto), allkeys-lru works well. If the workload includes
+        periodic scans or batch jobs, switch to allkeys-lfu or a TinyLFU-style cache to
+        survive the scans. If access is roughly uniform, the policy barely matters and
+        you probably need more memory instead.
+      deep: |
+        Don't change the policy blind. The right method is: capture a representative
+        trace of cache requests over a busy window, replay it offline against simulated
+        policies, and compare predicted hit rates. Open-source cache simulators like
+        libCacheSim let you do this without touching production.
+
+        Also remember that policy choice has limits. If the working set genuinely
+        exceeds your memory budget, no policy will save you - you either provision more
+        memory, shrink what you cache (smaller values, deduplicate), or accept a lower
+        hit rate.
+      common_mistakes: |
+        Flipping policies based on intuition without measuring. Each change should be
+        backed by a hit-rate prediction or an A/B test.
+      tradeoffs: |
+        Policy sophistication helps at the margin; memory size and key design dominate
+        the result.
+      related_concepts: [hit-rate, working-set, cache-sizing]
+    follow_ups:
+      - How would you size cache memory if you know the working set?
+      - What does a high evicted_keys with low hit rate tell you?
+
+  - slug: ttl-vs-eviction
+    title: How are TTL expiration and eviction policies different?
+    difficulty: medium
+    frequency: medium
+    tags: [ttl, eviction, redis]
+    source_repo: redis
+    source_url: https://redis.io/docs/latest/develop/reference/eviction/
+    source_section: "TTL-Based Policies"
+    body: |
+      Both TTL and eviction remove keys from the cache. Explain why they coexist and how
+      they interact.
+    answer:
+      hint: TTL is per-key intent; eviction is global memory pressure.
+      brief: |
+        TTL is set per key by the application and says "this key is meaningful until
+        time X." Redis lazily expires keys when they are accessed past their TTL and
+        actively samples expired keys in the background. TTL exists even when there is
+        plenty of memory.
+
+        Eviction kicks in only when the cache is at its memory limit. The eviction
+        policy decides which key to remove regardless of TTL - or, with volatile-*
+        policies, only among keys that already carry a TTL. Together, TTL prunes
+        semantically stale data and eviction prunes whatever doesn't fit.
+      deep: |
+        A common pattern is to give every cached key a TTL even when you also rely on
+        eviction. The TTL acts as a safety net: if something goes wrong and a key
+        becomes stale (database changed but cache wasn't invalidated), the TTL bounds
+        how long the inconsistency lasts. Eviction can't make that guarantee because it
+        is driven by load, not time.
+
+        The Redis docs also note that volatile-ttl - evicting whichever key has the
+        shortest remaining TTL first - is a way to use TTL as an explicit eviction hint:
+        the application tells the cache "if you must drop something, drop the things
+        that were going to expire soon anyway."
+      related_concepts: [ttl, staleness, cache-invalidation]
+    follow_ups:
+      - Why is putting a TTL on every cached key considered a best practice?
+      - How does Redis actually expire keys in the background?

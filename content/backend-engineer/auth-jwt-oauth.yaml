@@ -1,0 +1,187 @@
+section: backend-engineer
+topic:
+  slug: auth-jwt-oauth
+  name: Auth - JWT, OAuth2, OIDC
+  description: JWT, OAuth2, sessions, refresh tokens, password storage.
+  sort_order: 20
+
+questions:
+  - slug: jwt-structure
+    title: What is a JWT and what's inside it?
+    difficulty: easy
+    tags: [jwt, auth]
+    companies: [amazon, stripe]
+    answer:
+      brief: |
+        Three Base64URL-encoded parts joined by dots: `header.payload.signature`.
+
+        - **Header** — algorithm and token type: `{"alg":"HS256","typ":"JWT"}`.
+        - **Payload (claims)** — JSON: `sub`, `iat`, `exp`, plus any
+          custom claims (user id, role, scope).
+        - **Signature** — HMAC or RSA/ECDSA over `header.payload` using
+          the server's secret or private key.
+
+        Anyone can decode and read it — it is NOT encrypted. The signature
+        only proves the server issued it.
+      code_snippets:
+        - language: text
+          caption: Decoded JWT (the dots are real)
+          code: |
+            eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMiLCJleHAiOjE3MDAwMDAwMDB9.AbCdEfG...
+            └─ header ──┘└──────── payload ────────┘└─ signature ─┘
+
+  - slug: jwt-vs-session
+    title: JWT vs server-side sessions - tradeoffs?
+    difficulty: medium
+    tags: [jwt, sessions, auth]
+    answer:
+      brief: |
+        **Server sessions** (cookie + session store):
+        + Easy revocation (delete the session).
+        + Tiny cookie (just a session id).
+        - Server-side state; need shared store for horizontal scaling.
+
+        **JWT**:
+        + Stateless verification — any service with the public key can validate.
+        + Easy to pass between services.
+        - Hard to revoke before expiry. Logout typically means a token
+          denylist (Redis) or short expiry + refresh tokens.
+        - Larger per-request (full token in every Authorization header).
+
+        Use sessions for monoliths, JWT for microservices / mobile clients.
+
+  - slug: refresh-token-flow
+    title: Why use refresh tokens?
+    difficulty: medium
+    tags: [jwt, oauth, security]
+    companies: [stripe, amazon]
+    answer:
+      brief: |
+        Short-lived access token (15 min) + long-lived refresh token
+        (30 days). The access token is sent on every API call; if it's
+        leaked, exposure is limited to 15 minutes. The refresh token
+        only goes to the auth endpoint to mint new access tokens, and
+        gets rotated on each use (token rotation).
+
+        Server can revoke refresh tokens individually (small set in
+        Redis), giving you logout-everywhere without storing every
+        access token.
+
+  - slug: oauth-vs-oidc
+    title: Difference between OAuth 2.0 and OpenID Connect?
+    difficulty: medium
+    tags: [oauth, oidc]
+    answer:
+      brief: |
+        **OAuth 2.0** — authorization framework. Delegates access:
+        "Spotify, can you access my Facebook friend list?" Issues an
+        access token for an API; doesn't say who the user is.
+
+        **OpenID Connect (OIDC)** — thin identity layer on top of OAuth.
+        Adds an `id_token` (a JWT) describing the user (`sub`, `email`,
+        `name`). "Sign in with Google" is OIDC, not OAuth.
+
+  - slug: password-storage
+    title: How should you store passwords?
+    difficulty: medium
+    tags: [security, hashing]
+    companies: [stripe, amazon, microsoft]
+    answer:
+      hint: Salt + slow hash, not MD5/SHA-256.
+      brief: |
+        Use a slow, salted, memory-hard hash designed for passwords:
+        **bcrypt**, **scrypt**, or **Argon2id** (best). Tune the cost
+        parameter so a single verify takes ~100ms on your hardware.
+
+        Never:
+        - Plain text
+        - Reversible encryption
+        - Fast hashes (MD5, SHA-1, SHA-256) without a slow KDF wrapper
+        - Per-user salts derived from username
+      deep: |
+        Argon2id parameters: aim for >=64 MB memory cost, >=3 iterations,
+        parallelism = number of CPU cores you can spare. Re-hash on
+        login when you bump parameters, so users gradually migrate.
+
+  - slug: csrf-protection
+    title: What is CSRF and when do you need to defend against it?
+    difficulty: medium
+    tags: [csrf, security, auth]
+    answer:
+      brief: |
+        Cross-Site Request Forgery: an attacker tricks the user's browser
+        into making a state-changing request to your site (e.g. a hidden
+        form on attacker.com submitting to bank.com/transfer). Since the
+        browser auto-attaches cookies, the request is authenticated.
+
+        Defenses:
+
+        - **SameSite cookies** — `SameSite=Lax` (default in modern
+          browsers) blocks cross-site POSTs from carrying cookies.
+        - **CSRF tokens** — server-issued, per-session, included in
+          forms and verified on submit.
+        - **Custom header check** — for SPA APIs, require `X-Requested-
+          With` or similar (browsers won't send it cross-origin without
+          a CORS preflight).
+
+        Pure token-auth APIs (no cookies) are immune.
+
+  - slug: jwt-pitfalls
+    title: What are common JWT mistakes?
+    difficulty: hard
+    tags: [jwt, security, pitfalls]
+    answer:
+      brief: |
+        - **Trusting `alg: none`** — historic library bug; always pin
+          the expected algorithm server-side.
+        - **Using HS256 with a weak secret** — brute-forceable. Use 256+
+          bits of entropy or switch to RS256/ES256.
+        - **Forgetting to verify `exp`** — token "expires" but you don't check.
+        - **Putting sensitive data in claims** — payload is readable.
+        - **Long-lived access tokens with no rotation** — leak = pwned
+          until expiry.
+        - **No revocation strategy** — fire users / kill compromised
+          tokens needs a denylist.
+
+  - slug: oauth-flows
+    title: Which OAuth 2.0 flow should I use?
+    difficulty: hard
+    tags: [oauth, flows]
+    answer:
+      brief: |
+        - **Authorization Code + PKCE** — web apps, mobile apps, SPAs.
+          The standard recommendation today.
+        - **Client Credentials** — service-to-service, no user involved.
+        - **Resource Owner Password Credentials** — legacy; avoid.
+          Requires the user to give their password to the client.
+        - **Implicit** — legacy SPA flow; deprecated. Use Auth Code +
+          PKCE instead.
+        - **Device Code** — TVs, CLIs, IoT — devices without a browser.
+
+  - slug: bearer-token-where
+    title: Where should you send a bearer token - header, cookie, query string?
+    difficulty: medium
+    tags: [tokens, security]
+    answer:
+      brief: |
+        **Authorization header** (`Authorization: Bearer <token>`) is the
+        standard. Not logged by most server logs (cookies and query
+        strings are), doesn't leak via Referer, doesn't get cached.
+
+        Cookies are fine if you need browser auto-attach and accept the
+        CSRF complication. Query strings (`?token=...`) leak everywhere
+        — never do this.
+
+  - slug: jwt-vs-paseto
+    title: What is PASETO and why does it exist?
+    difficulty: hard
+    tags: [jwt, paseto, security]
+    answer:
+      brief: |
+        Platform-Agnostic Security Tokens — a "JWT done right" reaction
+        to the historical foot-guns: each PASETO version pins exactly one
+        algorithm so `alg: none` and algorithm confusion attacks are
+        impossible. Less library ecosystem than JWT, but cleaner spec.
+
+        For new projects in 2026: JWT with strict library configuration
+        is fine; PASETO is the safer default if you have the freedom.

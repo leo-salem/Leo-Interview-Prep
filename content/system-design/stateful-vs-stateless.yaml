@@ -1,0 +1,368 @@
+section: system-design
+topic:
+  slug: stateful-vs-stateless
+  name: Stateful vs Stateless Services
+  description: What stateless and stateful services mean, where state should live, session storage, and Kubernetes Deployment vs StatefulSet.
+  sort_order: 185
+
+resources:
+  - title: "Wikipedia - Stateless protocol"
+    url: https://en.wikipedia.org/wiki/Stateless_protocol
+    description: Definition, examples (HTTP, IP), advantages (visibility, reliability, scalability), and how cookies add state on top.
+  - title: "System Design Primer - Horizontal scaling and sessions"
+    url: https://github.com/donnemartin/system-design-primer
+    description: Why servers should be stateless for horizontal scaling and how to store sessions in Redis/Memcached or a DB.
+  - title: "Kubernetes - StatefulSet"
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/
+    description: Stable network IDs, persistent storage, ordered scaling, and when to use StatefulSet vs Deployment.
+
+questions:
+  - slug: stateful-vs-stateless-definition
+    title: What does "stateless" actually mean for a service?
+    difficulty: easy
+    frequency: high
+    tags: [stateless, fundamentals]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Stateless_protocol
+    source_section: "Stateless protocol - Definition"
+    body: |
+      An interviewer asks "is your service stateless?" Define
+      stateful vs stateless precisely and give canonical examples.
+    answer:
+      hint: It's about whether the server remembers anything between requests.
+      brief: |
+        Per Wikipedia, a stateless protocol is one where "the
+        receiver does not retain session state from previous
+        requests". Each request stands on its own. A stateful
+        protocol, in contrast, has the server remember what
+        happened in earlier requests on the same session.
+
+        Examples:
+
+        - **Stateless**: HTTP, IP. Each HTTP request is processed
+          without reference to earlier ones.
+        - **Stateful**: TCP (sequence numbers, congestion window),
+          FTP (current directory, login session).
+
+        A *stateless service* extends this idea: any instance can
+        handle any request because nothing user-specific lives in
+        process memory. State that does exist sits in a shared
+        store the instances reach over the network.
+      deep: |
+        Wikipedia notes that even though HTTP itself is stateless,
+        applications routinely build "session management methods,
+        typically utilizing a session identifier in an HTTP
+        cookie", which layers stateful semantics on top of a
+        stateless protocol. That layering is the key idea behind
+        most modern web architectures: keep the protocol and the
+        compute stateless, push state into a dedicated tier.
+      related_concepts: [http, session-cookie, idempotency]
+    follow_ups:
+      - Is REST inherently stateless? Why?
+
+  - slug: why-stateless-scales
+    title: Why are stateless services easier to scale horizontally?
+    difficulty: easy
+    frequency: high
+    tags: [scaling, horizontal-scaling, stateless]
+    source_repo: system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "Horizontal scaling - servers should be stateless"
+    body: |
+      Explain why a stateless tier is the foundation for
+      horizontal scaling. What does going stateful cost you?
+    answer:
+      hint: Any request can go to any server - no warm-up, no affinity.
+      brief: |
+        The System Design Primer is explicit: "Servers should be
+        stateless: they should not contain any user-related data
+        like sessions or profile pictures." When that's true, a
+        load balancer can route any request to any server, you
+        can add or remove instances freely, and a dead instance
+        takes nothing with it.
+
+        Stateful servers cost you:
+
+        - **Routing constraints**: requests for user A must come
+          back to the same node, requiring sticky sessions.
+        - **Recovery**: a crashed node loses in-memory state.
+        - **Slow scale-up**: new nodes are "cold" until they
+          accumulate state, so spinning them up doesn't relieve
+          load immediately.
+
+        Wikipedia adds the protocol-level rationale: statelessness
+        improves "visibility, reliability, and scalability"
+        because each request can be examined and recovered
+        independently.
+      tradeoffs: |
+        Statelessness pushes complexity into the storage tier -
+        which is the right place for it, because storage systems
+        are explicitly designed to handle durability and
+        consistency.
+      related_concepts: [horizontal-scaling, load-balancer, sticky-sessions]
+    follow_ups:
+      - How does autoscaling differ for stateless vs stateful tiers?
+
+  - slug: where-does-state-live
+    title: If the app server is stateless, where does state actually live?
+    difficulty: medium
+    frequency: high
+    tags: [state, session-storage, architecture]
+    source_repo: system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "Horizontal scaling - sessions in a centralized store"
+    body: |
+      Walk through where different kinds of state should live in
+      a typical web architecture - sessions, user data, files,
+      caches.
+    answer:
+      hint: Pick a home for each kind of state based on durability and read pattern.
+      brief: |
+        The Primer's recommendation: "Sessions can be stored in a
+        centralized data store such as a database (SQL, NoSQL) or
+        a persistent cache (Redis, Memcached)." Generalize that
+        across kinds of state:
+
+        - **Auth / session state**: Redis or Memcached (low
+          latency, OK to lose on cache flush if backed by tokens).
+        - **User data, transactional records**: relational DB.
+        - **Large blobs (images, video)**: object storage (S3/GCS).
+        - **Derived / hot reads**: cache layer (Redis, CDN).
+        - **Per-request working memory**: process RAM (truly
+          ephemeral, never relied on after the request returns).
+        - **Client UI state**: the client itself (cookies,
+          localStorage, JWT).
+
+        The app servers themselves stay stateless and reach out
+        to those stores per request.
+      deep: |
+        You can also push state to the client via signed tokens
+        (JWT). That makes the server fully stateless even for
+        auth, at the cost of needing a revocation strategy.
+      tradeoffs: |
+        Externalizing state adds a network hop and a dependency.
+        That's why caching tiers exist - they bring "hot" state
+        close to the compute without giving up the statelessness
+        of the compute nodes themselves.
+      related_concepts: [redis, memcached, jwt, object-storage]
+    follow_ups:
+      - How would you handle file uploads in a stateless web tier?
+
+  - slug: session-storage-strategies
+    title: Compare session storage strategies for a web app.
+    difficulty: medium
+    frequency: high
+    tags: [sessions, cookies, jwt, redis]
+    source_repo: system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "Sessions and sticky sessions"
+    body: |
+      Compare four ways to handle user sessions: server-memory
+      sessions with sticky sessions, sessions in Redis/Memcached,
+      sessions in the database, and signed JWTs in the client.
+    answer:
+      hint: Trade off latency, scaling, durability, and revocation.
+      brief: |
+        - **In-memory + sticky sessions**: fastest reads. The
+          Primer notes load balancers can "issue cookies and route
+          a specific client's requests to same instance if the web
+          apps do not keep track of sessions". But losing the node
+          kills the session, and you can't drain gracefully.
+        - **Centralized cache (Redis/Memcached)**: the Primer's
+          recommended pattern. Sub-millisecond reads, any node can
+          serve any request, easy to invalidate.
+        - **Database-backed sessions**: durable across restarts,
+          query-able for "all sessions for user X", but slower and
+          adds DB load.
+        - **JWT / signed cookies (client-side)**: zero server
+          storage, scales infinitely. Hardest to revoke - until
+          expiry, a stolen token works.
+      tradeoffs: |
+        Most web shops land on Redis sessions: durable enough,
+        fast, easy to share across services. JWTs are popular for
+        APIs and mobile clients where you don't want a session
+        store at all. Database sessions are common in small apps
+        that already have a DB and don't need more infrastructure.
+      common_mistakes: |
+        Treating JWTs as "secure" without thinking about
+        revocation. Once issued, a JWT is valid until expiry
+        regardless of password changes or account suspension.
+      related_concepts: [redis, jwt, sticky-sessions, csrf]
+    follow_ups:
+      - How would you invalidate every active JWT for a compromised user?
+
+  - slug: deployment-vs-statefulset
+    title: When should you use a Kubernetes StatefulSet instead of a Deployment?
+    difficulty: medium
+    frequency: high
+    tags: [kubernetes, statefulset, deployment]
+    source_repo: kubernetes
+    source_url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/
+    source_section: "Using StatefulSets"
+    body: |
+      Your team is deploying both a stateless API service and a
+      Cassandra cluster on Kubernetes. Which workload controller
+      do you choose for each, and why?
+    answer:
+      hint: StatefulSet is for workloads that need stable identity and storage.
+      brief: |
+        The Kubernetes docs are direct: StatefulSets are valuable
+        for applications requiring "stable, unique network
+        identifiers", "stable, persistent storage", "ordered,
+        graceful deployment and scaling", and "ordered, automated
+        rolling updates". For "stateless applications without
+        these requirements, Deployment or ReplicaSet are better
+        suited".
+
+        So:
+
+        - **API service (stateless)**: Deployment. Pods are
+          interchangeable, can be replaced freely, no per-pod
+          identity needed.
+        - **Cassandra (stateful)**: StatefulSet. Each node needs
+          a stable hostname like `cassandra-0`, `cassandra-1`,
+          its own persistent volume, and ordered startup/shutdown
+          to preserve cluster membership.
+
+        The same applies to Kafka, Zookeeper, Postgres, etcd, and
+        most databases.
+      related_concepts: [kubernetes, deployment, persistentvolume]
+    follow_ups:
+      - Why do Cassandra pods need a stable identity?
+
+  - slug: statefulset-pod-identity
+    title: What guarantees does a StatefulSet give each Pod that a Deployment does not?
+    difficulty: medium
+    frequency: medium
+    tags: [kubernetes, statefulset, pod-identity]
+    source_repo: kubernetes
+    source_url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/
+    source_section: "StatefulSets - Pod Identity"
+    body: |
+      Walk through the specific guarantees StatefulSets provide
+      around pod naming, ordering, and storage. How is this used
+      by stateful systems?
+    answer:
+      hint: Ordinal index, stable hostname, and bound persistent volume per pod.
+      brief: |
+        Per the Kubernetes docs, each StatefulSet pod has:
+
+        - **An ordinal index**: integers 0..N-1, exposed as the
+          label `apps.kubernetes.io/pod-index`.
+        - **A stable network identity**: hostnames follow
+          `$(statefulset-name)-$(ordinal)`, e.g. `web-0`,
+          `web-1`, `web-2`. The hostname survives rescheduling.
+        - **Stable storage**: each pod's PersistentVolumeClaim is
+          bound to its ordinal, so `web-0` always reattaches to
+          the same volume.
+
+        A Headless Service is required: "StatefulSets currently
+        require a Headless Service to be responsible for the
+        network identity of the Pods. You are responsible for
+        creating this Service."
+
+        Deployments give none of this - pods get random suffixes
+        and ephemeral storage.
+      deep: |
+        That's why a database like Postgres or a quorum service
+        like etcd uses StatefulSets: `etcd-0` always rejoins the
+        cluster as itself, with its existing data directory, and
+        peers can reach it by a predictable DNS name.
+      common_mistakes: |
+        Deleting a StatefulSet expecting the volumes to go too.
+        The Kubernetes docs warn: "Deleting and/or scaling a
+        StatefulSet down will not delete the volumes associated
+        with the StatefulSet. This is done to ensure data safety."
+      related_concepts: [persistentvolumeclaim, headless-service, ordinal-index]
+    follow_ups:
+      - What happens to the persistent volume when you scale the StatefulSet down?
+
+  - slug: scaling-stateful-services
+    title: What changes when you scale a stateful service?
+    difficulty: hard
+    frequency: medium
+    tags: [scaling, stateful, sharding]
+    source_repo: kubernetes
+    source_url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/
+    source_section: "Using StatefulSets - ordered scaling"
+    body: |
+      Adding a node to a stateless API is trivial. Why is adding a
+      node to a stateful service like a database fundamentally
+      harder?
+    answer:
+      hint: New nodes need data, and the existing nodes need to know they exist.
+      brief: |
+        Three things make stateful scaling harder:
+
+        1. **Data placement**: a new node starts empty. Either you
+           re-shard (move some data to it) or you keep it idle
+           until traffic naturally flows. Both are nontrivial.
+        2. **Cluster membership**: peers must learn the new
+           member's identity. StatefulSets help here by giving
+           predictable names and ordered startup, but the
+           application protocol still has to do the join.
+        3. **Quorum and consistency**: adding a node can change
+           the quorum size (e.g. Raft/Paxos), so the cluster must
+           reconfigure mid-flight without losing availability.
+
+        Kubernetes mitigates the operational side with ordered,
+        graceful scaling but doesn't solve the data problem.
+        Stateless tiers have none of this: spin up the pod, the
+        load balancer adds it to the pool, done.
+      tradeoffs: |
+        This is why "scale the web tier" is a trivial autoscaler
+        rule and "scale the database" is a project. It's also why
+        most architectures aggressively push state out of the
+        compute tier and into a small number of carefully managed
+        stateful systems.
+      related_concepts: [sharding, raft, resharding, quorum]
+    follow_ups:
+      - How does consistent hashing help with adding shards?
+
+  - slug: making-state-someone-elses-problem
+    title: "Pattern: make state somebody else's problem. Discuss."
+    difficulty: medium
+    frequency: medium
+    tags: [architecture, patterns, state-management]
+    source_repo: system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "Horizontal scaling - externalize state"
+    body: |
+      A common architectural pattern is "make state someone else's
+      problem" - keep your services stateless and rely on
+      specialized stateful systems. Discuss the implications.
+    answer:
+      hint: You don't avoid state - you concentrate it where it can be managed.
+      brief: |
+        The architectural move is to keep application services
+        stateless and route every kind of state to a system
+        purpose-built for it: a relational DB for transactions, a
+        cache like Redis for sessions, object storage for blobs, a
+        message broker for events, a search index for queries.
+
+        That follows directly from the System Design Primer's
+        guidance to externalize sessions to a "centralized data
+        store such as a database (SQL, NoSQL) or a persistent
+        cache (Redis, Memcached)" - generalized across all kinds
+        of state.
+
+        Wikipedia's "Stateless protocol" page notes the same
+        tradeoff at the protocol layer: statelessness gives you
+        scalability and reliability at the cost of redundant data
+        per request. Architecturally you accept that cost because
+        the stateful tier is much smaller and more carefully
+        operated than the sprawling stateless compute tier.
+      deep: |
+        This also matches how cloud platforms are built: managed
+        databases, managed caches, managed queues, managed object
+        storage - and stateless container runtimes (Lambda,
+        Cloud Run, ECS) on top. The platform's whole opinion is
+        "your compute should be stateless".
+      tradeoffs: |
+        You trade simple in-process state for network calls and
+        operational dependencies. You also concentrate risk: the
+        DB becoming the bottleneck, the cache outage taking down
+        every node simultaneously.
+      related_concepts: [twelve-factor, externalized-state, managed-services]
+    follow_ups:
+      - How does the Twelve-Factor App's "processes" factor relate to this?

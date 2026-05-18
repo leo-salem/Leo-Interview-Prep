@@ -1,0 +1,351 @@
+section: software-engineer
+topic:
+  slug: os-file-systems
+  name: OS - File Systems
+  description: Inodes, hard vs symbolic links, journaling, ext4/XFS/ZFS, block size, fsync, directory traversal.
+  sort_order: 35
+
+resources:
+  - title: "File system - Wikipedia"
+    url: https://en.wikipedia.org/wiki/File_system
+    description: File system fundamentals, block allocation, common file systems.
+  - title: "Inode - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Inode
+    description: Unix inode structure, what it stores, links, exhaustion.
+  - title: "Journaling file system - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Journaling_file_system
+    description: How journaling works, metadata vs full data journaling, recovery, barriers.
+
+questions:
+  - slug: what-is-inode
+    title: What is an inode and what does it store?
+    difficulty: easy
+    frequency: high
+    tags: [filesystem, inode, unix]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Inode
+    source_section: "Description"
+    body: |
+      Run `ls -li` and you see a number on the left of each line. What
+      is that number, and what's the data structure behind it?
+    answer:
+      hint: Per-file metadata struct - identified by an integer, holds everything except the filename.
+      brief: |
+        An inode (index node) is "a data structure in a Unix-style file
+        system that describes a file-system object such as a file or
+        directory." Each file is associated with one inode, identified
+        by an integer i-number that you see in `ls -li`.
+
+        An inode stores "the attributes and disk block locations of
+        the object's data." Attributes include permissions, owner UID/
+        GID, timestamps (atime, mtime, ctime), file size, link count,
+        and pointers to the data blocks. Crucially, "inodes do not
+        contain their hard link names, only other file metadata" - the
+        filename lives in the directory, not the inode.
+      deep: |
+        Layout of a classic Unix inode:
+
+        - 12 direct block pointers (for small files).
+        - 1 single-indirect pointer (a block of pointers).
+        - 1 double-indirect pointer.
+        - 1 triple-indirect pointer.
+
+        Modern filesystems (ext4, XFS) use extent trees instead of
+        block pointers - one extent represents a range of contiguous
+        blocks, much more efficient for large files.
+
+        The separation of filename and inode is what makes hard links
+        possible: multiple directory entries can point to the same
+        inode, and the inode has no idea which "name" it currently
+        has. That's also why deleting a file is really decrementing
+        the inode's link count and only freeing the storage when the
+        count hits zero (and no open file descriptors remain).
+      related_concepts: [hard-link, symbolic-link, directory, extent]
+
+  - slug: hard-vs-symbolic-links
+    title: What is the difference between a hard link and a symbolic link?
+    difficulty: easy
+    frequency: high
+    tags: [filesystem, links, unix]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Inode
+    source_section: "Implications"
+    body: |
+      You `ln a b` and you `ln -s a c`. Both look like a copy of `a`.
+      What's the difference, and what happens to `b` and `c` if you
+      delete `a`?
+    answer:
+      hint: Hard link = same inode; symlink = path text pointing to another name.
+      brief: |
+        A hard link is a second directory entry pointing to the same
+        inode as the original. Wikipedia: "if multiple names hard link
+        to the same inode then the names are equivalent; i.e., the
+        first to be created has no special status." Deleting the
+        "original" just decrements the link count; the file still
+        exists under any remaining name.
+
+        A symbolic link (symlink) is a small file whose contents are
+        the pathname of another file. Symlinks "depend on the original
+        name, not the inode (number)." Delete the target and the
+        symlink dangles - resolving it returns ENOENT.
+      deep: |
+        Differences in behavior:
+
+        - Cross-filesystem: hard links cannot cross filesystems (inode
+          numbers are filesystem-local). Symlinks can point anywhere.
+        - Directories: most Unixes forbid hard links to directories
+          (would allow cycles). Symlinks to directories are fine.
+        - Permissions: a symlink itself has no meaningful permissions;
+          the target's permissions apply.
+        - Reference counting: hard links keep the file alive until all
+          links are gone. Symlinks don't - the target can disappear
+          out from under them.
+        - Visibility in `ls -l`: hard links show as normal files;
+          symlinks show with `l` and `-> target`.
+      common_mistakes: |
+        - Thinking hard links are "shortcuts" - they're not, they're
+          equally valid names for the same file.
+        - Backing up via tar without `--hard-dereference` and getting
+          surprising space usage if many files were hard-linked.
+      related_concepts: [inode, link-count, mount-point]
+    follow_ups:
+      - Why can't you hard-link a directory on Linux?
+      - How do hard links interact with file deletion?
+
+  - slug: inode-exhaustion
+    title: A disk has free space but you can't create new files. What's happening?
+    difficulty: medium
+    frequency: medium
+    tags: [filesystem, inode, troubleshooting]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Inode
+    source_section: "Implications"
+    body: |
+      `touch newfile` returns "No space left on device" but `df` shows
+      80% free. What's going on?
+    answer:
+      hint: Inodes are allocated separately; you can run out of them while data blocks remain.
+      brief: |
+        Many classical Unix filesystems (ext2/3/4, UFS) allocate a
+        fixed number of inodes at mkfs time. "It is possible to run
+        out of inodes on a file system, even if there is free space
+        remaining. This situation often arises in use cases where
+        there are many small files, such as on a server storing email
+        messages."
+
+        Check with `df -i` - the IUse% column shows inode utilization
+        separately from block utilization. Fixes:
+        - Delete unnecessary small files (caches, logs, mail spools).
+        - Reformat with `-N` to allocate more inodes (destructive).
+        - Switch to a filesystem with dynamic inodes: XFS, btrfs, ZFS
+          allocate inodes on demand and don't have this failure mode.
+      common_mistakes: |
+        - Only checking `df`, missing `df -i`.
+        - Assuming you can fix this by deleting one big file - inodes
+          per file is the issue, not bytes per file.
+      related_concepts: [inode, mkfs, xfs, df]
+
+  - slug: journaling-purpose
+    title: What is a journaling file system and what problem does it solve?
+    difficulty: medium
+    frequency: high
+    tags: [filesystem, journaling, recovery]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Journaling_file_system
+    source_section: "Rationale"
+    body: |
+      Before ext3 / journaling, an unexpected reboot meant running
+      `fsck` for minutes on a server. What did journaling change?
+    answer:
+      hint: A log of pending changes lets recovery replay/discard instead of scanning the whole disk.
+      brief: |
+        A journaling file system keeps "a data structure known as a
+        'journal,' which is usually a circular log" of pending changes
+        before applying them to the main filesystem. On a crash,
+        "recovery simply involves reading the journal from the file
+        system and replaying changes from this journal until the file
+        system is consistent again."
+
+        That replaces full `fsck` (which scans every block on the disk
+        looking for inconsistencies, scaling with disk size) with a
+        bounded replay of the recent journal. Boot after crash goes
+        from minutes/hours to seconds.
+      deep: |
+        Journaling modes (ext3/ext4 use names like data=journal,
+        ordered, writeback):
+
+        - Metadata-only / logical journaling: "stores only changes to
+          file metadata in the journal, and trades fault tolerance
+          for substantially better write performance." Fast but a
+          crash can leave file metadata pointing at stale data.
+        - Ordered (default in ext4): metadata journaled, but data is
+          flushed to disk before its metadata is journaled. Crash =
+          either old or new contents, never garbage.
+        - Full data journaling: "a physical journal logs an advance
+          copy of every block that will later be written." Safest,
+          slowest - every write happens twice.
+
+        XFS uses metadata-only journaling. ZFS and btrfs use
+        copy-on-write instead of a journal - they never overwrite
+        live data, so they don't need one.
+      related_concepts: [fsck, write-barrier, copy-on-write-fs, fsync]
+    follow_ups:
+      - Why don't ZFS and btrfs use a journal?
+      - What's the difference between data=ordered and data=journal in ext4?
+
+  - slug: ext4-vs-xfs-vs-zfs
+    title: Compare ext4, XFS, and ZFS at a high level.
+    difficulty: hard
+    frequency: medium
+    tags: [filesystem, ext4, xfs, zfs]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/File_system
+    source_section: "Disk file systems"
+    body: |
+      Three filesystems you'll likely encounter on Linux servers. What
+      are the meaningful differences for picking one?
+    answer:
+      hint: ext4 = safe default; XFS = high-throughput; ZFS = end-to-end checksums + pooling.
+      brief: |
+        - ext4: the conservative Linux default. Journaling (metadata or
+          ordered), extents, fixed inode allocation at mkfs time,
+          mature, well-understood. Good single-disk default.
+        - XFS: designed for high throughput and large files. Dynamic
+          inode allocation, B+ tree directories and extents,
+          excellent parallel I/O. Default on RHEL since 7. Cannot
+          shrink. Strong for big databases and media workloads.
+        - ZFS: "open source, poolable, 128 bit compressible, and
+          error-correcting." Storage pools span multiple disks
+          (zpool), copy-on-write, end-to-end checksums detect bit rot,
+          snapshots are free, built-in RAID-Z. Heavier RAM use (ARC
+          cache), licensing means it's not in the mainline Linux
+          kernel (Solaris/FreeBSD/OpenZFS on Linux).
+      tradeoffs: |
+        - ext4 wins on simplicity and broad familiarity.
+        - XFS wins on raw throughput and scaling to huge filesystems.
+        - ZFS wins on data integrity and feature richness (snapshots,
+          send/receive, dedup) at the cost of complexity and RAM.
+      related_concepts: [journaling, copy-on-write-fs, raid-z, snapshots]
+
+  - slug: block-size
+    title: Why does file system block size matter?
+    difficulty: medium
+    frequency: low
+    tags: [filesystem, block-size, performance]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/File_system
+    source_section: "Block storage"
+    body: |
+      `mkfs` lets you pick a block size (often 1K, 2K, 4K). What's the
+      trade-off?
+    answer:
+      hint: Larger blocks = less metadata overhead but more internal fragmentation.
+      brief: |
+        File systems allocate storage in blocks - whole units of
+        typically 4 KB. A 1-byte file still consumes a full block.
+        Wikipedia notes that "for a 512-byte allocation, the average
+        unused space is 256 bytes" - the average waste is half a block
+        per file.
+
+        Trade-off:
+        - Small blocks (1 KB): less internal fragmentation, better
+          for many tiny files (mail spool), but more block pointers
+          to manage and more I/O ops per large file.
+        - Large blocks (64 KB): efficient sequential I/O for big
+          files (video, databases), less metadata, but wastes space
+          on small files.
+
+        4 KB is the modern default because it matches CPU page size
+        (efficient mmap and page cache integration). Use larger blocks
+        only when your workload is dominated by large sequential I/O.
+      related_concepts: [allocation, fragmentation, page-cache]
+
+  - slug: fsync-and-durability
+    title: What does fsync() actually do, and why do databases call it?
+    difficulty: medium
+    frequency: high
+    tags: [filesystem, fsync, durability]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Journaling_file_system
+    source_section: "Write barriers"
+    body: |
+      Postgres calls `fsync()` after every commit. Why - didn't `write()`
+      already write the data?
+    answer:
+      hint: write() puts data in the page cache; fsync() forces it to durable storage.
+      brief: |
+        `write()` only copies data from your buffer into the kernel's
+        page cache. The kernel asynchronously flushes it to disk
+        later. If the machine crashes after `write()` returned but
+        before the flush, the data is lost.
+
+        `fsync(fd)` blocks until the data and metadata for that file
+        descriptor are durably written. It also issues a write barrier
+        / flush command to the storage device telling it to commit
+        its own internal write cache. Without that flush, even a
+        successful `fsync` could be defeated by a battery-less drive
+        write cache.
+
+        Databases (Postgres, MySQL, SQLite) call fsync on every
+        commit to honor durability (the D in ACID).
+      deep: |
+        Costs and pitfalls:
+
+        - fsync is slow on spinning disks (milliseconds, includes the
+          seek and the platter rotation). On SSDs it's faster but
+          still triggers internal flush.
+        - Some drives lie about flush completion ("nobarrier" mounts
+          assume you don't care). Battery-backed RAID controllers can
+          honor barriers safely.
+        - `fdatasync()` is a lighter version that skips metadata
+          unrelated to the file's data (e.g. doesn't update mtime
+          twice).
+        - The "PostgreSQL fsync gate" of 2018: ext4's fsync was
+          discovered to discard the error on certain failure paths,
+          potentially losing data silently. Major databases changed
+          how they handle fsync errors as a result.
+      related_concepts: [journaling, write-barrier, durability, page-cache]
+    follow_ups:
+      - What's the difference between fsync and fdatasync?
+      - How do databases handle the case where fsync returns an error?
+
+  - slug: directory-traversal-cost
+    title: Why does listing a directory with a million files take forever?
+    difficulty: medium
+    frequency: low
+    tags: [filesystem, directories, performance]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/File_system
+    source_section: "Directory access"
+    body: |
+      You `ls` a directory with 1 million files and it takes minutes -
+      even with no sorting. Why?
+    answer:
+      hint: Directory entries are read + inode lookups + stat calls; layout matters.
+      brief: |
+        A directory listing involves three layers:
+
+        1. Read the directory's data blocks to enumerate the entries
+           (name + inode number). Cheap if the directory layout is a
+           B-tree (ext4 htree, XFS B+ tree), linear scan if it's a
+           flat list (old ext2).
+        2. For colored `ls` or `ls -l`, call `stat()` on every entry -
+           that's a separate inode read per file, often non-sequential
+           on disk.
+        3. Sort by name (or other) - O(N log N) but cheap compared
+           to the I/O.
+
+        For a million-file directory, step 2 dominates: a million
+        random inode lookups. Solutions:
+        - `ls -U` to skip sorting (helps a bit).
+        - `ls --color=never` and avoid `-l` to skip stat per entry.
+        - Use `find` or `getdents` directly - much faster than `ls`
+          for raw enumeration.
+        - Restructure: don't put a million files in one directory.
+          Hash them into subdirs (00/, 01/, ... ff/).
+      common_mistakes: |
+        - Blaming the filesystem when the slowdown is `ls` calling
+          stat per file for colorization.
+        - Storing all uploads/logs/etc. in one directory at scale -
+          even with B-tree directories, hot operations slow down.
+      related_concepts: [inode, htree, getdents, scalability]

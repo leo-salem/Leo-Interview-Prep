@@ -1,0 +1,295 @@
+section: system-design
+topic:
+  slug: geohashing
+  name: Geohashing and Spatial Indexing
+  description: Geohash encoding (base32 z-order), precision, prefix locality, neighbor lookups, and comparison to H3 and S2.
+  sort_order: 195
+
+resources:
+  - title: "Wikipedia - Geohash"
+    url: https://en.wikipedia.org/wiki/Geohash
+    description: Geohash definition, base32 alphabet, z-order curve, precision-per-length table, prefix property, edge cases.
+  - title: "Wikipedia - Push technology (for adopters context)"
+    url: https://en.wikipedia.org/wiki/Push_technology
+    description: General context for realtime location use cases.
+
+questions:
+  - slug: what-is-geohash
+    title: What is a geohash and how is it encoded?
+    difficulty: easy
+    frequency: high
+    tags: [geohash, spatial-index, encoding]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Geohash
+    source_section: "Geohash - Definition"
+    body: |
+      Define geohash. What kind of string is it, what alphabet is
+      used, and what does the string actually represent
+      geographically?
+    answer:
+      hint: A short base32 string that encodes a rectangular cell on Earth.
+      brief: |
+        Per Wikipedia, geohash is "a public domain geocode system
+        invented in 2008 by Gustavo Niemeyer which encodes a
+        geographic location into a short string of letters and
+        digits".
+
+        It uses a custom base32 alphabet: "all digits 0-9 and all
+        lower case letters except 'a', 'i', 'l' and 'o'" - those
+        letters were omitted to avoid visual confusion. So a
+        geohash looks like `u4pruydqqvj` (a point in Jutland,
+        Denmark per the article's example).
+
+        Each character represents 5 bits of latitude+longitude
+        interleaving, refining the geographic cell that the
+        string represents. The string is not a point - it's a
+        rectangular cell whose size shrinks as you add more
+        characters.
+      deep: |
+        Under the hood, geohash subdivides space using a Z-order
+        curve. Per Wikipedia, it "subdivides space into buckets of
+        grid shape, which is one of the many applications of what
+        is known as a Z-order curve". Even-positioned bits encode
+        longitude; odd-positioned bits encode latitude. Each
+        additional bit halves one of the two ranges, alternating
+        between lon and lat.
+      related_concepts: [z-order-curve, base32, spatial-hash]
+    follow_ups:
+      - Why exclude the letters 'a', 'i', 'l', 'o' from the alphabet?
+
+  - slug: geohash-precision-vs-length
+    title: How does geohash length relate to precision?
+    difficulty: easy
+    frequency: high
+    tags: [geohash, precision]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Geohash
+    source_section: "Geohash - Algorithm and example"
+    body: |
+      You need to pick a geohash length for a feature. Walk
+      through the relationship between string length and cell
+      size, with example precisions.
+    answer:
+      hint: Each extra character roughly cuts the cell side in half.
+      brief: |
+        Per the Wikipedia precision table, precision improves with
+        each character:
+
+        - **1 char**: ~ +/- 2,500 km (continental).
+        - **5 chars**: ~ +/- 2.4 km (city neighborhood).
+        - **8 chars**: ~ +/- 19 m (street-level).
+
+        Each character carries 5 bits (32 sub-cells). Because
+        latitude and longitude bits alternate, the cell shape
+        alternates between "wider" and "taller" as you add
+        characters - cells aren't strictly square but they
+        converge toward a manageable rectangle.
+
+        Practical rule of thumb:
+
+        - 4-5 chars for "in this city / district" queries.
+        - 6-7 chars for "in this neighborhood / few blocks".
+        - 8-9 chars for "this building".
+        - 12 chars is essentially a point.
+      tradeoffs: |
+        Longer geohashes are more precise but produce smaller
+        cells, so range queries need to enumerate more
+        neighboring cells to be safe. Pick the shortest length
+        that's still smaller than your query radius.
+      related_concepts: [precision, cell-size, range-queries]
+    follow_ups:
+      - For a "drivers within 1 km" query, what geohash length would you start with?
+
+  - slug: geohash-prefix-property
+    title: Why is the prefix property of geohashes useful?
+    difficulty: medium
+    frequency: high
+    tags: [geohash, prefix, range-queries]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Geohash
+    source_section: "Geohash - Limitations"
+    body: |
+      Explain the geohash prefix property and how it gets used
+      in real systems for spatial queries with off-the-shelf
+      databases.
+    answer:
+      hint: Shared prefix = nearby cells, so a B-tree LIKE-prefix scan becomes a spatial range query.
+      brief: |
+        Per Wikipedia: "the longer a shared prefix between two
+        geohashes is, the spatially closer they are together".
+
+        That single property lets you ride spatial queries on top
+        of plain string indexes:
+
+        - Store each row's geohash as a string column.
+        - Index it as a normal B-tree.
+        - "Everything in cell `dr5ru`" becomes
+          `WHERE geohash LIKE 'dr5ru%'` - a cheap prefix scan.
+        - Spatial range = enumerate the geohash cells covering
+          the radius and run a few prefix scans.
+
+        That's why geohash is popular: you get coarse spatial
+        indexing without a geospatial database. Redis, DynamoDB,
+        PostgreSQL with a text index - all can do "approximate
+        nearby" queries via geohash prefixes.
+      tradeoffs: |
+        It's the *cheapest* spatial index, not the *best*. True
+        nearest-neighbor queries still need a real geospatial
+        index (PostGIS R-tree, Elasticsearch geo_point), or you
+        post-filter prefix-scan results with the actual haversine
+        distance.
+      related_concepts: [b-tree, prefix-scan, range-queries]
+    follow_ups:
+      - How would you implement "5 nearest drivers" using only geohash prefixes?
+
+  - slug: geohash-neighbor-and-edge-cases
+    title: What are the tricky edge cases when doing neighbor lookups with geohash?
+    difficulty: hard
+    frequency: medium
+    tags: [geohash, neighbors, edge-cases]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Geohash
+    source_section: "Geohash - Limitations"
+    body: |
+      You're doing a "nearby" query - find all points within X km
+      of a target. You start expanding outward from the target's
+      geohash. Where does this go wrong?
+    answer:
+      hint: Two points across the Equator or meridian can be meters apart and share no prefix.
+      brief: |
+        Wikipedia is explicit about the failure modes:
+
+        - **Boundary discontinuity**: "Two close locations on
+          either side of the Equator (or Greenwich meridian) will
+          not have a long common prefix" because the binary
+          encoding flips at the boundary. You can be 1m apart and
+          share zero prefix.
+        - **Non-linearity at the poles**: latitude/longitude
+          distance doesn't map linearly to ground distance. Error
+          "increases significantly at high latitudes, reaching
+          infinity at the poles". A 1-degree longitude span at
+          the equator is ~111 km; at 80 degrees latitude it's
+          ~19 km.
+
+        Practical implications:
+
+        - To find neighbors safely, expand by all 8 surrounding
+          geohash cells, not just the prefix. A query for "in
+          this cell" misses anything in adjacent cells.
+        - For "within X km", you may need to enumerate more cells
+          near the poles or boundary lines.
+        - Apps mostly avoid the poles - but the Greenwich meridian
+          and the Equator pass through populated areas, so you
+          can't ignore it.
+      common_mistakes: |
+        Doing a single prefix scan and assuming you found all
+        nearby points. You almost certainly missed the eight
+        neighbor cells (and boundary cells across discontinuities).
+      tradeoffs: |
+        These edge cases are why H3 and S2 exist: they index the
+        sphere more uniformly and don't have the equator/meridian
+        seam.
+      related_concepts: [neighbor-cells, meridian-discontinuity, haversine-distance]
+    follow_ups:
+      - How do you compute the 8 neighbors of a geohash cell?
+
+  - slug: geohash-vs-h3-vs-s2
+    title: When would you choose geohash vs H3 vs S2?
+    difficulty: hard
+    frequency: high
+    tags: [geohash, h3, s2, spatial-indexing]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Geohash
+    source_section: "Geohash - Limitations"
+    body: |
+      Geohash, Google's S2, and Uber's H3 are the three popular
+      spatial indexes. When would you pick each?
+    answer:
+      hint: Geohash for simplicity, S2 for spherical accuracy, H3 for uniform hex neighbors.
+      brief: |
+        Wikipedia's geohash article highlights two structural
+        problems: the meridian/equator seam and the non-linear
+        distance at high latitudes. The other two systems address
+        these.
+
+        - **Geohash**: rectangular cells from a Z-order curve.
+          Easy to use with any DB. Suffers from boundary
+          discontinuities and uneven cell distance.
+        - **S2 (Google)**: projects the sphere onto cube faces,
+          orders cells along a Hilbert curve. Cells are nearly
+          uniform in size globally, hierarchy is rich (30 levels),
+          and ordering preserves locality across the whole sphere.
+        - **H3 (Uber)**: hexagonal cells in a hierarchical grid
+          (16 resolution levels). Hexagons have uniform neighbor
+          distance - all 6 neighbors are equidistant from the
+          center, unlike square cells (4 edges + 4 diagonal at
+          different distances). Excellent for radius and KNN
+          queries.
+
+        Picking:
+
+        - Geohash: prototypes, "good enough" location queries on
+          existing string indexes (Redis, DynamoDB).
+        - S2: global services where you care about uniform
+          coverage and spherical accuracy (Google Maps, MongoDB
+          $geoNear under the hood).
+        - H3: ride-sharing and delivery dispatch where you do a
+          lot of neighbor/radius reasoning (Uber, food-delivery
+          dispatch).
+      tradeoffs: |
+        Geohash is simplest to operate but worst at spherical
+        correctness. H3 has the best neighbor semantics but
+        requires a library. S2 sits between - uniform cells with
+        a clean global ordering.
+      related_concepts: [hilbert-curve, z-order-curve, hexagonal-grid, s2]
+    follow_ups:
+      - Why are hexagons better than squares for ride dispatch?
+
+  - slug: geohash-real-world-uses
+    title: Where is geohashing actually used in real systems?
+    difficulty: medium
+    frequency: medium
+    tags: [geohash, real-world, adopters]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Geohash
+    source_section: "Geohash - Definition"
+    body: |
+      Give concrete examples of how geohash (or equivalents) get
+      used in production. What's the design pattern in each case?
+    answer:
+      hint: Driver location, "places near me" search, sharding by geo.
+      brief: |
+        Common usage patterns (the geohash structure described in
+        Wikipedia is the enabling primitive):
+
+        - **Ride-sharing / delivery**: drivers publish their
+          location every few seconds, keyed by a geohash (or H3
+          cell at Uber). Dispatch finds candidate drivers by
+          scanning the rider's cell + neighbors. Hexagons are
+          preferred over geohash for this because of uniform
+          neighbor distance.
+        - **"Nearby places" search**: store each POI with its
+          geohash prefix. For a "within 1 km" query, compute the
+          covering cells and union-scan them. Often combined with
+          a haversine post-filter.
+        - **Geo sharding**: shard a large location database by
+          geohash prefix. Each shard owns a contiguous region;
+          rebalancing is easier than random sharding because
+          prefixes group naturally.
+        - **Dating apps**: Tinder-style "people within X km" is
+          classic geohash territory.
+        - **Tile-based caching**: map tiles indexed by geohash-
+          like cells.
+
+        The pattern is always the same: convert "near each other
+        in space" into "share a prefix in a string", then use
+        normal string/B-tree machinery.
+      tradeoffs: |
+        Geohash is fine for "approximate proximity". For
+        production dispatch at scale, larger players (Uber, Lyft,
+        DoorDash) tend to move to H3 because of the uniform
+        neighbor property and richer libraries.
+      related_concepts: [geo-sharding, h3, knn, haversine-distance]
+    follow_ups:
+      - How would you design driver lookup for a ride-sharing service using geohash?
+      - Why does Uber prefer H3 over geohash for surge pricing zones?

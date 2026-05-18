@@ -1,0 +1,510 @@
+section: dsa
+topic:
+  slug: arrays-patterns
+  name: Arrays - LeetCode Patterns
+  description: Two-sum, two-pointer, sliding window, prefix sum, Kadane's, in-place modification.
+  sort_order: 20
+
+questions:
+  - slug: two-sum
+    title: Two Sum - find indices of two numbers that add to target.
+    difficulty: easy
+    frequency: high
+    tags: [arrays, hashing, two-sum]
+    companies: [amazon, google, meta]
+    source_url: https://leetcode.com/problems/two-sum/
+    body: |
+      Given an array of integers `nums` and an integer `target`, return
+      indices of the two numbers that add up to `target`. Assume exactly
+      one solution. Cannot use the same element twice.
+    answer:
+      hint: As you scan, remember the complements you've seen.
+      brief: |
+        One pass with a HashMap: for each `nums[i]`, check if
+        `target - nums[i]` is already in the map. If yes, return its
+        index and `i`. If no, put `(nums[i], i)` in the map.
+
+        Time: O(n), Space: O(n).
+      deep: |
+        Why O(n) beats the naive O(n²) double loop: the map turns
+        "have I seen the complement before?" into O(1) instead of
+        scanning the rest of the array.
+
+        Key insight transferable to other problems: when a brute-force
+        is "for each element, scan to find a matching element", a
+        hash often collapses the inner loop.
+      code_snippets:
+        - language: java
+          caption: Java solution
+          code: |
+            public int[] twoSum(int[] nums, int target) {
+              Map<Integer, Integer> seen = new HashMap<>();
+              for (int i = 0; i < nums.length; i++) {
+                int comp = target - nums[i];
+                if (seen.containsKey(comp)) return new int[]{seen.get(comp), i};
+                seen.put(nums[i], i);
+              }
+              throw new IllegalArgumentException("no solution");
+            }
+      common_mistakes: |
+        - Putting the value into the map BEFORE checking for the
+          complement - returns `(i, i)` for elements equal to half
+          the target.
+        - Sorting the array first - destroys the original indices.
+        - Returning the values instead of the indices.
+      tradeoffs: |
+        Sorted variant (input is sorted) allows O(1) extra space with
+        two pointers. The hash solution works on unsorted input but
+        needs O(n) memory.
+      related_concepts: [hashing, two-pointer, three-sum]
+    follow_ups:
+      - What if the input is sorted? (Use two-pointer for O(1) space.)
+      - What if multiple solutions exist?
+      - 3Sum: find triplets summing to 0.
+
+  - slug: three-sum
+    title: 3Sum - find all unique triplets summing to zero.
+    difficulty: medium
+    frequency: high
+    tags: [arrays, two-pointer, sorting]
+    companies: [amazon, meta, google]
+    source_url: https://leetcode.com/problems/3sum/
+    body: |
+      Given an integer array `nums`, return all unique triplets
+      `[a, b, c]` such that `a + b + c == 0`. The solution set must
+      not contain duplicate triplets.
+    answer:
+      hint: Sort, then for each anchor element use two-pointer on the rest.
+      brief: |
+        Sort the array. For each index `i`, fix `nums[i]` as the
+        anchor and use two pointers (`l = i+1`, `r = n-1`) to find
+        pairs summing to `-nums[i]`. Skip duplicates at every level.
+
+        Time: O(n²), Space: O(1) extra (sorting in place).
+      deep: |
+        The key trick is reducing 3Sum to many 2Sum-on-sorted runs.
+        Sorting is the enabler — once sorted, two-pointer collapses
+        the inner search to O(n).
+
+        Duplicate skipping is the trap: skip equal `nums[i]` at the
+        anchor level, and after finding a match, advance `l` past
+        equal values and `r` past equal values.
+      code_snippets:
+        - language: java
+          caption: Java with dedup
+          code: |
+            public List<List<Integer>> threeSum(int[] nums) {
+              Arrays.sort(nums);
+              List<List<Integer>> out = new ArrayList<>();
+              for (int i = 0; i < nums.length - 2; i++) {
+                if (i > 0 && nums[i] == nums[i-1]) continue;     // dedup anchor
+                int l = i + 1, r = nums.length - 1;
+                while (l < r) {
+                  int s = nums[i] + nums[l] + nums[r];
+                  if      (s < 0) l++;
+                  else if (s > 0) r--;
+                  else {
+                    out.add(List.of(nums[i], nums[l], nums[r]));
+                    while (l < r && nums[l] == nums[l+1]) l++;   // dedup l
+                    while (l < r && nums[r] == nums[r-1]) r--;   // dedup r
+                    l++; r--;
+                  }
+                }
+              }
+              return out;
+            }
+      common_mistakes: |
+        - Forgetting to dedup at all three levels (anchor / l / r).
+        - Using a HashSet to dedup triplets at the end - works but
+          wastes memory and complexity.
+        - Off-by-one in the inner dedup while-loops (`l+1` vs `l-1`).
+      related_concepts: [two-pointer, 2sum, sorting]
+    follow_ups:
+      - 4Sum (one more anchor level)
+      - 3Sum-closest (track the closest sum, not just zero)
+      - K-Sum generalisation
+
+  - slug: max-subarray-kadane
+    title: Maximum Subarray Sum - Kadane's algorithm.
+    difficulty: medium
+    frequency: high
+    tags: [arrays, dp, kadane]
+    companies: [amazon, microsoft, google]
+    source_url: https://leetcode.com/problems/maximum-subarray/
+    body: |
+      Given an integer array, find the contiguous subarray with the
+      largest sum and return that sum.
+    answer:
+      hint: At each position, either extend the previous subarray or start fresh.
+      brief: |
+        Walk once with `current = max(nums[i], current + nums[i])`,
+        tracking the running `best`. The choice at each step: extend
+        the prior subarray, or start a new one at `nums[i]`.
+
+        Time: O(n), Space: O(1).
+      code_snippets:
+        - language: java
+          caption: Kadane's
+          code: |
+            public int maxSubArray(int[] nums) {
+              int cur = nums[0], best = nums[0];
+              for (int i = 1; i < nums.length; i++) {
+                cur = Math.max(nums[i], cur + nums[i]);
+                best = Math.max(best, cur);
+              }
+              return best;
+            }
+      common_mistakes: |
+        - Initializing `best = 0` - fails on all-negative arrays
+          (correct answer is the least-negative element).
+        - Returning the subarray boundaries when the prompt only
+          wants the sum - read carefully.
+      related_concepts: [dynamic-programming, prefix-sum, divide-and-conquer]
+    follow_ups:
+      - Maximum subarray product (Kadane with two state variables).
+      - Maximum subarray sum with at most k elements.
+      - Return the actual subarray, not just its sum.
+
+  - slug: best-time-buy-sell-stock
+    title: Best Time to Buy and Sell Stock - single transaction.
+    difficulty: easy
+    frequency: high
+    tags: [arrays, dp, kadane]
+    companies: [amazon, meta, google]
+    source_url: https://leetcode.com/problems/best-time-to-buy-and-sell-stock/
+    body: |
+      Given an array of prices where `prices[i]` is the price on day
+      `i`, return the max profit from one buy followed by one sell.
+      Return 0 if no profit possible.
+    answer:
+      hint: Track the minimum price seen so far.
+      brief: |
+        One pass. Maintain `minPrice` (cheapest day so far) and
+        `bestProfit = max(bestProfit, prices[i] - minPrice)`.
+
+        Time: O(n), Space: O(1).
+      code_snippets:
+        - language: java
+          code: |
+            public int maxProfit(int[] prices) {
+              int minP = Integer.MAX_VALUE, best = 0;
+              for (int p : prices) {
+                if (p < minP) minP = p;
+                else best = Math.max(best, p - minP);
+              }
+              return best;
+            }
+      common_mistakes: |
+        - Brute O(n²) - works but TLE on big inputs.
+        - Initializing `best = -infinity` - the problem says return 0
+          if no profit.
+      related_concepts: [kadane, dp, two-pass]
+    follow_ups:
+      - Buy/sell multiple times (II) - greedy diff sum.
+      - At most two transactions (III) - DP.
+      - With cooldown / with fee.
+
+  - slug: container-with-most-water
+    title: Container With Most Water - two pointers.
+    difficulty: medium
+    frequency: high
+    tags: [arrays, two-pointer]
+    companies: [amazon, meta, google]
+    source_url: https://leetcode.com/problems/container-with-most-water/
+    body: |
+      Given `height[i]` for vertical lines on the x-axis, find two
+      lines that together with the x-axis form a container holding
+      the most water.
+    answer:
+      hint: Start wide, move the SHORTER side inward.
+      brief: |
+        Two pointers at both ends. Area = `min(h[l], h[r]) * (r - l)`.
+        Move the shorter side inward (moving the taller side cannot
+        improve the area — width shrinks but height is still capped
+        by the shorter side).
+
+        Time: O(n), Space: O(1).
+      code_snippets:
+        - language: java
+          code: |
+            public int maxArea(int[] h) {
+              int l = 0, r = h.length - 1, best = 0;
+              while (l < r) {
+                best = Math.max(best, Math.min(h[l], h[r]) * (r - l));
+                if (h[l] < h[r]) l++; else r--;
+              }
+              return best;
+            }
+      common_mistakes: |
+        - Always moving `l` or always moving `r` - both miss optimal.
+        - Confusing with "trapping rain water" (different problem,
+          different algorithm).
+      related_concepts: [two-pointer, monotonic-stack, trapping-rain-water]
+    follow_ups:
+      - Trapping Rain Water (harder; uses two-pointer or stacks).
+
+  - slug: rotate-array
+    title: Rotate Array by K positions in place.
+    difficulty: medium
+    frequency: medium
+    tags: [arrays, in-place]
+    companies: [amazon, microsoft]
+    source_url: https://leetcode.com/problems/rotate-array/
+    body: |
+      Given an array, rotate it right by `k` positions. Do it
+      in-place with O(1) extra space.
+    answer:
+      hint: Reverse the whole array, then reverse two halves.
+      brief: |
+        Three reversals trick:
+        1. Reverse the whole array.
+        2. Reverse the first `k` elements.
+        3. Reverse the remaining `n - k` elements.
+
+        Time: O(n), Space: O(1). Don't forget `k %= n` first.
+      code_snippets:
+        - language: java
+          code: |
+            public void rotate(int[] a, int k) {
+              int n = a.length;
+              k %= n;
+              reverse(a, 0, n - 1);
+              reverse(a, 0, k - 1);
+              reverse(a, k, n - 1);
+            }
+            private void reverse(int[] a, int l, int r) {
+              while (l < r) { int t = a[l]; a[l++] = a[r]; a[r--] = t; }
+            }
+      common_mistakes: |
+        - Forgetting `k %= n` - works for small k, fails when k > n.
+        - Creating a new array - violates "in-place" constraint.
+      related_concepts: [in-place, reverse, cyclic-replacement]
+
+  - slug: merge-intervals
+    title: Merge Intervals - combine overlapping ranges.
+    difficulty: medium
+    frequency: high
+    tags: [arrays, intervals, sorting]
+    companies: [amazon, meta, google, stripe]
+    source_url: https://leetcode.com/problems/merge-intervals/
+    body: |
+      Given an array of intervals `[start, end]`, merge all
+      overlapping intervals and return the non-overlapping result.
+    answer:
+      hint: Sort by start. Then linear sweep merging adjacents.
+      brief: |
+        1. Sort intervals by start.
+        2. Walk; for each interval, if it overlaps the last in the
+           result (start <= last.end), extend last.end. Otherwise,
+           append.
+
+        Time: O(n log n) for the sort, Space: O(n) for output.
+      code_snippets:
+        - language: java
+          code: |
+            public int[][] merge(int[][] intervals) {
+              Arrays.sort(intervals, (a, b) -> Integer.compare(a[0], b[0]));
+              List<int[]> out = new ArrayList<>();
+              for (int[] iv : intervals) {
+                if (!out.isEmpty() && iv[0] <= out.get(out.size()-1)[1]) {
+                  out.get(out.size()-1)[1] = Math.max(out.get(out.size()-1)[1], iv[1]);
+                } else {
+                  out.add(iv);
+                }
+              }
+              return out.toArray(new int[0][]);
+            }
+      common_mistakes: |
+        - Using `<` instead of `<=` for the overlap check - `[1,3]`
+          and `[3,5]` are considered overlapping by convention.
+        - Forgetting to sort first.
+      related_concepts: [sorting, sweep-line, intervals]
+    follow_ups:
+      - Insert Interval (single new interval into already-sorted set)
+      - Meeting Rooms II (min rooms = max simultaneous intervals)
+      - Non-overlapping Intervals (min removals)
+
+  - slug: product-except-self
+    title: Product of Array Except Self - no division allowed.
+    difficulty: medium
+    frequency: high
+    tags: [arrays, prefix-product]
+    companies: [amazon, meta, google]
+    source_url: https://leetcode.com/problems/product-of-array-except-self/
+    body: |
+      Given an integer array `nums`, return an array `out` where
+      `out[i] = product of all elements except nums[i]`. Must run in
+      O(n) and not use division.
+    answer:
+      hint: Prefix product from the left, then multiply by suffix product from the right.
+      brief: |
+        Two passes:
+        1. `out[i] = product of all elements to the LEFT of i`
+           (`out[0] = 1`).
+        2. Walk right-to-left maintaining `r` (product of elements to
+           the right) and multiply into `out[i]`.
+
+        Time: O(n), Space: O(1) extra (output doesn't count).
+      code_snippets:
+        - language: java
+          code: |
+            public int[] productExceptSelf(int[] nums) {
+              int n = nums.length;
+              int[] out = new int[n];
+              out[0] = 1;
+              for (int i = 1; i < n; i++) out[i] = out[i-1] * nums[i-1];
+              int r = 1;
+              for (int i = n - 1; i >= 0; i--) {
+                out[i] *= r;
+                r *= nums[i];
+              }
+              return out;
+            }
+      common_mistakes: |
+        - Using total product divided by `nums[i]` - violates no-
+          division rule, AND fails on zeros.
+        - Allocating prefix + suffix arrays - O(n) extra space when
+          O(1) is achievable.
+      related_concepts: [prefix-sum, suffix-product]
+    follow_ups:
+      - Handle zeros without division (this approach already does)
+      - Find max subarray product (different - Kadane variant)
+
+  - slug: longest-consecutive-sequence
+    title: Longest Consecutive Sequence in unsorted array.
+    difficulty: medium
+    frequency: medium
+    tags: [arrays, hashing, sets]
+    companies: [amazon, google, meta]
+    source_url: https://leetcode.com/problems/longest-consecutive-sequence/
+    body: |
+      Given an unsorted array of integers, find the length of the
+      longest consecutive elements sequence in O(n).
+    answer:
+      hint: Use a HashSet. Start counting only from the smallest element of each run.
+      brief: |
+        1. Put all elements in a HashSet for O(1) lookup.
+        2. For each element `n`, check if `n - 1` is in the set.
+           - If yes, this isn't the start of a run — skip.
+           - If no, this IS the start — walk `n, n+1, n+2, ...` and
+             count.
+
+        The "only count from the start" guard is what gives O(n)
+        amortized — each element is touched at most twice.
+      code_snippets:
+        - language: java
+          code: |
+            public int longestConsecutive(int[] nums) {
+              Set<Integer> set = new HashSet<>();
+              for (int n : nums) set.add(n);
+              int best = 0;
+              for (int n : set) {
+                if (set.contains(n - 1)) continue;          // not a start
+                int len = 1, m = n + 1;
+                while (set.contains(m)) { len++; m++; }
+                best = Math.max(best, len);
+              }
+              return best;
+            }
+      common_mistakes: |
+        - Sorting first - that's O(n log n), violates the spirit.
+        - Forgetting the "skip if n-1 in set" guard - walks become
+          O(n²) for runs like 1,2,3,...,100000.
+      related_concepts: [hashing, union-find]
+
+  - slug: trapping-rain-water
+    title: Trapping Rain Water.
+    difficulty: hard
+    frequency: high
+    tags: [arrays, two-pointer, monotonic-stack]
+    companies: [amazon, google, meta, microsoft]
+    source_url: https://leetcode.com/problems/trapping-rain-water/
+    body: |
+      Given an array of non-negative integers representing an
+      elevation map, compute how much rainwater the surface traps.
+    answer:
+      hint: Water at position i = min(maxLeft[i], maxRight[i]) - height[i].
+      brief: |
+        Three approaches, increasing in elegance:
+
+        - **Brute** — for each position, scan left and right for the
+          max. O(n²).
+        - **Two arrays** — precompute maxLeft[i] and maxRight[i] in
+          two passes; sum up the water. O(n) time, O(n) space.
+        - **Two pointers** — track `leftMax` and `rightMax` while
+          two pointers walk inward. O(n) time, O(1) space.
+      code_snippets:
+        - language: java
+          caption: Two-pointer O(1) space
+          code: |
+            public int trap(int[] h) {
+              int l = 0, r = h.length - 1;
+              int leftMax = 0, rightMax = 0, water = 0;
+              while (l < r) {
+                if (h[l] < h[r]) {
+                  if (h[l] >= leftMax) leftMax = h[l];
+                  else water += leftMax - h[l];
+                  l++;
+                } else {
+                  if (h[r] >= rightMax) rightMax = h[r];
+                  else water += rightMax - h[r];
+                  r--;
+                }
+              }
+              return water;
+            }
+      common_mistakes: |
+        - Confusing with "Container With Most Water" (related but
+          different - that's max area of one container, not total
+          trapped water).
+        - Off-by-one in the two-pointer walk.
+      related_concepts: [two-pointer, monotonic-stack, container-water]
+    follow_ups:
+      - Trapping rain water 2D (much harder; uses a min-heap).
+      - Largest Rectangle in Histogram (monotonic stack).
+
+  - slug: subarray-sum-equals-k
+    title: Subarray Sum Equals K (with negative numbers possible).
+    difficulty: medium
+    frequency: high
+    tags: [arrays, prefix-sum, hashing]
+    companies: [meta, amazon, google]
+    source_url: https://leetcode.com/problems/subarray-sum-equals-k/
+    body: |
+      Given an array of integers `nums` (can be negative) and an
+      integer `k`, return the number of contiguous subarrays whose
+      sum equals `k`.
+    answer:
+      hint: Prefix sums in a HashMap of count.
+      brief: |
+        Maintain a running `sum`. For each index, check how many
+        previous prefix sums equal `sum - k` — that count gives the
+        subarrays ending at this index summing to `k`. Use a
+        HashMap<prefixSum, count>, seeded with `(0, 1)`.
+
+        Time: O(n), Space: O(n).
+      code_snippets:
+        - language: java
+          code: |
+            public int subarraySum(int[] nums, int k) {
+              Map<Integer, Integer> prefixCount = new HashMap<>();
+              prefixCount.put(0, 1);   // empty prefix
+              int sum = 0, count = 0;
+              for (int n : nums) {
+                sum += n;
+                count += prefixCount.getOrDefault(sum - k, 0);
+                prefixCount.merge(sum, 1, Integer::sum);
+              }
+              return count;
+            }
+      common_mistakes: |
+        - Trying sliding window - fails with negative numbers (window
+          shrinking assumption breaks).
+        - Forgetting to seed `(0, 1)` for the empty prefix — misses
+          subarrays starting at index 0.
+        - Incrementing the map BEFORE checking - counts the current
+          element as a "previous" prefix.
+      related_concepts: [prefix-sum, hashing, sliding-window]
+    follow_ups:
+      - All positive numbers? (Sliding window works, simpler.)
+      - Count subarrays with sum DIVISIBLE by k.

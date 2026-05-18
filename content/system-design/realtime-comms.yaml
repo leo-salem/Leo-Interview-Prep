@@ -1,0 +1,398 @@
+section: system-design
+topic:
+  slug: realtime-comms
+  name: Realtime Comms - Long Polling vs WebSockets vs SSE
+  description: Push technologies for the web - short/long polling, Server-Sent Events, WebSockets, and how to scale persistent connections.
+  sort_order: 180
+
+resources:
+  - title: "MDN - WebSockets API"
+    url: https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API
+    description: Bi-directional persistent connections, HTTP upgrade handshake, Sec-WebSocket headers, when to use vs WebTransport.
+  - title: "MDN - Server-sent events"
+    url: https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events
+    description: EventSource API, one-way server-to-client push over HTTP, auto-reconnect, Last-Event-ID.
+  - title: "Wikipedia - Push technology"
+    url: https://en.wikipedia.org/wiki/Push_technology
+    description: Overview of long polling (Comet), HTTP streaming, WebSocket, SSE, BOSH, and push notifications.
+
+questions:
+  - slug: short-poll-vs-long-poll-vs-sse-vs-websocket
+    title: "Compare short polling, long polling, SSE, and WebSockets."
+    difficulty: medium
+    frequency: high
+    tags: [realtime, polling, sse, websockets]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Push_technology
+    source_section: "Push technology - Implementation techniques"
+    body: |
+      Your team is building a notifications feature and is debating
+      four approaches: short polling, long polling, Server-Sent
+      Events, and WebSockets. Walk through each, including the
+      direction of data flow and the underlying transport.
+    answer:
+      hint: All four mimic "push" but only WebSockets is true full-duplex.
+      brief: |
+        Per Wikipedia's "Push technology" article and MDN:
+
+        - **Short polling**: client repeatedly issues HTTP requests
+          on a timer ("are we there yet?"). Simple but wasteful -
+          most responses are empty.
+        - **Long polling (Comet)**: server holds the request open
+          and responds only when data arrives. Wikipedia notes long
+          polling "simulates push under circumstances where a real
+          push is not possible, such as sites with security policies
+          that require rejection of incoming HTTP requests".
+        - **Server-Sent Events (SSE)**: a persistent HTTP response
+          stream where the server pushes named events. Per MDN, SSE
+          enables "a server to send new data to a web page at any
+          time, by pushing messages to the web page". One-way only
+          (server to client).
+        - **WebSockets**: per MDN, a "two-way interactive
+          communication session between the user's browser and a
+          server", established by upgrading an HTTP connection
+          using the `Sec-WebSocket-Key`/`Sec-WebSocket-Accept`
+          handshake. True full-duplex over a single TCP connection.
+      deep: |
+        Mental hierarchy by complexity and capability:
+
+        - polling -> long polling -> SSE -> WebSockets ->
+          WebTransport (emerging).
+
+        Polling and long polling are stateless from the server's
+        view (each request is independent). SSE and WebSockets are
+        long-lived connections that consume a socket/file
+        descriptor per client - which changes how you scale.
+      tradeoffs: |
+        - Short polling is simplest to implement but worst on
+          latency and wasted requests.
+        - Long polling is friendlier to corporate proxies/firewalls
+          that block non-HTTP traffic.
+        - SSE rides on plain HTTP, works through most proxies, has
+          built-in reconnect and event IDs - but only goes one way.
+        - WebSockets give the lowest latency and full-duplex, but
+          some intermediaries (older proxies, some load balancers)
+          mishandle the Upgrade handshake.
+      related_concepts: [http-keepalive, comet, eventsource, websocket-handshake]
+    follow_ups:
+      - When would you prefer SSE over WebSockets?
+      - How do you fall back from WebSockets to long polling?
+
+  - slug: when-to-choose-each-transport
+    title: When is each realtime transport actually the right choice?
+    difficulty: medium
+    frequency: high
+    tags: [realtime, design-tradeoffs]
+    source_repo: mdn
+    source_url: https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API
+    source_section: "WebSockets API - When to use"
+    body: |
+      Given the choice between long polling, SSE, and WebSockets,
+      how would you pick? Give example use cases for each.
+    answer:
+      hint: Direction of traffic and message frequency drive the choice.
+      brief: |
+        Rough heuristics, grounded in MDN and the Push technology
+        article:
+
+        - **Long polling**: low-frequency notifications, tolerating
+          higher latency, or where you must traverse hostile
+          proxies. Good fallback when WebSockets aren't available.
+        - **SSE**: one-way streams from server to client - stock
+          tickers, live scores, server logs, notification feeds, AI
+          token streaming. MDN recommends EventSource because it
+          auto-reconnects and supports Last-Event-ID resume.
+        - **WebSockets**: full-duplex, low-latency exchanges -
+          chat, multiplayer games, collaborative editing, trading
+          UIs. MDN: "If standard WebSocket connections are a good
+          fit for your use case and you need wide browser
+          compatibility, you should employ the WebSockets API".
+      tradeoffs: |
+        SSE is dramatically simpler to operate than WebSockets:
+        plain HTTP, gzip, HTTP/2 multiplexing, standard auth all
+        work. WebSockets require their own auth scheme and don't
+        compose with HTTP caching or HTTP-level middleware.
+      common_mistakes: |
+        Reaching for WebSockets when SSE would do. If the client
+        only ever receives, SSE is usually the better default.
+      related_concepts: [eventsource, sec-websocket-key, http2]
+    follow_ups:
+      - Why is SSE often preferred for streaming LLM tokens?
+      - What's the limit on concurrent SSE connections per origin in browsers?
+
+  - slug: websocket-handshake
+    title: How does the WebSocket handshake work?
+    difficulty: medium
+    frequency: medium
+    tags: [websockets, handshake, http-upgrade]
+    source_repo: mdn
+    source_url: https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API
+    source_section: "WebSockets API - Related HTTP headers"
+    body: |
+      Walk through how a WebSocket connection gets established.
+      Why does it start as an HTTP request, and what role do
+      Sec-WebSocket-Key and Sec-WebSocket-Accept play?
+    answer:
+      hint: The connection is born as HTTP and "upgrades" to WebSocket.
+      brief: |
+        Per MDN, the client opens an HTTP request with `Upgrade:
+        websocket` and an `Sec-WebSocket-Key` header containing
+        "a nonce from the client. This is used in the WebSocket
+        opening handshake to verify that the client explicitly
+        intends to open a WebSocket".
+
+        The server validates that nonce, computes the corresponding
+        `Sec-WebSocket-Accept` value, and replies with HTTP 101
+        Switching Protocols. After that, the same TCP connection
+        carries WebSocket framing instead of HTTP.
+
+        MDN also notes additional headers used in negotiation:
+        `Sec-WebSocket-Version` and `Sec-WebSocket-Extensions`.
+      deep: |
+        Because the connection starts as HTTP, it inherits HTTP's
+        URL, headers, cookies, and TLS. After upgrade, the
+        connection is a long-lived TCP socket carrying framed
+        messages - HTTP middleware no longer sees individual
+        "requests".
+      common_mistakes: |
+        Trying to load-balance WebSockets like HTTP. Once upgraded,
+        the connection is sticky to a single backend; you can't
+        load-balance message-by-message.
+      related_concepts: [http-upgrade, http-101, tls]
+    follow_ups:
+      - Why is the Sec-WebSocket-Key needed if TLS already authenticates the connection?
+
+  - slug: scaling-websocket-connections
+    title: How do you scale a million concurrent WebSocket connections?
+    difficulty: hard
+    frequency: high
+    tags: [websockets, scaling, c10k]
+    source_repo: mdn
+    source_url: https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API
+    source_section: "WebSockets API - persistent connections"
+    body: |
+      You have a million users on a chat product. Each holds an
+      open WebSocket. What does that mean for your servers and how
+      do you scale it?
+    answer:
+      hint: Persistent connections turn capacity from "requests/sec" into "concurrent sockets".
+      brief: |
+        Unlike HTTP request/response, WebSockets keep the TCP
+        connection open. MDN describes them as a "two-way
+        interactive communication session" that doesn't require
+        polling. That means each connection consumes one file
+        descriptor and some kernel buffer for its lifetime.
+
+        Scaling strategies:
+
+        - Use an event-loop server (Node.js, Netty, Go, Erlang)
+          that can hold many idle connections cheaply.
+        - Tune OS limits: `ulimit -n`, TCP buffer sizes, ephemeral
+          port range.
+        - Shard connections across many backend processes; a
+          single Linux box can hold hundreds of thousands of
+          sockets but rarely a million.
+        - Put a layer-4 (TCP) load balancer in front so it doesn't
+          terminate HTTP for every frame.
+        - Externalize state: any user data needed to handle a
+          message must be reachable from any node (Redis, a
+          message bus).
+      deep: |
+        The classic "C10K" / "C10M" problem applies. The bottleneck
+        is rarely CPU per message - it's memory per idle
+        connection, the number of file descriptors, and how
+        gracefully your runtime parks idle sockets.
+      tradeoffs: |
+        Long polling scales differently: each "wait" still
+        consumes a connection, but you can timeout and re-open,
+        which spreads load. WebSockets give better latency but
+        worse failover - a node going down disconnects every user
+        on it simultaneously.
+      related_concepts: [c10k, file-descriptors, sticky-sessions, layer4-lb]
+    follow_ups:
+      - What changes if you use HTTP/2 multiplexed SSE instead?
+
+  - slug: sticky-sessions-and-affinity
+    title: Why do WebSocket (and SSE) deployments often need sticky sessions?
+    difficulty: medium
+    frequency: medium
+    tags: [load-balancing, sticky-sessions, websockets]
+    source_repo: mdn
+    source_url: https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API
+    source_section: "WebSockets API - persistent connections"
+    body: |
+      Your load balancer wants to spray requests across backends,
+      but your WebSocket app keeps breaking. Explain sticky
+      sessions and why they matter here.
+    answer:
+      hint: A connection is stateful - it must keep talking to the same backend.
+      brief: |
+        A WebSocket is one continuous TCP connection. Once the
+        upgrade handshake is complete, the load balancer can't
+        re-route frames to a different backend mid-connection -
+        the WebSocket framing state lives on that one node. So at
+        the L4 level, "stickiness" is automatic for the life of
+        the TCP socket.
+
+        The trouble is reconnects: if a client drops and re-opens,
+        an L7 round-robin load balancer might send it to a
+        different node that doesn't have its session state. Sticky
+        sessions (cookie- or IP-based affinity) keep a user pinned
+        to the same backend across reconnects, which lets you
+        cache per-user state in process memory.
+      tradeoffs: |
+        Stickiness is convenient but makes you fragile: a hot
+        instance can't be drained without disconnecting users, and
+        uneven shards lead to hot spots. The stateless alternative
+        is to externalize all session/connection state to Redis or
+        a similar shared store - which is what large WebSocket
+        platforms do.
+      common_mistakes: |
+        Relying on sticky sessions and in-process state, then
+        being unable to deploy without dropping every user.
+      related_concepts: [load-balancer-affinity, session-storage, redis]
+    follow_ups:
+      - How does cookie-based affinity differ from source-IP affinity?
+
+  - slug: fanout-and-pubsub-for-realtime
+    title: How do you fan a single event out to thousands of connected clients?
+    difficulty: hard
+    frequency: medium
+    tags: [pubsub, fanout, realtime]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Push_technology
+    source_section: "Push technology - General use"
+    body: |
+      A user posts a message in a 10k-member chatroom. Each member
+      has a WebSocket on one of many backend nodes. How do you get
+      that message to every connected member?
+    answer:
+      hint: The publishing node can't reach every other connection directly - you need a bus.
+      brief: |
+        The connections are sharded across many backends, so the
+        publishing backend doesn't know which node holds which
+        user. The standard pattern:
+
+        1. The publishing node writes the event to a pub/sub bus
+           (Redis Pub/Sub, Kafka, NATS, RabbitMQ topic).
+        2. Every backend subscribes to topics it cares about (per
+           room, per channel).
+        3. When a node receives a published event, it iterates the
+           local sockets subscribed to that topic and writes the
+           frame.
+
+        Wikipedia's push technology article describes this as the
+        general server-initiated model: "communication is
+        initiated by a server rather than a client".
+      deep: |
+        Capacity model:
+
+        - The bus must handle `N_events_per_second`.
+        - Every backend must handle `events_per_second * fanout_per_backend`.
+        - The slowest client on a node creates head-of-line
+          blocking unless you add a per-client outbound queue with
+          drop policy.
+
+        Many systems add a dedicated "edge" tier (just connection
+        termination + fanout) separated from business logic, so
+        you can scale them independently.
+      tradeoffs: |
+        Redis Pub/Sub is fast but has no replay - dropped messages
+        are gone. Kafka gives durability and ordering but adds
+        latency. Choose by whether "missed a message" is
+        acceptable.
+      related_concepts: [pubsub, kafka, redis-pubsub, edge-tier]
+    follow_ups:
+      - How would you handle a slow client without blocking other users?
+
+  - slug: message-ordering-and-delivery
+    title: What ordering and delivery guarantees do these realtime transports give you?
+    difficulty: medium
+    frequency: medium
+    tags: [ordering, delivery-semantics, sse, websockets]
+    source_repo: mdn
+    source_url: https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events
+    source_section: "Server-sent events - Concepts and usage"
+    body: |
+      Your CEO asks: "is the chat reliable? Are messages always in
+      order?" Reason about the guarantees you actually get from
+      SSE and WebSockets at the protocol level.
+    answer:
+      hint: TCP gives in-order delivery per-connection - but only per-connection.
+      brief: |
+        Both SSE and WebSockets ride on TCP, so bytes arrive in
+        order and without gaps within one connection. That's the
+        only ordering guarantee the transport itself provides.
+
+        SSE additionally specifies per-event IDs. Per MDN, the
+        EventSource records the last received ID and re-sends it
+        as `Last-Event-ID` on reconnect so the server can resume
+        from where it left off - which gives a form of at-least-
+        once replay if the server keeps a backlog.
+
+        WebSockets have no such standard: any reconnect/resume
+        protocol is app-defined. Most production chat systems add
+        their own message IDs, acks, and a server-side history
+        store to deliver true "no missed messages" semantics.
+      tradeoffs: |
+        - SSE: in-order within a session, with built-in resume
+          via Last-Event-ID, but only one direction.
+        - WebSockets: in-order within a connection. After a
+          reconnect you're responsible for de-duplication and
+          replay.
+        - Long polling: each poll is a separate HTTP request, so
+          ordering must be enforced by the server.
+      common_mistakes: |
+        Assuming "TCP is reliable" means realtime is reliable.
+        TCP only protects an open connection - reconnects, server
+        crashes, and pub/sub fanout are where ordering and
+        delivery actually break.
+      related_concepts: [last-event-id, at-least-once, ack-protocols]
+    follow_ups:
+      - How would you implement exactly-once delivery on top of WebSockets?
+
+  - slug: realtime-transport-failure-modes
+    title: What are the operational failure modes of long-lived realtime connections?
+    difficulty: hard
+    frequency: medium
+    tags: [realtime, operations, failures]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Push_technology
+    source_section: "Push technology - Long polling"
+    body: |
+      You're operating a WebSocket gateway in production. What
+      goes wrong, and how do you design around it?
+    answer:
+      hint: Idle proxies, deployments, and "thundering herd reconnects" are the usual suspects.
+      brief: |
+        Common failure modes:
+
+        - **Idle timeouts**: corporate proxies, NATs, and cloud LBs
+          drop "idle" TCP connections after some minutes. Mitigate
+          with WebSocket ping frames or SSE comment-line keepalives.
+        - **Deploy storms**: rolling-restarting your fleet drops
+          every connection on each node, and clients all reconnect
+          at once. Mitigate by jittering reconnect delays on the
+          client and draining one node at a time.
+        - **Head-of-line blocking**: one slow client backs up a
+          shared write loop. Use per-client outbound queues with
+          bounded size.
+        - **Auth expiry mid-session**: tokens expire while the
+          socket is open. Either re-auth in-band or close and
+          reconnect.
+
+        Wikipedia notes that long polling was designed precisely
+        for environments "such as sites with security policies
+        that require rejection of incoming HTTP requests" - i.e.
+        where WebSockets simply won't survive the network path. So
+        sometimes the right answer is to fall back to SSE or
+        polling rather than fight the network.
+      tradeoffs: |
+        Long-lived connections trade higher steady-state
+        efficiency for sharper, more correlated failures during
+        outages. Stateless HTTP fails one request at a time;
+        WebSockets fail by the entire shard.
+      related_concepts: [keepalive, reconnect-backoff, graceful-drain]
+    follow_ups:
+      - How do you implement exponential backoff with jitter for reconnects?
+      - What metrics would you alert on for a WebSocket gateway?

@@ -1,0 +1,395 @@
+section: system-design
+topic:
+  slug: batch-vs-stream
+  name: Batch vs Stream Processing
+  description: Batch (Hadoop/Spark) vs stream (Kafka Streams, Flink), windowing, watermarks, late events, exactly-once, and lambda vs kappa architectures.
+  sort_order: 190
+
+resources:
+  - title: "Wikipedia - Stream processing"
+    url: https://en.wikipedia.org/wiki/Stream_processing
+    description: Definition of stream processing as a paradigm, characteristics (compute intensity, data parallelism, data locality).
+  - title: "Wikipedia - Apache Kafka (Kafka Streams)"
+    url: https://en.wikipedia.org/wiki/Apache_Kafka
+    description: Kafka Streams as a Java library with stateful operations backed by RocksDB and Kafka changelog topics.
+  - title: "Wikipedia - Apache Flink"
+    url: https://en.wikipedia.org/wiki/Apache_Flink
+    description: Stream-first engine with event-time processing, windowing, checkpoints, exactly-once.
+  - title: "Wikipedia - Lambda architecture"
+    url: https://en.wikipedia.org/wiki/Lambda_architecture
+    description: Batch + speed + serving layers, criticism (code duplication), and kappa as alternative.
+
+questions:
+  - slug: batch-vs-stream-definition
+    title: What's the fundamental difference between batch and stream processing?
+    difficulty: easy
+    frequency: high
+    tags: [batch, stream, fundamentals]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Stream_processing
+    source_section: "Stream processing - Definition"
+    body: |
+      Explain the conceptual difference between batch and stream
+      processing. Give examples of frameworks for each.
+    answer:
+      hint: Bounded dataset processed periodically vs unbounded continuous flow.
+      brief: |
+        Per Wikipedia, stream processing is "a programming
+        paradigm which views streams, or sequences of events in
+        time, as the central input and output objects of
+        computation". It applies operations continuously to each
+        record as it arrives.
+
+        Batch processing, by contrast, works on bounded datasets:
+        you collect data for an hour or a day, then process the
+        whole chunk. Output is computed periodically rather than
+        continuously.
+
+        Frameworks:
+
+        - **Batch**: Apache Hadoop MapReduce, Apache Spark (batch
+          mode), traditional ETL tools.
+        - **Stream**: Apache Flink, Kafka Streams, Apache Storm,
+          Spark Structured Streaming.
+
+        Flink (per Wikipedia) takes the position that batch is "a
+        special case of streaming finite datasets" and provides
+        one engine for both.
+      deep: |
+        Three application characteristics favor stream processing
+        per Wikipedia: high compute intensity, data parallelism,
+        and data locality - data is "produced once, read once or
+        twice, then discarded". That matches realtime analytics,
+        fraud detection, monitoring, and IoT.
+      tradeoffs: |
+        Batch optimizes for throughput and completeness at the
+        cost of freshness. Stream optimizes for freshness and
+        low latency at the cost of operational complexity and
+        harder correctness guarantees.
+      related_concepts: [hadoop, spark, flink, kafka-streams]
+    follow_ups:
+      - When is batch still the right tool in 2025?
+
+  - slug: event-time-vs-processing-time
+    title: Event time vs processing time - what's the difference and why does it matter?
+    difficulty: medium
+    frequency: high
+    tags: [stream, event-time, processing-time]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Apache_Flink
+    source_section: "Apache Flink - Event-time processing"
+    body: |
+      A stream of mobile-app events arrives at your processor.
+      Define event time vs processing time. Why does the
+      distinction matter for windowed aggregations?
+    answer:
+      hint: When did it happen vs when did we hear about it?
+      brief: |
+        - **Event time**: the timestamp embedded in the event
+          itself - when it actually occurred on the device or
+          source.
+        - **Processing time**: the wall clock on the stream
+          processor when the event is handled.
+
+        Per Wikipedia, Apache Flink "provides a high-throughput,
+        low-latency streaming engine as well as support for
+        event-time processing". That distinction matters because
+        events arrive out of order: a phone goes through a tunnel,
+        buffers events, then flushes them. If you bucket by
+        processing time, an event from 9:00am that arrives at
+        10:00am lands in the wrong window.
+
+        Event-time semantics let you say "compute the count for
+        the window 9:00-9:05" and have it be correct regardless of
+        when those events actually reach the processor.
+      tradeoffs: |
+        Event time is correct but slow - you have to wait for late
+        events. Processing time is fast but wrong when networks
+        misbehave. Most production pipelines mix both: process in
+        event time with a bounded wait, then "close" the window.
+      related_concepts: [out-of-order-events, watermarks, windowing]
+    follow_ups:
+      - How do you decide how long to wait for late events?
+
+  - slug: windows-and-watermarks
+    title: Explain windows and watermarks in stream processing.
+    difficulty: hard
+    frequency: high
+    tags: [stream, windowing, watermarks]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Apache_Flink
+    source_section: "Apache Flink - DataStream API"
+    body: |
+      Walk through tumbling, sliding, and session windows. Then
+      explain what a watermark is and how it lets the system make
+      progress on event-time aggregations.
+    answer:
+      hint: Windows slice the stream; watermarks say "we're done waiting".
+      brief: |
+        Windows turn an unbounded stream into bounded chunks you
+        can aggregate over. Flink's DataStream API includes a
+        rich set, including time-based windows like
+        `timeWindow(Time.seconds(5))`. The three standard kinds:
+
+        - **Tumbling**: fixed, non-overlapping (e.g. every 1 min).
+        - **Sliding**: fixed size, with overlap (e.g. 5 min
+          window, advancing every 1 min).
+        - **Session**: based on inactivity gaps (e.g. group events
+          until 10 min of silence).
+
+        A **watermark** is a marker flowing with the stream that
+        asserts "no events with event-time earlier than T will
+        arrive any more". When a watermark passes the end of a
+        window, the window is closed and its result emitted. Late
+        events arriving after that watermark either get dropped,
+        re-emitted via update, or sent to a side-output - which
+        you configure per pipeline.
+      deep: |
+        Watermarks are heuristics, not guarantees - the system
+        decides when "enough" late data has arrived. Choosing the
+        watermark lag is the central engineering decision: too
+        tight loses late events, too loose adds latency to every
+        window emission.
+      common_mistakes: |
+        Treating watermarks as exact. They're a programmable
+        tradeoff between completeness and latency.
+      related_concepts: [tumbling-windows, sliding-windows, session-windows, late-events]
+    follow_ups:
+      - What's the difference between allowed lateness and a watermark?
+
+  - slug: late-arriving-events
+    title: How do you handle late-arriving events?
+    difficulty: hard
+    frequency: medium
+    tags: [stream, late-events, correctness]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Stream_processing
+    source_section: "Stream processing - Applications"
+    body: |
+      A user's phone goes offline for 30 minutes and then floods
+      you with buffered events. Your aggregation windows have
+      already closed. What can you actually do?
+    answer:
+      hint: "Pick a policy - drop, side-output, or re-emit."
+      brief: |
+        Once a window is closed (watermark passed), late events
+        present a choice of policies:
+
+        - **Drop**: simplest. You lose those events from the
+          aggregate. Acceptable if rare.
+        - **Side-output**: route late events to a separate
+          stream/topic for offline reconciliation. Common for
+          billing/analytics where eventual correctness matters.
+        - **Allowed lateness with re-emission**: keep windows
+          open for a grace period and re-emit the updated
+          aggregate when late events arrive. Downstream consumers
+          must be able to handle updates (upserts), not just
+          appends.
+        - **Allowed lateness with reprocessing**: store events in
+          a log (Kafka) and re-run the aggregation later from
+          source - the classic lambda/kappa play.
+
+        The right choice depends on how downstream uses the
+        result. Dashboards usually want timely-but-approximate;
+        billing systems want eventually-correct.
+      tradeoffs: |
+        There's no free lunch: you trade latency, correctness,
+        and downstream complexity. The same pipeline can use
+        different policies per metric.
+      related_concepts: [allowed-lateness, side-outputs, idempotent-sinks]
+    follow_ups:
+      - How does idempotency in the sink help with late re-emissions?
+
+  - slug: exactly-once-stream-processing
+    title: What does "exactly-once" mean in stream processing - and is it real?
+    difficulty: hard
+    frequency: high
+    tags: [exactly-once, delivery-semantics, fault-tolerance]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Apache_Flink
+    source_section: "Apache Flink - Exactly-once semantics"
+    body: |
+      Flink and Kafka Streams both claim exactly-once semantics.
+      Explain what that actually guarantees, how it's
+      implemented, and the fine print.
+    answer:
+      hint: It's exactly-once *effect* on state, not exactly-once delivery on the wire.
+      brief: |
+        Per Wikipedia, "Flink applications are fault-tolerant in
+        the event of machine failure and support exactly-once
+        semantics", implemented via checkpoints: "A checkpoint is
+        an automatic, asynchronous snapshot of the state of an
+        application and the position in a source stream." On
+        recovery, the system resumes from the last checkpoint.
+
+        Kafka Streams (per the Apache Kafka Wikipedia article)
+        does the same shape: state stores in RocksDB are mirrored
+        to Kafka changelog topics, and on failure the state is
+        rebuilt by replaying the topic.
+
+        What "exactly-once" actually means: the *effect on
+        internal state* is as if each event were processed once.
+        Records may still be physically delivered more than once
+        between operators, but the combination of checkpointing
+        + transactional writes makes the externally visible
+        result correct.
+      deep: |
+        End-to-end exactly-once requires the sink to participate -
+        either via idempotent writes (upserts keyed on event ID)
+        or via two-phase commit with the destination (Kafka -> DB
+        with transactional connectors). Without that, you have
+        exactly-once *inside* the processor and at-least-once *at
+        the edges*.
+      tradeoffs: |
+        Exactly-once costs latency (checkpoint barriers, 2PC) and
+        throughput. Many production pipelines accept at-least-
+        once with idempotent sinks because it's simpler and the
+        sink already de-dupes by event ID.
+      common_mistakes: |
+        Believing "exactly-once" means messages are physically
+        sent exactly once. It means the *state* is as if they
+        were.
+      related_concepts: [checkpoints, two-phase-commit, idempotent-sinks]
+    follow_ups:
+      - How does Kafka's transactional producer enable exactly-once?
+
+  - slug: kafka-streams-vs-flink
+    title: How does Kafka Streams differ from Flink as a stream processor?
+    difficulty: medium
+    frequency: medium
+    tags: [kafka-streams, flink, stream-frameworks]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Apache_Kafka
+    source_section: "Apache Kafka - Kafka Streams"
+    body: |
+      Both Kafka Streams and Flink do stream processing. Compare
+      them on deployment model, scope, and where state lives.
+    answer:
+      hint: Kafka Streams is a library you embed; Flink is a cluster you submit jobs to.
+      brief: |
+        Per Wikipedia, Kafka Streams "is a stream-processing
+        library written in Java" - you add it as a dependency to
+        your application and run plain JVM processes. There's no
+        separate cluster: scale is just "run more copies of your
+        app".
+
+        State lives in local RocksDB stores (so it can exceed RAM),
+        and "all modifications to local state stores are
+        simultaneously written to Kafka cluster topics" so the
+        state can be rebuilt by replaying those changelog topics.
+
+        Flink (also per Wikipedia) is a dedicated streaming
+        engine. You submit jobs to a JobManager + TaskManager
+        cluster. It manages state, checkpoints, scheduling, and
+        backpressure itself, and supports a richer set of
+        windowing/event-time features.
+      tradeoffs: |
+        Kafka Streams is simpler if your data already lives in
+        Kafka and you want microservices that consume, transform,
+        and produce back to Kafka. Flink wins for complex
+        event-time processing, multiple sources, and very large
+        state. Kafka Streams is constrained to Kafka in/out;
+        Flink integrates with many sources and sinks.
+      related_concepts: [kafka, rocksdb, changelog-topics, jobmanager]
+    follow_ups:
+      - When would you reach for Spark Structured Streaming instead?
+
+  - slug: lambda-vs-kappa-architecture
+    title: Lambda vs Kappa architecture - what are they and which would you choose?
+    difficulty: hard
+    frequency: medium
+    tags: [lambda-architecture, kappa-architecture, data-architecture]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Lambda_architecture
+    source_section: "Lambda architecture - components"
+    body: |
+      Walk through the three layers of lambda architecture,
+      explain the main criticism, and then describe how kappa
+      architecture is supposed to fix it.
+    answer:
+      hint: Lambda runs two pipelines; kappa runs one.
+      brief: |
+        Per Wikipedia, lambda architecture has three layers:
+
+        - **Batch layer**: "precomputes results using a
+          distributed processing system that can handle very
+          large quantities of data" - prioritizes accuracy.
+        - **Speed layer**: "processes data streams in real time
+          and without the requirements of fix-ups or completeness"
+          - prioritizes freshness.
+        - **Serving layer**: stores outputs from both and answers
+          ad-hoc queries from precomputed views.
+
+        The criticism: "the batch and streaming sides each
+        require a different code base that must be maintained and
+        kept in sync so that processed data produces the same
+        result from both paths."
+
+        Kappa architecture, proposed by Jay Kreps, "use[s] a pure
+        streaming approach with a single code base". The same
+        stream pipeline produces fresh results in realtime, and
+        reprocessing (the role of the batch layer) is done by
+        replaying the log from the beginning through the same
+        code.
+      tradeoffs: |
+        Lambda is conservative: batch acts as a safety net. Kappa
+        is elegant but assumes your stream processor and source
+        log can replay arbitrarily long history. Modern stacks
+        (Kafka + Flink/Spark Structured Streaming) make kappa
+        practical for most use cases.
+      common_mistakes: |
+        Forcing a kappa-only architecture when your batch jobs
+        actually need a different shape (e.g. heavy joins over
+        years of data). It's fine to have a streaming pipeline
+        for live metrics and a batch warehouse query for
+        analytics.
+      related_concepts: [jay-kreps, log-replay, batch-layer, speed-layer]
+    follow_ups:
+      - How does a "replay from Kafka" enable backfill in kappa?
+
+  - slug: choosing-batch-or-stream
+    title: How do you decide whether a new workload should be batch or stream?
+    difficulty: medium
+    frequency: medium
+    tags: [data-architecture, decision-making]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Stream_processing
+    source_section: "Stream processing - Applications"
+    body: |
+      A product manager wants "real-time analytics" for the
+      dashboard. Walk through the questions you'd ask to decide
+      whether this should be a batch pipeline, a stream pipeline,
+      or both.
+    answer:
+      hint: Latency requirement, correctness requirement, and ops budget.
+      brief: |
+        Questions to ask:
+
+        - **What's the SLA on freshness?** If "1 hour late is
+          fine", batch is dramatically simpler. If "users notice
+          if it's > 30s old", you need streaming.
+        - **How important is exact correctness?** Batch can
+          recompute over the entire dataset; stream needs careful
+          handling of late events and exactly-once.
+        - **What's the volume and shape?** Bounded daily
+          snapshots favor batch. Continuous event firehose favors
+          stream.
+        - **Do you need historical reprocessing?** If yes, you
+          either need a batch layer (lambda) or a replayable log
+          (kappa-style).
+        - **What's your team's operational maturity?** A
+          stream-processing cluster is more demanding to operate
+          than a daily Spark job.
+
+        Wikipedia's stream processing article highlights when
+        streaming shines: signal processing, monitoring, fraud,
+        IoT - where data is "produced once, read once or twice,
+        then discarded".
+      tradeoffs: |
+        Don't pick streaming because it's fashionable. A daily
+        Spark job is often the right answer for an analytics
+        dashboard. Reserve streaming for cases where freshness
+        is genuinely worth the operational cost.
+      related_concepts: [sla, freshness, lambda-architecture, kappa-architecture]
+    follow_ups:
+      - How would you migrate a batch pipeline to streaming incrementally?

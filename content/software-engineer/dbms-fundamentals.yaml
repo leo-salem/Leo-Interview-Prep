@@ -1,0 +1,357 @@
+section: software-engineer
+topic:
+  slug: dbms-fundamentals
+  name: DBMS - Fundamentals & Modeling
+  description: Relational model, normalization, keys, ER modeling, denormalization tradeoffs.
+  sort_order: 50
+
+resources:
+  - title: "Database Normalization (Wikipedia)"
+    url: https://en.wikipedia.org/wiki/Database_normalization
+    description: Definitions of 1NF/2NF/3NF/BCNF and the anomalies each removes.
+  - title: "Relational Database (Wikipedia)"
+    url: https://en.wikipedia.org/wiki/Relational_database
+    description: Codd's relational model, tables, keys, RDBMS history.
+  - title: "Database (Wikipedia)"
+    url: https://en.wikipedia.org/wiki/Database
+    description: DBMS functions, database types, ER modeling, denormalization.
+
+questions:
+  - slug: rdbms-vs-others
+    title: How does an RDBMS differ from a flat-file store or a NoSQL document database?
+    difficulty: easy
+    frequency: high
+    tags: [rdbms, relational, nosql, fundamentals]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Relational_database
+    source_section: "Overview / Relational model"
+    body: |
+      A junior asks why your team picked Postgres instead of "just dumping JSON
+      files" or using MongoDB. Frame the answer in terms of what an RDBMS
+      structurally gives you that the alternatives do not.
+    answer:
+      hint: Tables with declared schema, keys, and SQL across multiple relations.
+      brief: |
+        An RDBMS organizes data into tables (relations) with rows and columns,
+        where each row is uniquely identified by a primary key and tables connect
+        through foreign keys. SQL provides a declarative query language that
+        spans multiple tables in a single query — joins, aggregations, set
+        operations — and the engine plans the execution.
+
+        A flat-file store has no schema enforcement, no cross-record relations,
+        and no query planner; every access pattern is reimplemented in
+        application code. NoSQL document stores keep schema flexibility and
+        scale horizontally by storing denormalized documents, but typically
+        avoid joins and weaken consistency guarantees in exchange.
+
+        The relational model, introduced by Codd in 1970, won because it
+        decouples logical structure from physical storage and lets you ask
+        questions the schema designer never anticipated.
+      tradeoffs: |
+        Relational gives you correctness primitives (constraints, transactions)
+        out of the box; NoSQL gives you horizontal scale and flexible documents
+        but pushes invariants up into the app.
+      related_concepts: [sql, schema, normalization, joins]
+    follow_ups:
+      - When would a document store actually beat Postgres?
+      - What does "schema-on-read" mean?
+
+  - slug: first-normal-form
+    title: What does First Normal Form (1NF) require?
+    difficulty: easy
+    frequency: medium
+    tags: [normalization, 1nf, schema]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Database_normalization
+    source_section: "First normal form"
+    body: |
+      You inherit a `users` table where the `phones` column contains
+      comma-separated lists like "555-0100, 555-0200". A reviewer says this
+      violates 1NF. Explain what 1NF requires and how you would fix the table.
+    answer:
+      hint: Each field holds a single, atomic value.
+      brief: |
+        1NF requires that every column hold a single, atomic value — no
+        repeating groups, no comma-separated lists, no arrays inside one
+        cell. Each row-column intersection should contain exactly one value
+        of the declared domain.
+
+        To fix the phones column you split it into a child table
+        `user_phones (user_id, phone)` with one row per phone. Now you can
+        index, filter, and join on individual phone numbers without parsing
+        strings.
+      common_mistakes: |
+        Treating a JSON column as automatic 1NF. JSON arrays can still
+        encode the same anti-pattern; 1NF cares about how you query, not
+        just storage syntax.
+      related_concepts: [atomicity, repeating-groups, child-table]
+    follow_ups:
+      - When is a JSON column actually justified?
+
+  - slug: second-normal-form
+    title: Explain Second Normal Form (2NF) with an example.
+    difficulty: medium
+    frequency: medium
+    tags: [normalization, 2nf, composite-key]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Database_normalization
+    source_section: "Second normal form"
+    body: |
+      A table `order_lines(order_id, product_id, product_name, quantity)` uses
+      `(order_id, product_id)` as its composite primary key. A reviewer flags a
+      2NF violation. What is it and how do you fix it?
+    answer:
+      hint: Non-key columns must depend on the WHOLE composite key.
+      brief: |
+        2NF applies to tables with composite primary keys. It says every
+        non-key column must depend on the entire key, not just part of it.
+
+        Here, `product_name` depends only on `product_id`, not on `order_id`.
+        That partial dependency causes update anomalies: renaming a product
+        means updating every order line that references it, and a product
+        with no orders cannot be stored at all.
+
+        Fix: move product_name into its own `products(product_id, name)`
+        table, leaving `order_lines` with only the columns that depend on
+        the full composite key (like `quantity`).
+      related_concepts: [partial-dependency, composite-key, anomalies]
+    follow_ups:
+      - Why does a table with a single-column primary key automatically satisfy 2NF?
+
+  - slug: third-normal-form
+    title: What does 3NF prevent that 2NF does not?
+    difficulty: medium
+    frequency: high
+    tags: [normalization, 3nf, transitive-dependency]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Database_normalization
+    source_section: "Third normal form"
+    body: |
+      You have `employees(emp_id, department_id, department_name)` where
+      `emp_id` is the primary key. Why is this not in 3NF and what is the fix?
+    answer:
+      hint: Eliminate transitive dependencies from non-key to non-key.
+      brief: |
+        3NF says every non-trivial functional dependency must either start
+        from a superkey or end in a prime attribute (one that is part of
+        some candidate key). Concretely, no non-key column may depend on
+        another non-key column.
+
+        Here `department_name` depends on `department_id`, which itself
+        depends on `emp_id`. That transitive chain means renaming a
+        department requires updating every employee row, and a department
+        with no employees cannot exist.
+
+        Fix: extract `departments(department_id, name)` and keep only
+        `(emp_id, department_id)` in employees as a foreign key. Most
+        production schemas target 3NF as the "good enough" stopping point.
+      related_concepts: [transitive-dependency, functional-dependency, candidate-key]
+    follow_ups:
+      - Why is 3NF usually the practical stopping point?
+
+  - slug: bcnf-vs-3nf
+    title: How is BCNF stricter than 3NF and when does it matter?
+    difficulty: hard
+    frequency: low
+    tags: [normalization, bcnf, advanced]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Database_normalization
+    source_section: "Boyce-Codd normal form"
+    body: |
+      A senior engineer mentions that a schema is "in 3NF but not BCNF" and
+      shrugs. When is the difference between BCNF and 3NF practically
+      meaningful?
+    answer:
+      hint: BCNF disallows dependencies where the left-hand side is not a superkey, even if the right-hand side is a prime attribute.
+      brief: |
+        BCNF tightens 3NF by requiring that every non-trivial functional
+        dependency start from a superkey. 3NF allows an exception when the
+        dependent attribute is part of some candidate key; BCNF removes that
+        loophole.
+
+        The difference only matters when a table has multiple overlapping
+        candidate keys with internal dependencies — a relatively rare
+        situation in line-of-business schemas. In most CRUD applications
+        a 3NF design is already BCNF.
+      tradeoffs: |
+        Decomposing to BCNF can occasionally break the ability to enforce
+        a functional dependency without an extra check; 3NF is always
+        achievable losslessly and dependency-preserving.
+      related_concepts: [candidate-key, superkey, lossless-join]
+    follow_ups:
+      - What is a "lossless join" decomposition?
+
+  - slug: primary-vs-foreign-key
+    title: Contrast primary key and foreign key.
+    difficulty: easy
+    frequency: high
+    tags: [keys, schema, integrity]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Relational_database
+    source_section: "Primary key / Foreign key"
+    body: |
+      A new teammate asks why every table needs a primary key, and whether a
+      foreign key is "just a column that happens to match another table".
+      Give a precise answer.
+    answer:
+      hint: PK identifies rows uniquely; FK references a PK in another table to enforce referential integrity.
+      brief: |
+        A primary key is a column (or set of columns) whose value uniquely
+        identifies each row in a table. The DB enforces that values are
+        non-null and unique, and typically backs it with a clustered or
+        unique index for fast lookup.
+
+        A foreign key is a column whose values must match an existing
+        primary key (or unique key) in another table. It enforces
+        referential integrity: you cannot insert a row pointing at a parent
+        that does not exist, and depending on the constraint clause,
+        deleting the parent can be blocked, cascade, or set null.
+
+        Without a primary key, the DB cannot tell two rows apart; without
+        foreign keys, orphan references creep in and joins become unsafe.
+      common_mistakes: |
+        Using a natural composite key (email + signup_date) as PK and then
+        suffering when it changes. Most teams prefer a surrogate integer
+        or UUID PK plus a unique constraint on the natural key.
+      related_concepts: [referential-integrity, surrogate-key, on-delete-cascade]
+    follow_ups:
+      - When is a UUID a better PK than a serial integer?
+
+  - slug: er-modeling-basics
+    title: Walk through an ER model for a small bookstore.
+    difficulty: medium
+    frequency: medium
+    tags: [er-model, design, modeling]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Database
+    source_section: "Entity-relationship modeling"
+    body: |
+      You are asked to sketch a database for a bookstore that tracks books,
+      authors, customers, and orders. Walk through the entities, attributes,
+      and relationships before writing any DDL.
+    answer:
+      hint: Entities become tables, relationships become FKs or join tables.
+      brief: |
+        ER modeling, introduced by Chen in 1976, frames the schema in
+        business terms before code. You list entities (Book, Author,
+        Customer, Order), give each one attributes (title, price, email),
+        then identify how they relate.
+
+        For the bookstore: Book and Author have a many-to-many relationship
+        (an author can write many books, a book can have multiple authors),
+        which becomes a join table `book_authors(book_id, author_id)`.
+        Customer to Order is one-to-many, modeled as a `customer_id`
+        foreign key on `orders`. Order to Book is many-to-many through
+        `order_lines(order_id, book_id, quantity, price_at_purchase)`.
+
+        Each relationship's cardinality and optionality drives the schema:
+        one-to-many goes as an FK on the "many" side; many-to-many needs a
+        link table; one-to-one is usually a shared PK.
+      related_concepts: [cardinality, join-table, surrogate-key]
+    follow_ups:
+      - Why store `price_at_purchase` on the order line instead of joining to the current product price?
+
+  - slug: when-to-denormalize
+    title: When is denormalization a justified choice?
+    difficulty: medium
+    frequency: high
+    tags: [denormalization, performance, schema]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Database
+    source_section: "Performance, security and integration"
+    body: |
+      Your dashboard query joins five tables and takes 2 seconds. A senior
+      suggests adding redundant columns to speed it up. When is denormalization
+      the right call versus a smell?
+    answer:
+      hint: Denormalize after measurement, accepting an update-side cost you can keep in sync.
+      brief: |
+        Normalization makes facts live in one place, which is great for
+        writes and correctness but can force expensive joins on read paths.
+        Denormalization stores redundant data — duplicated columns,
+        precomputed aggregates, materialized views — so reads avoid joins.
+
+        It is justified when a specific query is provably slow because of
+        join cost, the read-to-write ratio is high, and you have a clear
+        mechanism (triggers, application logic, materialized view refresh)
+        to keep the redundant copy consistent.
+
+        The hidden cost is every denormalized field is a future source of
+        drift. Read-heavy analytical workloads and NoSQL document stores
+        embrace denormalization by default; transactional OLTP schemas
+        should reach for it last.
+      common_mistakes: |
+        Denormalizing pre-emptively to "make it fast later" without
+        benchmarking. The added complexity often outweighs the join cost.
+      related_concepts: [materialized-view, cqrs, write-amplification]
+    follow_ups:
+      - How does a materialized view differ from a denormalized column?
+
+  - slug: schema-anti-patterns
+    title: Name three relational schema anti-patterns and why they hurt.
+    difficulty: medium
+    frequency: medium
+    tags: [anti-patterns, schema, design]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Database_normalization
+    source_section: "Objectives of normalization / anomalies"
+    body: |
+      During a design review you are asked to call out anti-patterns that show
+      up in junior schemas. List three with the concrete pain each one causes.
+    answer:
+      hint: EAV, repeating columns, and god tables.
+      brief: |
+        **Repeating columns** like `phone1`, `phone2`, `phone3` violate 1NF.
+        Adding a fourth phone needs a schema migration, queries like "find
+        users with this phone" become a UNION of three predicates, and most
+        rows leave columns NULL.
+
+        **Entity-Attribute-Value (EAV)** stores arbitrary attributes as
+        `(entity_id, attr_name, value)` triples. It loses type safety,
+        forces self-joins to reconstruct a logical row, and defeats
+        constraints and indexes. Sometimes legitimate for truly dynamic
+        attributes, but usually a sign you wanted JSON or a wider table.
+
+        **God tables** pile dozens of weakly related columns onto one
+        relation. They produce update anomalies, large row sizes that hurt
+        cache hit rates, and write contention. Splitting by lifecycle and
+        access pattern (rarely-changing reference data vs. hot
+        transactional data) is the fix.
+      related_concepts: [eav, 1nf, repeating-groups]
+    follow_ups:
+      - When is EAV actually the right call?
+
+  - slug: surrogate-vs-natural-key
+    title: Surrogate key vs natural key — which should you default to?
+    difficulty: medium
+    frequency: medium
+    tags: [keys, primary-key, design]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Relational_database
+    source_section: "Primary key"
+    body: |
+      A teammate wants to use `email` as the primary key of the `users` table
+      because "it's already unique". Should you push back, and why?
+    answer:
+      hint: Natural keys change; surrogates do not. Use a surrogate PK plus a unique constraint on the natural key.
+      brief: |
+        A natural key is an attribute with business meaning (email, SSN,
+        ISBN). A surrogate key is a system-generated identifier with no
+        business meaning (auto-increment integer, UUID).
+
+        Default to a surrogate primary key. Natural attributes change —
+        users update emails, country codes get renamed, "unique" ids turn
+        out to be reused. When a natural key changes, every foreign key
+        referencing it must be updated in lockstep, which is painful at
+        scale and risky under concurrency.
+
+        Keep the natural attribute and put a UNIQUE constraint on it. That
+        preserves the business invariant while letting the stable surrogate
+        carry referential integrity.
+      tradeoffs: |
+        Surrogate PKs hide meaning, so you cannot tell rows apart at a
+        glance. UUIDs avoid sequential leakage but cost more storage and
+        randomize index inserts; serial integers are tight and ordered.
+      related_concepts: [primary-key, uuid, unique-constraint]
+    follow_ups:
+      - Why might a UUIDv7 be preferable to UUIDv4 for a primary key?

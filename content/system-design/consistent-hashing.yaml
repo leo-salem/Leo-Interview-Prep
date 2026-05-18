@@ -1,0 +1,428 @@
+section: system-design
+topic:
+  slug: consistent-hashing
+  name: Consistent Hashing
+  description: Hash-ring partitioning that survives node additions/removals with minimal data movement. Karger 1997, virtual nodes, real-world adopters.
+  sort_order: 80
+
+resources:
+  - title: "Wikipedia - Consistent hashing"
+    url: https://en.wikipedia.org/wiki/Consistent_hashing
+    description: Definition, 1997 origin, virtual nodes, alternatives (rendezvous, jump)
+  - title: "System Design Primer - Sharding"
+    url: https://github.com/donnemartin/system-design-primer#sharding
+    description: How consistent hashing reduces re-shard data movement
+    source_repo: donnemartin/system-design-primer
+
+questions:
+  - slug: consistent-hashing-problem-solved
+    title: What problem does consistent hashing solve that plain hash-modulo doesn't?
+    difficulty: medium
+    frequency: high
+    tags: [consistent-hashing, sharding, hash-ring]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Consistent_hashing
+    source_section: "Consistent hashing - introduction and motivation"
+    body: |
+      Naive sharding uses `server = hash(key) % N`. Why is this
+      problematic when N changes (adding or removing servers), and
+      what does consistent hashing change?
+    answer:
+      hint: With hash-modulo, changing N remaps NEARLY EVERY key. Consistent hashing only remaps ~n/m keys on average.
+      brief: |
+        Per Wikipedia: with consistent hashing, "when a hash table
+        is resized, only n / m keys need to be remapped on average"
+        (n = items, m = slots). With plain hash-modulo, almost
+        every key remaps when N changes.
+
+        Why: in `hash(k) % N`, every key's destination depends on
+        N. If you add server N+1, the modulo changes for ~all
+        keys, so ~all keys end up on different servers - every
+        cache entry invalidates, every shard rebalances.
+
+        Consistent hashing replaces the modulo with a circular
+        hash space ("ring"). Each server and each key gets hashed
+        onto the ring. Each key is assigned to the server whose
+        position is next clockwise. Adding or removing a server
+        only affects keys whose successor changed - a fraction
+        proportional to 1/N.
+      deep: |
+        Concrete example:
+
+        - 4 servers, keys hash-mod 4. Add a 5th server.
+          - With plain modulo, ~80% of keys now hash to a
+            different server. Cache cold for 80% of traffic.
+          - With consistent hashing, ~20% of keys (the ones whose
+            ring successor changed) move. Other ~80% stay put.
+
+        - Remove a server: with modulo, ~75% remap. With
+          consistent hashing, only the keys that were on the
+          removed server move (to its ring successor).
+
+        Why this matters in practice:
+        - **Cache hit rate**: a Memcached cluster losing one
+          node should not invalidate 80% of cached entries.
+        - **Data rebalancing**: when a Cassandra/DynamoDB node
+          joins or leaves, the volume of data movement is
+          proportional to the share of one node, not the whole
+          cluster.
+        - **Network cost**: less data movement = less network
+          load during topology change.
+      tradeoffs: |
+        Plain modulo wins ONLY when:
+        - N is static and known never to change (rare).
+        - You can tolerate full cache invalidation on every
+          topology change (e.g., short-lived caches that warm
+          up fast).
+
+        Otherwise consistent hashing is the default.
+      related_concepts: [hash-ring, sharding, partitioning, ketama]
+    follow_ups:
+      - What's the average number of keys that move when you add a node?
+      - How does this affect cache miss rate during a deploy?
+      - When is hash-modulo actually acceptable?
+
+  - slug: hash-ring-mental-model
+    title: Walk me through the "hash ring" mental model for consistent hashing.
+    difficulty: medium
+    frequency: high
+    tags: [consistent-hashing, hash-ring, routing]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Consistent_hashing
+    source_section: "Technique - hash ring construction"
+    body: |
+      Explain how the hash ring works. How are servers placed?
+      How are keys routed? What happens on insert / lookup /
+      node failure?
+    answer:
+      hint: "Both servers and keys hash onto a circle. Each key goes to the next server clockwise."
+      brief: |
+        Per Wikipedia, the technique is to "use a hash function
+        that maps both the BLOB and servers to a unit circle".
+
+        Construction:
+
+        1. Hash each server's identifier to a point on a circle
+           (typically 0 to 2^32 or 2^64).
+        2. Hash each key to a point on the same circle.
+        3. To route a key: walk CLOCKWISE from the key's position
+           until you hit a server. That's the assigned server.
+
+        On add server:
+        - Hash new server's id to the ring.
+        - Only keys whose clockwise neighbor was previously the
+          NEXT server (now shifted) need to move. Average:
+          1/N of keys.
+
+        On remove server:
+        - Keys that were assigned to the removed server now hash
+          to the next server clockwise.
+        - Other keys are unaffected.
+
+        Lookup is O(log N) per key with a sorted ring (binary
+        search on server positions).
+      deep: |
+        Why "clockwise" matters: the direction is arbitrary - the
+        invariant is that ALL implementations must agree on it.
+        Routing must be deterministic across clients.
+
+        Implementation:
+        - Store the sorted list of (hash, server) pairs.
+        - On lookup, hash the key, binary-search for the first
+          server with hash >= key's hash. Wrap around if needed.
+        - O(log N) per lookup.
+
+        Wrap-around: at the "12 o'clock" position, the ring wraps
+        back to 0. The first server above 0 owns everything from
+        the last server's position to its own.
+
+        Multi-DC / multi-region: typically each DC has its own
+        ring, and a coordinator decides which DC's ring to
+        consult. Some systems (DynamoDB) use a single global
+        ring with DC-aware server placement.
+
+        Lookup data structures:
+        - **Sorted array + binary search**: O(log N).
+        - **Treap / skiplist**: O(log N) lookup, O(log N)
+          insert/delete.
+        - **Hash table for known-positions** as a cache layer.
+      common_mistakes: |
+        Beginner mistakes:
+        - Using a non-uniform hash function -> keys cluster on a
+          few servers.
+        - Forgetting the wrap-around case (key hash > all server
+          hashes) - just take the first server in sorted order.
+        - Storing servers as a list (not sorted) - linear scan on
+          every lookup.
+      tradeoffs: |
+        Tradeoff vs other schemes:
+        - vs rendezvous hashing: consistent hashing has O(log N)
+          lookup with binary search; rendezvous is O(N). But
+          rendezvous distributes load more uniformly without
+          virtual nodes.
+        - vs jump consistent hash: jump is O(log N) without
+          needing the ring data structure, but harder to handle
+          weighted server capacities.
+      related_concepts: [hash-ring, binary-search, virtual-nodes, rendezvous-hashing]
+    follow_ups:
+      - What hash function would you use for the ring?
+      - How do you handle multi-DC consistent hashing?
+      - When would binary search on the ring be too slow?
+
+  - slug: virtual-nodes-load-imbalance
+    title: Why do we need virtual nodes (vnodes) in consistent hashing?
+    difficulty: medium
+    frequency: high
+    tags: [consistent-hashing, virtual-nodes, load-balance]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Consistent_hashing
+    source_section: "Practical extensions - virtual nodes"
+    body: |
+      A naive consistent hash with one ring position per server
+      tends to produce uneven load. Why? How do virtual nodes fix
+      it?
+    answer:
+      hint: With one position per server, the ring isn't evenly partitioned. Some servers get bigger slices and more load. Vnodes spread each server across many positions.
+      brief: |
+        Per Wikipedia: "multiple labels are used... called
+        'virtual nodes'... to avoid skewness".
+
+        Problem: with N servers each hashed once on the ring,
+        the partitions between consecutive servers are RANDOM
+        sizes. Some servers naturally get larger slices and thus
+        more traffic. Variance scales as O(log N / N).
+
+        Fix: hash each PHYSICAL server to K ring positions
+        (e.g., K = 100 or K = 200). Now the ring has K*N
+        positions split among N servers. Each server "owns" the
+        average of its K slices, which by law of large numbers
+        is much closer to 1/N of the ring.
+
+        Additional benefit on node failure: when a server fails,
+        its K slices are absorbed by K DIFFERENT other servers
+        (each picking up one slice). Without vnodes, all of a
+        failed server's traffic would dump on its one ring
+        neighbor.
+      deep: |
+        Concrete numbers:
+
+        - 10 servers, no vnodes: standard deviation of load can
+          be 30%+ from mean. One server might get 1.5x its
+          fair share.
+        - 10 servers, 100 vnodes each (1000 ring positions):
+          standard deviation drops to ~3-5% of mean.
+
+        Cost:
+        - Ring data structure is K times bigger.
+        - Slightly more compute per lookup (log(K*N) vs log(N)).
+        - More metadata to gossip in distributed systems.
+
+        Tuning K:
+        - Too few: load imbalance.
+        - Too many: ring grows large, gossip overhead grows,
+          lookups slow slightly.
+        - Common values: 100-256 per server.
+
+        Failure-recovery benefit visualized:
+
+        Without vnodes, server S fails. All of S's traffic
+        immediately routes to S's clockwise neighbor T. T's
+        load doubles instantly - might cascade to T failing too.
+
+        With vnodes (K=100), S's 100 slices are absorbed by ~100
+        different other servers. Each picks up ~1% extra load.
+        Much more graceful.
+
+        This was a major lesson from early Memcached deployments
+        before ketama (Memcached's consistent hashing
+        implementation) made vnodes standard.
+      common_mistakes: |
+        Mistakes:
+        - Skipping vnodes for "simplicity" - you get nasty load
+          imbalance at small N.
+        - Using too few vnodes (e.g., 10) - still imbalanced.
+        - Forgetting to weight vnode count by server capacity
+          (a 2x bigger server should get 2x more vnodes).
+      tradeoffs: |
+        Weighted vnodes for heterogeneous capacity:
+        - Server A (8 cores, 32GB): 200 vnodes.
+        - Server B (4 cores, 16GB): 100 vnodes.
+        Result: A gets ~2x the load of B - matching capacity.
+      related_concepts: [virtual-nodes, ketama, gossip, load-balance]
+    follow_ups:
+      - How do you choose the right number of vnodes?
+      - How do you weight vnodes for heterogeneous server capacity?
+      - What's "ketama" and why is it standard for Memcached?
+
+  - slug: consistent-hashing-real-world-adopters
+    title: Which production systems use consistent hashing and for what?
+    difficulty: easy
+    frequency: medium
+    tags: [consistent-hashing, examples, real-world]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Consistent_hashing
+    source_section: "Applications - real-world systems using consistent hashing"
+    body: |
+      Name several production systems that use consistent hashing
+      and what they use it for.
+    answer:
+      hint: DynamoDB, Cassandra, Couchbase, OpenStack Swift, Akamai CDN, Discord. Also Memcached via ketama.
+      brief: |
+        Per Wikipedia's adopter list:
+
+        - **Amazon DynamoDB** - partition assignment across
+          storage nodes. The Dynamo paper (2007) made this
+          design pattern famous.
+
+        - **Apache Cassandra** - partition assignment for data
+          across the cluster. Originally inspired by the Dynamo
+          paper.
+
+        - **Couchbase** - data partitioning across nodes.
+
+        - **OpenStack Swift** - object storage partitioning.
+
+        - **Akamai CDN** - "distributing requests among a
+          changing population of web servers" - the original
+          motivation in the Karger 1997 paper.
+
+        - **Discord** - chat message routing to backend nodes.
+
+        - **Memcached (ketama client)** - widely used since
+          mid-2000s; one of the earliest mainstream consistent
+          hashing implementations.
+      deep: |
+        Pattern: any time you have:
+        - A horizontally scaled cluster of stateful nodes.
+        - Need to route requests/data to a specific node based
+          on key.
+        - Membership changes (scaling, failure, deploys).
+        - Want minimal data movement / cache invalidation on
+          changes.
+
+        Consistent hashing (with vnodes) is the default
+        algorithm.
+
+        Variants used by different systems:
+        - **DynamoDB**: ring + vnodes + replication factor 3.
+        - **Cassandra**: token-based assignment (a variant of
+          consistent hashing); operators can manually pick
+          tokens or use vnodes.
+        - **Ketama**: 160 vnodes per server, MD5-based hash.
+          De facto Memcached client standard.
+        - **Couchbase**: vBuckets (1024 fixed partitions
+          remapped to physical nodes) - different mechanism
+          but similar goals.
+
+        Not all sharded systems use consistent hashing:
+        - **Range-partitioned systems** (HBase, BigTable):
+          ranges of the key space assigned to nodes. Better
+          for range scans, worse for hotspot management.
+        - **Hash-modulo with rebalancing tooling** (some
+          Redis cluster setups): manageable but operationally
+          painful at scale.
+      tradeoffs: |
+        Why consistent hashing won as the default:
+        - Minimal data movement on topology change.
+        - O(log N) routing.
+        - No central coordinator needed for routing decisions.
+        - Survives node failures gracefully.
+
+        Where range-partitioning wins:
+        - When you need range scans (sequential reads).
+        - When key space is heavily skewed and you want manual
+          control over hot ranges.
+      related_concepts: [dynamo-paper, cassandra, ketama, vbuckets, range-partitioning]
+    follow_ups:
+      - How does Couchbase's vBucket approach compare?
+      - When would you use range partitioning instead?
+      - What was the Dynamo paper's contribution?
+
+  - slug: rendezvous-vs-jump-vs-consistent
+    title: How do rendezvous hashing and jump consistent hash compare to consistent hashing?
+    difficulty: hard
+    frequency: low
+    tags: [consistent-hashing, rendezvous-hashing, jump-hash, comparison]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Consistent_hashing
+    source_section: "Alternatives - rendezvous hashing and jump consistent hash"
+    body: |
+      Consistent hashing isn't the only approach. Rendezvous
+      hashing (1996) and Jump Consistent Hash (Google, 2014) are
+      alternatives. Compare them.
+    answer:
+      hint: Rendezvous - simpler, O(N) lookup, perfect distribution. Jump - O(log N), no ring data structure, but harder weighting.
+      brief: |
+        Per Wikipedia: "Rendezvous hashing, designed in 1996, is
+        a simpler and more general technique... consistent hashing
+        is a special case of rendezvous hashing".
+
+        **Rendezvous hashing** (a.k.a. Highest Random Weight):
+        - To assign key k: compute hash(k, s) for EVERY server
+          s. Pick the server with the highest hash.
+        - O(N) per lookup (must check every server).
+        - Distribution is naturally even - no vnodes needed.
+        - On node failure, only that node's keys redistribute
+          (across all remaining nodes uniformly).
+        - Best for small N (~100 or fewer); breaks down at very
+          large N due to linear lookup.
+
+        **Jump Consistent Hash** (Google, Lamping & Veach, 2014):
+        - A purely numerical function: `jump(key, num_buckets)`
+          returns an integer in [0, num_buckets).
+        - O(log N) compute, no data structure required.
+        - Adding a bucket only remaps 1/(N+1) of keys to the
+          new bucket.
+        - Limitation: can't weight buckets unevenly.
+        - Best for stateless routing without a ring.
+
+        **Consistent hashing**: O(log N) with sorted ring,
+        supports vnodes for weighted distribution, well-
+        understood across many implementations.
+      deep: |
+        When to choose each:
+
+        - **Consistent hashing + vnodes**: default. Mature
+          implementations, supports weights, integrates with
+          existing tooling.
+
+        - **Rendezvous hashing**: when N is small (under ~50)
+          and you want perfect distribution without needing to
+          tune vnodes. Used in some GLBs and request routers.
+
+        - **Jump consistent hash**: when you want zero ring
+          data structure (just a function), N is moderate, and
+          you don't need uneven weights. Used internally at
+          Google for stateless sharding.
+
+        Subtle property of rendezvous: when server X fails,
+        each of X's keys is reassigned to the server with the
+        second-highest hash for that key. These second-place
+        servers are essentially random, so X's load spreads
+        uniformly. Better failure-time distribution than
+        consistent hashing even without vnodes.
+
+        Subtle property of jump consistent hash: adding bucket
+        N+1 redistributes keys to bucket N+1 with probability
+        1/(N+1), independently per key. Very clean math, but
+        doesn't let you say "this server is 2x bigger".
+      common_mistakes: |
+        Mistakes:
+        - Choosing rendezvous for N >> 100 - O(N) lookup
+          becomes a bottleneck.
+        - Choosing jump consistent hash with heterogeneous
+          servers - it doesn't support uneven weights.
+        - Choosing consistent hashing without vnodes and
+          wondering why load is uneven.
+      tradeoffs: |
+        Properties matrix:
+
+        Algorithm          | Lookup | Weighting | Ring Needed
+        Consistent hash    | O(logN)| via vnodes| Yes
+        Rendezvous hash    | O(N)   | via tweaks| No
+        Jump consistent    | O(logN)| no        | No
+      related_concepts: [rendezvous-hashing, jump-hash, hrw, weighted-sharding]
+    follow_ups:
+      - What's the rendezvous hashing formula?
+      - How does jump consistent hash actually work mathematically?
+      - When is "no ring data structure" actually a benefit?

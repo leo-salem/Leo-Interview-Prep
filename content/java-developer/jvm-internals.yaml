@@ -1,0 +1,188 @@
+section: java-developer
+topic:
+  slug: jvm-internals
+  name: JVM Internals & Memory Model
+  description: Java Memory Model, volatile, synchronized, escape analysis, JIT.
+  sort_order: 25
+
+questions:
+  - slug: java-memory-model
+    title: What is the Java Memory Model?
+    difficulty: hard
+    frequency: high
+    tags: [jmm, concurrency, jvm]
+    companies: [amazon, google, microsoft]
+    answer:
+      hint: Happens-before relations between actions across threads.
+      brief: |
+        The JMM specifies what one thread is guaranteed to see of
+        another thread's writes - and what reorderings the compiler /
+        CPU is allowed to make. It defines the **happens-before**
+        relation: if action A happens-before action B, then B sees A's
+        effects.
+
+        Without explicit synchronization, the JMM allows aggressive
+        reordering. A read of an unsynchronized field may see a stale
+        cached value forever.
+      deep: |
+        Happens-before sources:
+
+        - **Program order** within a single thread.
+        - **Monitor exit** happens-before subsequent monitor entry on
+          the same lock (`synchronized`).
+        - **volatile write** happens-before subsequent volatile read on
+          the same field.
+        - **Thread.start()** happens-before any action in the started
+          thread.
+        - **Thread.join()** returns happens-before any action in the
+          joined thread before its termination.
+
+        Without one of these, the compiler and CPU can do anything that
+        preserves single-thread semantics - which means lots of
+        reordering you don't expect.
+      common_mistakes: |
+        - "I read it before writing, so the other thread will see it" -
+          no guarantee without happens-before.
+        - Using `volatile` for compound operations (`x++`). Volatile
+          gives visibility but not atomicity. Use `AtomicInteger`.
+        - Double-checked locking without volatile on the field - broken
+          before Java 5, broken now if the field isn't volatile.
+      real_world_examples: |
+        - Lazy singleton initialization with double-checked locking
+          needs `volatile` on the instance field.
+        - Lock-free queues (ConcurrentLinkedQueue) rely heavily on JMM
+          guarantees from `volatile` and CAS.
+      tradeoffs: |
+        Strict synchronization (synchronized blocks) is safest but
+        slowest. volatile is cheap visibility. Lock-free structures are
+        fastest but require expert-level JMM understanding.
+      related_concepts: [volatile, synchronized, atomic, happens-before, memory-barriers]
+    follow_ups:
+      - How does volatile differ from synchronized?
+      - What is a memory barrier / fence?
+      - Why does double-checked locking need volatile?
+
+  - slug: volatile-keyword
+    title: What does the volatile keyword guarantee?
+    difficulty: medium
+    frequency: high
+    tags: [volatile, jmm, concurrency]
+    companies: [amazon, google]
+    answer:
+      hint: Visibility + ordering, NOT atomicity.
+      brief: |
+        Two guarantees:
+
+        1. **Visibility** - a write to a volatile field is immediately
+           visible to subsequent reads from any thread (no thread-local
+           cache).
+        2. **Ordering** - reads and writes to volatile fields are not
+           reordered with each other; volatile writes establish a
+           happens-before edge with the matching volatile read.
+
+        **Does NOT give atomicity**: `volatile int x; x++;` is still a
+        read-modify-write that can lose updates under concurrency.
+      common_mistakes: |
+        - `volatile int counter; counter++` thinking it's thread-safe.
+          It's not - it's read, increment, write. Use `AtomicInteger`.
+        - Forgetting volatile on a singleton's `instance` field in
+          double-checked locking.
+        - Using volatile for everything to "be safe" - costs cache
+          misses for no benefit on truly thread-local data.
+      tradeoffs: |
+        Win: cheap visibility, no lock acquisition cost.
+        Cost: writes flush to main memory; reads invalidate cache lines.
+        Substantially slower than non-volatile access if the field is
+        on the hot path.
+      related_concepts: [synchronized, atomic, happens-before, JMM]
+      code_snippets:
+        - language: java
+          caption: Correct shutdown flag
+          code: |
+            private volatile boolean running = true;
+
+            public void stop()   { running = false; }
+            public void runLoop() {
+              while (running) { /* ... */ }
+            }
+    follow_ups:
+      - Why is `volatile boolean` enough for a shutdown flag but not
+        for a counter?
+      - What does volatile do on a 64-bit field on 32-bit JVMs?
+
+  - slug: synchronized-vs-reentrantlock
+    title: synchronized vs ReentrantLock - when to use which?
+    difficulty: medium
+    frequency: high
+    tags: [synchronized, locks, concurrency]
+    answer:
+      brief: |
+        - **synchronized** - language keyword, simple, automatic release
+          on scope exit / exception, JVM-optimized (lock elision, biased
+          locking, lightweight). Use for 95% of cases.
+        - **ReentrantLock** - explicit `lock()` / `unlock()`. Adds:
+          `tryLock(timeout)`, fair-ordering option, `lockInterruptibly()`,
+          multiple Condition variables. Use when you need any of those.
+
+        Both are reentrant (same thread can acquire repeatedly). Both
+        give the same JMM guarantees.
+      common_mistakes: |
+        - Forgetting to `unlock()` in a finally block with ReentrantLock.
+        - Using `tryLock()` and never checking the return value.
+        - Using `synchronized(new Object())` - a new monitor every time
+          locks nothing.
+        - Synchronizing on a String literal / boxed Integer - shared
+          across the JVM, surprising contention.
+      related_concepts: [reentrant, fairness, condition-variable, JMM]
+    follow_ups:
+      - What is biased locking and why was it deprecated?
+      - When do you want fair locking?
+
+  - slug: jit-compilation
+    title: How does HotSpot's JIT compilation work?
+    difficulty: hard
+    frequency: medium
+    tags: [jit, jvm, performance]
+    answer:
+      brief: |
+        Code starts interpreted. HotSpot counts method invocations and
+        loop back-edges; when a method is "hot" it gets compiled by
+        **C1** (fast, lower optimization) then by **C2** (slower,
+        aggressive inlining, escape analysis, loop unrolling, vector-
+        ization). The JVM can **deoptimize** back to the interpreter
+        if a speculative assumption is invalidated (e.g. a class it
+        assumed had only one subclass gets a second one loaded).
+      common_mistakes: |
+        - Micro-benchmarking without warmup - first 10k calls are
+          interpreted; you measure JIT compilation, not steady-state.
+          Always use JMH.
+        - Profiling cold code paths - JIT won't have compiled them.
+      tradeoffs: |
+        JIT trades some startup time and memory for runtime speed close
+        to C++. Trade against AOT (GraalVM native-image): faster
+        startup, lower peak throughput.
+      related_concepts: [c1, c2, escape-analysis, deoptimization, graal]
+
+  - slug: escape-analysis
+    title: What is escape analysis and what does it enable?
+    difficulty: hard
+    frequency: low
+    tags: [jit, escape-analysis, jvm]
+    answer:
+      brief: |
+        The JIT determines whether a newly allocated object's reference
+        "escapes" its allocating method (returned, stored in a field,
+        passed to another thread). If it doesn't escape, the JVM can:
+
+        - **Scalar-replace** the object - allocate its fields on the
+          stack / in registers instead of the heap. No GC pressure.
+        - **Eliminate locking** - synchronization on a non-escaped
+          object has no effect; remove it.
+
+        This is why "premature object pooling" often hurts modern JVMs -
+        the JIT would have stack-allocated your "temporary" objects for
+        free, and pooling introduces shared state that escapes.
+      related_concepts: [jit, gc, stack-allocation, lock-elision]
+    follow_ups:
+      - Why might `StringBuilder` not actually allocate in some cases?
+      - When does escape analysis fail?

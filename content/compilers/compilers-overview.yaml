@@ -1,0 +1,368 @@
+section: compilers
+topic:
+  slug: compilers-overview
+  name: Compilers - Overview and Pipeline
+  description: What a compiler is, the front/middle/back-end pipeline, compiler vs interpreter vs transpiler, AOT vs JIT, the bootstrap problem.
+  sort_order: 10
+
+resources:
+  - title: "Wikipedia - Compiler"
+    url: https://en.wikipedia.org/wiki/Compiler
+    description: Definition, history, three-stage pipeline, AOT vs JIT, bootstrap problem.
+  - title: "Wikipedia - Intermediate representation"
+    url: https://en.wikipedia.org/wiki/Intermediate_representation
+    description: Why a stable IR between front and back ends enables cross-language and cross-target reuse.
+  - title: "Wikipedia - LLVM"
+    url: https://en.wikipedia.org/wiki/LLVM
+    description: Modular compiler infrastructure built around a language-independent IR.
+
+questions:
+  - slug: what-is-a-compiler
+    title: What is a compiler, in one careful sentence?
+    difficulty: easy
+    frequency: high
+    tags: [definition, fundamentals]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Compiler
+    source_section: "Compiler - lead"
+    body: |
+      You are explaining to a first-year CS student what a compiler
+      really is, beyond "it makes my code run." Give a precise
+      definition and explain why the word "translation" matters more
+      than the word "execution."
+    answer:
+      hint: It translates between languages - it does not run code itself.
+      brief: |
+        Per Wikipedia, a compiler is software that translates code
+        written in a source language into a target language. The term
+        is usually reserved for translators that take a high-level
+        language and produce a lower-level form like assembly, object
+        code, or machine code.
+
+        The key word is "translates." A compiler is not an executor.
+        It produces an artifact that some other thing - a CPU, a VM, or
+        an interpreter - later runs. That separation is what makes
+        AOT, JIT, bytecode VMs, and transpilers all variations of the
+        same idea.
+      related_concepts: [interpreter, transpiler, assembler, bytecode]
+    follow_ups:
+      - Is an assembler a compiler?
+      - Is a transpiler a compiler?
+
+  - slug: three-stage-pipeline
+    title: What are the three stages of a classical compiler pipeline?
+    difficulty: easy
+    frequency: high
+    tags: [pipeline, frontend, backend]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Compiler
+    source_section: "Compiler - Three-stage compiler structure"
+    body: |
+      Most production compilers - GCC, LLVM-based ones, Java's javac
+      plus HotSpot - share a high-level architecture. Name the three
+      stages and what each stage's job is, plus what it hands to the
+      next stage.
+    answer:
+      hint: Front analyzes, middle optimizes, back generates.
+      brief: |
+        Wikipedia describes the standard split as front end, middle
+        end, and back end.
+
+        The front end analyzes the source and produces an intermediate
+        representation (IR). Its sub-phases are lexical analysis,
+        syntax analysis (parsing), and semantic analysis (type
+        checking, symbol-table work).
+
+        The middle end runs optimizations on the IR that are
+        independent of the target CPU - dead-code elimination,
+        constant propagation, loop transforms.
+
+        The back end takes the optimized IR and emits target-specific
+        code, doing register allocation, instruction scheduling, and
+        machine-dependent optimizations.
+      deep: |
+        The reason this split exists is reuse. If the front end and
+        back end agree on an IR, you can plug in M front ends and N
+        back ends and get M*N compilers for the cost of M+N. GCC and
+        LLVM both exploit this.
+      related_concepts: [ir, optimization, register-allocation]
+    follow_ups:
+      - Why is the middle end optional in conceptual terms?
+      - What is the IR that LLVM uses between front and back ends?
+
+  - slug: compiler-vs-interpreter
+    title: How does a compiler differ from an interpreter?
+    difficulty: easy
+    frequency: high
+    tags: [interpreter, execution-model]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Compiler
+    source_section: "Compiler - Compilation and interpretation"
+    body: |
+      Junior engineers often say "Python is interpreted, C is
+      compiled." Critique that statement using what Wikipedia says
+      about the compiler-versus-interpreter distinction, and explain
+      why the line is blurrier than the slogan suggests.
+    answer:
+      hint: A compiler emits an artifact; an interpreter just executes.
+      brief: |
+        Wikipedia frames it as a translation-versus-execution split: a
+        compiler produces a translated artifact, while an interpreter
+        executes source (or some near-source form) without converting
+        it to machine code. Compiled code generally runs faster
+        because translation happens once, not every time.
+
+        However the article explicitly notes that "in practice there
+        is rarely anything about a language that requires it to be
+        exclusively compiled or exclusively interpreted." Python ships
+        with a bytecode compiler that feeds an interpreter loop. Java
+        compiles to bytecode and then a JIT compiles hot methods to
+        native code. The distinction is about implementations, not
+        about languages.
+      common_mistakes: |
+        - Claiming a language is "compiled" or "interpreted" rather
+          than describing an implementation.
+        - Forgetting that bytecode VMs are themselves interpreters
+          plus optional JIT.
+      related_concepts: [jit, bytecode, transpiler]
+    follow_ups:
+      - Where does the JVM sit on this spectrum?
+
+  - slug: transpiler-definition
+    title: What is a transpiler, and is it really different from a compiler?
+    difficulty: easy
+    frequency: medium
+    tags: [transpiler, source-to-source]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Compiler
+    source_section: "Compiler - Types"
+    body: |
+      Babel turns modern JavaScript into older JavaScript. TypeScript's
+      compiler emits JavaScript. These are often called "transpilers."
+      Is the term meaningful, or just marketing?
+    answer:
+      hint: It is a compiler whose target happens to be high-level.
+      brief: |
+        Per Wikipedia, source-to-source compilers - transpilers - are
+        compilers that translate between high-level languages instead
+        of down to a lower-level form. The pipeline is the same:
+        scan, parse, analyze, optionally optimize, then code-gen into
+        the target language's syntax.
+
+        So "transpiler" is a useful informal label that says "the
+        target is roughly the same level of abstraction as the
+        source," but it is not a separate species. TypeScript's
+        tsc, Babel, and Cython all qualify.
+      related_concepts: [compiler, bytecode-compiler]
+    follow_ups:
+      - Is Cython a transpiler or a compiler?
+
+  - slug: aot-vs-jit
+    title: Compare ahead-of-time and just-in-time compilation.
+    difficulty: medium
+    frequency: high
+    tags: [aot, jit, runtime]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Compiler
+    source_section: "Compiler - Compilation strategies"
+    body: |
+      A team is choosing between shipping a native AOT binary and
+      using a runtime with a JIT. Using Wikipedia's framing, explain
+      what each strategy is, where each shines, and where each hurts.
+    answer:
+      hint: AOT compiles before you ship; JIT compiles while the program runs.
+      brief: |
+        Wikipedia describes AOT as traditional compilation: produce
+        native machine code before execution. JIT, in contrast,
+        "defers compilation until runtime." A JIT compiler runs
+        inside an interpreter and compiles hot code paths -
+        frequently executed sections - for performance gains.
+
+        AOT wins on startup time and predictability: the work is done
+        once, statically, and you know the resulting binary. JIT wins
+        on profile-driven optimization - it sees which branches are
+        hot, which types actually flow through a polymorphic call,
+        and can specialize. The cost of JIT is warmup time and the
+        memory footprint of the compiler living in your process.
+      tradeoffs: |
+        AOT is preferred for short-lived programs, embedded targets,
+        and anywhere predictability matters. JIT is preferred for
+        long-running servers and dynamic languages where static
+        compilation cannot see enough to specialize.
+      related_concepts: [hotspot, profile-guided-optimization, warmup]
+    follow_ups:
+      - Why does HotSpot start with an interpreter and only JIT hot methods?
+
+  - slug: single-pass-vs-multi-pass
+    title: What is a single-pass compiler, and why are most real compilers multi-pass?
+    difficulty: medium
+    frequency: medium
+    tags: [pass-structure, history]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Compiler
+    source_section: "Compiler - One-pass versus multi-pass compilers"
+    body: |
+      Classic Pascal compilers were single-pass. Modern optimizing
+      compilers make many passes - so many that Wikipedia says "it can
+      be difficult to count exactly how many passes an optimizing
+      compiler makes." Explain the design tradeoff that drove the
+      shift.
+    answer:
+      hint: Forward references and good optimization both want multiple passes.
+      brief: |
+        A single-pass compiler walks the source once and emits output
+        as it goes. The benefit, per Wikipedia, is simpler design and
+        faster compilation - early Pascal was deliberately specified
+        so this was possible.
+
+        Multi-pass becomes necessary when the source has forward
+        references (you call a function before its declaration is
+        seen) or when you want serious optimization. Each pass can
+        consume a fully-built IR and rewrite it, which is much
+        easier than trying to optimize a stream of tokens. The cost
+        is compile time and memory.
+      deep: |
+        Pascal's rule that identifiers must be declared before use
+        was a deliberate concession to single-pass compilation in an
+        era of tiny memory. Modern compilers do not need that
+        discipline because they can afford to build the whole AST,
+        then a symbol table, then an IR, then optimize it many times.
+      related_concepts: [forward-reference, ir, optimization-passes]
+    follow_ups:
+      - Why does C require function declarations before use?
+
+  - slug: bootstrap-problem
+    title: What is the bootstrap problem for compilers?
+    difficulty: medium
+    frequency: medium
+    tags: [bootstrapping, history]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Compiler
+    source_section: "Compiler - History"
+    body: |
+      You want to write a Rust compiler in Rust. But there is no Rust
+      compiler yet. How do projects escape this chicken-and-egg
+      situation, and why is the same trick relevant for porting
+      compilers to brand-new hardware?
+    answer:
+      hint: Build a small compiler in some other language, then rewrite.
+      brief: |
+        The bootstrap problem is: to compile a self-hosting language,
+        you already need a working compiler for it. The standard
+        solution is staged bootstrapping. Write an initial compiler
+        in some already-supported language (or assembly). Use it to
+        compile a small, simple version of the language written in
+        itself. Then extend the self-hosted compiler and re-compile
+        with the previous stage. Eventually the chain stabilizes and
+        you can drop the foreign-language stage.
+
+        Wikipedia also frames the original bootstrap as a memory-size
+        problem: early machines could not fit a whole compiler at
+        once, so passes were split into separate programs that piped
+        data through each other.
+      deep: |
+        For cross-compilation to a new CPU, the bootstrap analogue is:
+        build a cross-compiler that runs on an existing host but
+        emits code for the new target. Use it to compile a native
+        compiler for the new target. Then run that native compiler on
+        the new hardware once it boots.
+      related_concepts: [self-hosting, cross-compiler, staged-compilation]
+    follow_ups:
+      - What is a cross-compiler?
+      - How did GCC bootstrap onto new architectures historically?
+
+  - slug: what-each-phase-produces
+    title: What artifact does each front-end phase hand to the next?
+    difficulty: medium
+    frequency: high
+    tags: [pipeline, artifacts]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Compiler
+    source_section: "Compiler - Front end"
+    body: |
+      An interviewer asks: "Trace `int x = 1 + 2;` through the front
+      end. What data structure does each phase output?" Answer using
+      the standard pipeline.
+    answer:
+      hint: Characters -> tokens -> tree -> annotated tree -> IR.
+      brief: |
+        Lexical analysis consumes raw characters and emits a stream of
+        tokens: INT, IDENT("x"), EQ, NUM(1), PLUS, NUM(2), SEMI.
+
+        Syntax analysis (parsing) consumes tokens and produces a
+        parse tree or, more commonly today, an abstract syntax tree
+        (AST): a Declaration node holding a binary-plus expression of
+        two literals.
+
+        Semantic analysis walks that AST, builds or consults the
+        symbol table, checks types, and annotates the tree (or
+        rewrites it) - now each node knows its type, and "x" is bound
+        to a symbol-table entry.
+
+        The front end finally lowers the annotated AST into an
+        intermediate representation (IR) - per Wikipedia this is what
+        it hands to the middle end for optimization.
+      related_concepts: [tokens, ast, symbol-table, ir]
+    follow_ups:
+      - How does this change if the language has type inference?
+
+  - slug: why-an-ir
+    title: Why does the middle of a compiler use an intermediate representation at all?
+    difficulty: medium
+    frequency: high
+    tags: [ir, modularity]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Intermediate_representation
+    source_section: "Intermediate representation - Use"
+    body: |
+      Theoretically a compiler could go straight from AST to machine
+      code. Why bother inventing a third language - the IR - in the
+      middle? Answer using the framing in the IR Wikipedia article.
+    answer:
+      hint: M front ends times N back ends becomes M plus N.
+      brief: |
+        Wikipedia notes that systems like GCC and LLVM accept many
+        source languages and target many architectures by going
+        through a shared IR. Without the IR you would need a separate
+        compiler for every (language, architecture) pair. With it you
+        write M front ends that emit IR and N back ends that consume
+        IR, and you get M*N effective compilers for the price of M+N.
+
+        A second reason: a well-designed IR is the right level for
+        optimization. ASTs preserve too much source-specific shape;
+        machine code is too low-level to reason about cleanly. An IR
+        sits in the sweet spot.
+      related_concepts: [llvm, gcc, ssa, modularity]
+    follow_ups:
+      - Why does LLVM use SSA as its IR form?
+
+  - slug: hardware-and-bytecode-compilers
+    title: Beyond AOT and JIT, what other kinds of compilers exist?
+    difficulty: medium
+    frequency: low
+    tags: [taxonomy, bytecode, hardware]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Compiler
+    source_section: "Compiler - Types"
+    body: |
+      The Wikipedia compiler article lists several non-standard
+      compiler categories beyond the textbook "source to machine
+      code" type. Name and briefly describe a few, so you can place
+      tools like javac, Babel, and Vivado in the taxonomy.
+    answer:
+      hint: Cross, bytecode, source-to-source, hardware.
+      brief: |
+        Wikipedia lists, among others: cross-compilers (run on one
+        platform, emit code for another - essential for embedded
+        work); bytecode compilers (target an abstract machine, like
+        javac emitting JVM bytecode); source-to-source compilers, or
+        transpilers (target another high-level language, like Babel);
+        and hardware compilers, which synthesize FPGA or ASIC
+        configurations from hardware description languages such as
+        Verilog or VHDL.
+
+        Each is still a compiler in the strict sense - a translator
+        between languages - just with an unusual target.
+      related_concepts: [cross-compiler, jvm-bytecode, hdl, transpiler]
+    follow_ups:
+      - Is an assembler a degenerate cross-compiler?

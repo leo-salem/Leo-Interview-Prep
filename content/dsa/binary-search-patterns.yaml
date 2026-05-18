@@ -1,0 +1,602 @@
+section: dsa
+topic:
+  slug: binary-search-patterns
+  name: Binary Search Patterns
+  description: Classic binary search, search on rotated arrays, and binary search on the answer space.
+  sort_order: 65
+
+resources: []
+
+questions:
+  - slug: binary-search-basic
+    title: Binary Search - find a target in a sorted array.
+    difficulty: easy
+    frequency: high
+    tags: [binary-search, arrays]
+    companies: [amazon, google, microsoft]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/binary-search/
+    source_section: "Binary Search"
+    body: |
+      Given a sorted `nums` array (ascending) and a target integer,
+      return the index of `target` if it exists, or -1 otherwise. The
+      solution must run in O(log n).
+    answer:
+      hint: Maintain a closed interval and shrink by half each iteration.
+      brief: |
+        Use `lo = 0`, `hi = n - 1`. While `lo <= hi`, compute
+        `mid = lo + (hi - lo) / 2`. If `nums[mid] == target` return
+        `mid`. If `nums[mid] < target` set `lo = mid + 1`, else
+        `hi = mid - 1`. If the loop exits, return -1.
+
+        Time: O(log n). Space: O(1).
+      deep: |
+        Always compute the midpoint as `lo + (hi - lo) / 2`, not
+        `(lo + hi) / 2`, to avoid overflow when `lo + hi` exceeds
+        `Integer.MAX_VALUE`.
+
+        The "loop invariant" is: if the target exists in `nums`, it
+        lies within the closed interval `[lo, hi]`. Choosing
+        `lo <= hi` plus the symmetric `mid + 1` / `mid - 1` updates
+        keeps the invariant tight; off-by-one bugs almost always come
+        from breaking it.
+      common_mistakes: |
+        - Using `(lo + hi) / 2` and overflowing.
+        - Updating `hi = mid` (instead of `mid - 1`) — infinite loop
+          when the interval shrinks to size 1.
+        - Using `lo < hi` instead of `lo <= hi` — fails to inspect the
+          last element.
+      related_concepts: [binary-search, divide-and-conquer]
+      code_snippets:
+        - language: java
+          caption: Closed-interval binary search
+          code: |
+            public int search(int[] nums, int target) {
+              int lo = 0, hi = nums.length - 1;
+              while (lo <= hi) {
+                int mid = lo + (hi - lo) / 2;
+                if (nums[mid] == target) return mid;
+                if (nums[mid] < target) lo = mid + 1;
+                else hi = mid - 1;
+              }
+              return -1;
+            }
+    follow_ups:
+      - Lower-bound / upper-bound variants.
+      - Find target in a sorted but rotated array.
+
+  - slug: search-insert-position
+    title: Search Insert Position - lower bound of target.
+    difficulty: easy
+    frequency: high
+    tags: [binary-search, arrays, lower-bound]
+    companies: [amazon, microsoft, bloomberg]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/search-insert-position/
+    source_section: "Search Insert Position"
+    body: |
+      Given a sorted, distinct array `nums` and a `target`, return the
+      index where `target` is found, or the index where it would be
+      inserted in order. Must be O(log n).
+    answer:
+      hint: This is the classic "first index where nums[i] >= target" template.
+      brief: |
+        Use `lo = 0`, `hi = n` (half-open). While `lo < hi`,
+        `mid = lo + (hi - lo) / 2`. If `nums[mid] < target`,
+        `lo = mid + 1`, else `hi = mid`. At the end, `lo` is the
+        insertion index (also the index of `target` if present).
+
+        Time: O(log n). Space: O(1).
+      deep: |
+        Half-open `[lo, hi)` with `hi = n` lets the answer be `n`
+        (target larger than all elements) — a key advantage for
+        insertion-style problems over the closed-interval template.
+
+        This same template (`first index where predicate(i) is true`)
+        underlies first-bad-version, koko-bananas, capacity-to-ship —
+        any problem where the answer space is monotonic.
+      common_mistakes: |
+        - Starting `hi = n - 1` and missing the case where target is
+          greater than every element.
+        - Returning `mid` instead of `lo` after the loop.
+        - Switching to a closed interval mid-template and losing the
+          invariant.
+      related_concepts: [lower-bound, binary-search-template, predicate-search]
+      code_snippets:
+        - language: java
+          caption: Lower-bound template
+          code: |
+            public int searchInsert(int[] nums, int target) {
+              int lo = 0, hi = nums.length;
+              while (lo < hi) {
+                int mid = lo + (hi - lo) / 2;
+                if (nums[mid] < target) lo = mid + 1;
+                else hi = mid;
+              }
+              return lo;
+            }
+    follow_ups:
+      - Adapt to upper-bound (first index where nums[i] > target).
+      - Use the same template for First Bad Version.
+
+  - slug: first-last-position-element
+    title: Find first and last position of an element in a sorted array.
+    difficulty: medium
+    frequency: high
+    tags: [binary-search, arrays, lower-upper-bound]
+    companies: [amazon, google, meta]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/find-first-and-last-position-of-element-in-sorted-array/
+    source_section: "Find First and Last Position of Element in Sorted Array"
+    body: |
+      Given a sorted `nums` array (duplicates allowed) and a target,
+      return `[firstIndex, lastIndex]` of the target, or `[-1, -1]` if
+      absent. Must be O(log n).
+    answer:
+      hint: Run lower bound twice - once for target, once for target + 1.
+      brief: |
+        Use the lower-bound template twice:
+        - `first = lowerBound(target)` — first index with
+          `nums[i] >= target`.
+        - `lastPlusOne = lowerBound(target + 1)` — first index with
+          `nums[i] >= target + 1`.
+
+        If `first == n` or `nums[first] != target`, return [-1, -1].
+        Otherwise return `[first, lastPlusOne - 1]`.
+
+        Time: O(log n). Space: O(1).
+      deep: |
+        Implementing two independent binary searches is cleaner than
+        one search-and-expand because expanding linearly can blow up
+        to O(n) on inputs like `[5,5,5,...,5]`.
+
+        The "lowerBound(target + 1)" trick converts an upper-bound
+        search into the same lower-bound template, so you only need
+        one reusable function.
+      common_mistakes: |
+        - After finding any occurrence, linearly walking left and right
+          to extend the range — O(n) worst case.
+        - Off-by-one converting "first index >= target+1" to "last
+          index == target".
+        - Forgetting to check `nums[first] != target` (target absent).
+      related_concepts: [lower-bound, upper-bound, binary-search]
+      code_snippets:
+        - language: java
+          caption: Lower-bound twice
+          code: |
+            public int[] searchRange(int[] nums, int target) {
+              int first = lowerBound(nums, target);
+              if (first == nums.length || nums[first] != target) return new int[]{-1, -1};
+              int last = lowerBound(nums, target + 1) - 1;
+              return new int[]{first, last};
+            }
+            private int lowerBound(int[] nums, int t) {
+              int lo = 0, hi = nums.length;
+              while (lo < hi) {
+                int mid = lo + (hi - lo) / 2;
+                if (nums[mid] < t) lo = mid + 1; else hi = mid;
+              }
+              return lo;
+            }
+    follow_ups:
+      - Count occurrences of target (last - first + 1).
+      - Find the kth occurrence of target.
+
+  - slug: search-rotated-sorted-array
+    title: Search in Rotated Sorted Array (no duplicates).
+    difficulty: medium
+    frequency: high
+    tags: [binary-search, arrays, rotated]
+    companies: [amazon, meta, microsoft, google]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/search-in-rotated-sorted-array/
+    source_section: "Search in Rotated Sorted Array"
+    body: |
+      A sorted array has been rotated at an unknown pivot (e.g.
+      `[4,5,6,7,0,1,2]`). Given `target`, return its index or -1. All
+      values are distinct. Must be O(log n).
+    answer:
+      hint: At every mid, one of the two halves is guaranteed to be sorted - inspect that side first.
+      brief: |
+        Standard binary search loop. At `mid`, decide which side is
+        sorted: if `nums[lo] <= nums[mid]` the left half is sorted,
+        otherwise the right half is. If `target` lies inside the
+        sorted half (use its bounds), search there; otherwise search
+        the other half.
+
+        Time: O(log n). Space: O(1).
+      deep: |
+        The critical invariant after each iteration: one of `[lo, mid)`
+        or `(mid, hi]` is fully sorted. Determining which half is
+        sorted lets you decide range membership of `target` in O(1).
+
+        Edge cases:
+        - When `nums[lo] == nums[mid]` and the array isn't actually
+          rotated, treat the left half as sorted.
+        - With duplicates (Search in Rotated Sorted Array II), this
+          three-way decision can degenerate to O(n) in the worst case.
+      common_mistakes: |
+        - Forgetting the strict / non-strict comparison: `nums[lo] <= nums[mid]`
+          (with equality) handles the trivial single-element left side.
+        - Checking `target` only against `nums[mid]` and missing the
+          range check.
+      related_concepts: [binary-search, rotated-array, find-minimum-rotated]
+      code_snippets:
+        - language: java
+          caption: Half-sorted classification
+          code: |
+            public int search(int[] nums, int target) {
+              int lo = 0, hi = nums.length - 1;
+              while (lo <= hi) {
+                int mid = lo + (hi - lo) / 2;
+                if (nums[mid] == target) return mid;
+                if (nums[lo] <= nums[mid]) {           // left sorted
+                  if (nums[lo] <= target && target < nums[mid]) hi = mid - 1;
+                  else lo = mid + 1;
+                } else {                                // right sorted
+                  if (nums[mid] < target && target <= nums[hi]) lo = mid + 1;
+                  else hi = mid - 1;
+                }
+              }
+              return -1;
+            }
+    follow_ups:
+      - What if duplicates are allowed (Rotated Sorted Array II)?
+      - Find the rotation index (Find Minimum in Rotated Sorted Array).
+
+  - slug: find-min-rotated-sorted-array
+    title: Find Minimum in Rotated Sorted Array.
+    difficulty: medium
+    frequency: high
+    tags: [binary-search, arrays, rotated]
+    companies: [amazon, meta, google]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/find-minimum-in-rotated-sorted-array/
+    source_section: "Find Minimum in Rotated Sorted Array"
+    body: |
+      A sorted array of distinct integers was rotated at an unknown
+      pivot. Return the minimum element in O(log n).
+    answer:
+      hint: Compare nums[mid] to nums[hi] to decide which half contains the minimum.
+      brief: |
+        Use `lo = 0`, `hi = n - 1`. While `lo < hi`, compute `mid`. If
+        `nums[mid] > nums[hi]` the minimum is in the right half, so
+        `lo = mid + 1`. Otherwise the minimum is `nums[mid]` or to its
+        left, so `hi = mid`. At loop end, `lo == hi` points to the
+        minimum.
+
+        Time: O(log n). Space: O(1).
+      deep: |
+        Compare against `nums[hi]`, not `nums[lo]`: in a non-rotated
+        suffix, `nums[mid] < nums[hi]` indicates the min lies at or
+        before `mid`. Using `nums[lo]` introduces ambiguity around
+        the rotation point.
+
+        If `nums[lo] < nums[hi]` at the start (no rotation), the loop
+        still terminates correctly with `lo` pointing at index 0.
+      common_mistakes: |
+        - Comparing to `nums[lo]` and getting confused around the pivot.
+        - Using `lo <= hi` with `hi = mid` — infinite loop.
+        - Missing the "duplicates allowed" variant (Find Min II) which
+          adds a `hi--` branch when `nums[mid] == nums[hi]`.
+      related_concepts: [binary-search, rotated-array, pivot-finding]
+      code_snippets:
+        - language: java
+          caption: Compare-to-hi pattern
+          code: |
+            public int findMin(int[] nums) {
+              int lo = 0, hi = nums.length - 1;
+              while (lo < hi) {
+                int mid = lo + (hi - lo) / 2;
+                if (nums[mid] > nums[hi]) lo = mid + 1;
+                else hi = mid;
+              }
+              return nums[lo];
+            }
+    follow_ups:
+      - Find Minimum in Rotated Sorted Array II (duplicates allowed).
+      - Find the rotation index (number of rotations).
+
+  - slug: median-of-two-sorted-arrays
+    title: Median of Two Sorted Arrays.
+    difficulty: hard
+    frequency: medium
+    tags: [binary-search, arrays, partition]
+    companies: [amazon, google, meta, apple]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/median-of-two-sorted-arrays/
+    source_section: "Median of Two Sorted Arrays"
+    body: |
+      Given two sorted arrays `nums1` (size m) and `nums2` (size n),
+      return the median of the combined array. The overall run time
+      must be O(log(min(m, n))).
+    answer:
+      hint: Binary search the partition point in the shorter array.
+      brief: |
+        Always binary-search the shorter array. For a candidate split
+        `i` in `nums1`, the matching split is `j = (m + n + 1) / 2 - i`
+        in `nums2`. The split is valid when
+        `nums1[i-1] <= nums2[j]` and `nums2[j-1] <= nums1[i]`. From a
+        valid split, compute the median from the four border values.
+
+        Time: O(log(min(m, n))). Space: O(1).
+      deep: |
+        Conceptually we're partitioning the merged array into a left
+        half of size `(m + n + 1) / 2` (works for both odd and even
+        totals). The left half draws `i` from `nums1` and `j` from
+        `nums2`; if their right neighbours satisfy the cross
+        inequalities, every value on the left is at most every value
+        on the right.
+
+        Use sentinels (`Integer.MIN_VALUE` / `Integer.MAX_VALUE`)
+        when `i` or `j` equals 0 or its array length to avoid
+        out-of-bounds checks in the comparisons.
+      common_mistakes: |
+        - Binary searching the longer array (`j` can go out of range).
+        - Not handling odd vs even total length when computing the
+          final median.
+        - Off-by-one in the partition formula
+          `(m + n + 1) / 2 - i`.
+      related_concepts: [binary-search, partition, median]
+      code_snippets:
+        - language: java
+          caption: Partition binary search
+          code: |
+            public double findMedianSortedArrays(int[] a, int[] b) {
+              if (a.length > b.length) return findMedianSortedArrays(b, a);
+              int m = a.length, n = b.length;
+              int lo = 0, hi = m, half = (m + n + 1) / 2;
+              while (lo <= hi) {
+                int i = lo + (hi - lo) / 2;
+                int j = half - i;
+                int aLeft  = i == 0 ? Integer.MIN_VALUE : a[i - 1];
+                int aRight = i == m ? Integer.MAX_VALUE : a[i];
+                int bLeft  = j == 0 ? Integer.MIN_VALUE : b[j - 1];
+                int bRight = j == n ? Integer.MAX_VALUE : b[j];
+                if (aLeft <= bRight && bLeft <= aRight) {
+                  if (((m + n) & 1) == 1) return Math.max(aLeft, bLeft);
+                  return (Math.max(aLeft, bLeft) + Math.min(aRight, bRight)) / 2.0;
+                } else if (aLeft > bRight) hi = i - 1;
+                else lo = i + 1;
+              }
+              throw new IllegalArgumentException("inputs not sorted");
+            }
+    follow_ups:
+      - K-th smallest element of two sorted arrays.
+      - Median across N sorted streams (heap-based).
+
+  - slug: koko-eating-bananas
+    title: Koko Eating Bananas - binary search on the answer.
+    difficulty: medium
+    frequency: high
+    tags: [binary-search, binary-search-on-answer]
+    companies: [amazon, google, facebook]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/koko-eating-bananas/
+    source_section: "Koko Eating Bananas"
+    body: |
+      Piles of bananas have sizes `piles[i]`. Koko chooses an integer
+      eating speed `k`; each hour she picks a pile and eats up to `k`
+      bananas. She wants the smallest integer `k` such that she finishes
+      all piles within `h` hours. Return that minimum `k`.
+    answer:
+      hint: The hours needed is a monotone function of k - binary search on k.
+      brief: |
+        Define `hoursNeeded(k) = sum over piles of ceil(p / k)`. As `k`
+        grows, `hoursNeeded(k)` is monotonically non-increasing.
+        Binary-search the smallest `k` in `[1, max(piles)]` for which
+        `hoursNeeded(k) <= h`.
+
+        Time: O(n log M) where M = max pile size. Space: O(1).
+      deep: |
+        The search range is `[1, max(piles)]`: a speed greater than
+        the largest pile only wastes a partial hour, so `max(piles)`
+        always suffices.
+
+        Compute `ceil(p / k)` as `(p + k - 1) / k` (positive ints).
+        Watch for overflow when piles are near `Integer.MAX_VALUE`;
+        cast to `long` if needed.
+
+        This is the prototype for "binary search on the answer space" —
+        any time the question is "smallest X such that a feasibility
+        check passes" and the check is monotone in X.
+      common_mistakes: |
+        - Linearly scanning `k` from 1 upward — O(M * n).
+        - Using `p / k + 1` instead of ceiling — over-counts by one
+          when `p` is divisible by `k`.
+        - Searching `[min(piles), max(piles)]` — the answer can be
+          smaller than the smallest pile.
+      related_concepts: [binary-search-on-answer, monotone-predicate, capacity-to-ship]
+      code_snippets:
+        - language: java
+          caption: Binary search on eating speed
+          code: |
+            public int minEatingSpeed(int[] piles, int h) {
+              int lo = 1, hi = 0;
+              for (int p : piles) hi = Math.max(hi, p);
+              while (lo < hi) {
+                int k = lo + (hi - lo) / 2;
+                long hours = 0;
+                for (int p : piles) hours += (p + k - 1) / k;
+                if (hours <= h) hi = k; else lo = k + 1;
+              }
+              return lo;
+            }
+    follow_ups:
+      - Capacity to Ship Packages Within D Days (same template).
+      - Minimum number of pages to allocate to each student.
+
+  - slug: capacity-to-ship-packages
+    title: Capacity To Ship Packages Within D Days.
+    difficulty: medium
+    frequency: high
+    tags: [binary-search, binary-search-on-answer]
+    companies: [amazon, google]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/capacity-to-ship-packages-within-d-days/
+    source_section: "Capacity To Ship Packages Within D Days"
+    body: |
+      Packages must be shipped in their given order over `days` days.
+      You choose the ship's capacity. Each day the ship loads packages
+      in order until adding the next one would exceed capacity. Return
+      the minimum capacity that lets you ship everything within `days`.
+    answer:
+      hint: Binary search the capacity; check feasibility by greedy day-counting.
+      brief: |
+        Capacity must be at least `max(weights)` (otherwise one package
+        won't fit) and at most `sum(weights)` (one giant day). Binary
+        search inside that range. Feasibility for capacity `c`: greedily
+        accumulate weights; whenever adding the next package would
+        exceed `c`, start a new day. Return true if the day count is
+        `<= days`.
+
+        Time: O(n log(sum(weights))). Space: O(1).
+      deep: |
+        Identical structure to Koko: the answer space is monotone
+        (larger capacity ⇒ fewer days), so binary search the smallest
+        capacity passing the feasibility predicate.
+
+        The lower bound `max(weights)` is easy to forget; if missed,
+        small capacities will be considered and the feasibility check
+        will report "infeasible" rather than "package doesn't fit",
+        which is still correct but wastes searches.
+      common_mistakes: |
+        - Sorting `weights` — destroys the required shipping order.
+        - Lower bound `1` instead of `max(weights)` — works but slower.
+        - Off-by-one in the day counter (start with `days = 1`, not 0).
+      related_concepts: [binary-search-on-answer, koko-bananas, allocate-books]
+      code_snippets:
+        - language: java
+          caption: Binary search on capacity
+          code: |
+            public int shipWithinDays(int[] weights, int days) {
+              int lo = 0, hi = 0;
+              for (int w : weights) { lo = Math.max(lo, w); hi += w; }
+              while (lo < hi) {
+                int cap = lo + (hi - lo) / 2;
+                int need = 1, load = 0;
+                for (int w : weights) {
+                  if (load + w > cap) { need++; load = 0; }
+                  load += w;
+                }
+                if (need <= days) hi = cap; else lo = cap + 1;
+              }
+              return lo;
+            }
+    follow_ups:
+      - Split Array Largest Sum (same template, different framing).
+      - What if packages could be reordered?
+
+  - slug: find-peak-element
+    title: Find Peak Element in an unsorted array.
+    difficulty: medium
+    frequency: medium
+    tags: [binary-search, arrays]
+    companies: [google, facebook, microsoft]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/find-peak-element/
+    source_section: "Find Peak Element"
+    body: |
+      A peak element is strictly greater than its neighbours. Given an
+      array `nums` where `nums[i] != nums[i+1]`, return the index of
+      ANY peak. Treat `nums[-1] = nums[n] = -infinity`. Solve in
+      O(log n).
+    answer:
+      hint: Compare nums[mid] to nums[mid + 1] and climb uphill.
+      brief: |
+        Use `lo = 0`, `hi = n - 1`. While `lo < hi`,
+        `mid = lo + (hi - lo) / 2`. If `nums[mid] > nums[mid + 1]`, the
+        peak lies in `[lo, mid]`, so `hi = mid`. Otherwise it lies in
+        `[mid + 1, hi]`, so `lo = mid + 1`. At loop end, `lo` is a
+        peak.
+
+        Time: O(log n). Space: O(1).
+      deep: |
+        Why this works: with virtual `-infinity` sentinels at both ends,
+        any strict slope must lead to a peak. By always climbing
+        uphill (`nums[mid] < nums[mid+1]` ⇒ peak to the right) we
+        guarantee that the remaining range contains at least one peak.
+
+        It's surprising that an unsorted array admits a sublinear
+        search — the structural property exploited is "no two adjacent
+        elements are equal", not sortedness.
+      common_mistakes: |
+        - Comparing to both neighbours and trying to be too clever —
+          the one-sided comparison is sufficient.
+        - Using closed `lo <= hi` and `hi = mid - 1` — can step past
+          the peak.
+      related_concepts: [binary-search, monotone-slope, local-maximum]
+      code_snippets:
+        - language: java
+          caption: Uphill climb
+          code: |
+            public int findPeakElement(int[] nums) {
+              int lo = 0, hi = nums.length - 1;
+              while (lo < hi) {
+                int mid = lo + (hi - lo) / 2;
+                if (nums[mid] > nums[mid + 1]) hi = mid;
+                else lo = mid + 1;
+              }
+              return lo;
+            }
+    follow_ups:
+      - Find a peak in a 2D matrix.
+      - Find ALL peaks (cannot stay O(log n) in the worst case).
+
+  - slug: single-element-sorted-array
+    title: Single Element in a Sorted Array (every other element appears twice).
+    difficulty: medium
+    frequency: medium
+    tags: [binary-search, arrays, bit-pattern]
+    companies: [amazon, microsoft]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/single-element-in-a-sorted-array/
+    source_section: "Single Element in a Sorted Array"
+    body: |
+      You are given a sorted array where every element appears exactly
+      twice except for one element that appears once. Return that
+      single element in O(log n) time and O(1) space.
+    answer:
+      hint: In the prefix BEFORE the single element, pairs start at even indices.
+      brief: |
+        Binary search on the index. Force `mid` to be even
+        (`mid &= ~1`). If `nums[mid] == nums[mid + 1]`, the single
+        element lies strictly after `mid + 1`, so `lo = mid + 2`.
+        Otherwise it lies at or before `mid`, so `hi = mid`. At loop
+        end, `nums[lo]` is the answer.
+
+        Time: O(log n). Space: O(1).
+      deep: |
+        Pair invariant: in the portion of the array BEFORE the singleton,
+        each pair occupies an `(even, odd)` index slot. Once you cross
+        the singleton, the pattern shifts to `(odd, even)`. By aligning
+        `mid` to an even index and checking against its right neighbour,
+        you detect whether the singleton lies to the right or not.
+
+        XOR alternative: XOR all values — equal pairs cancel and leave
+        the single element. That's O(n) though, so it doesn't meet the
+        O(log n) constraint.
+      common_mistakes: |
+        - Forgetting to force `mid` to be even — comparisons drift out
+          of phase with the pair pattern.
+        - Using `hi = nums.length` (half-open) without adjusting the
+          step `lo = mid + 2`.
+        - Reaching for XOR and missing the complexity requirement.
+      related_concepts: [binary-search, parity, xor-pairs]
+      code_snippets:
+        - language: java
+          caption: Even-index binary search
+          code: |
+            public int singleNonDuplicate(int[] nums) {
+              int lo = 0, hi = nums.length - 1;
+              while (lo < hi) {
+                int mid = lo + (hi - lo) / 2;
+                if ((mid & 1) == 1) mid--;            // force even
+                if (nums[mid] == nums[mid + 1]) lo = mid + 2;
+                else hi = mid;
+              }
+              return nums[lo];
+            }
+    follow_ups:
+      - What if up to k pairs are missing (sorted)?
+      - XOR-based O(n) solution and when to prefer it.

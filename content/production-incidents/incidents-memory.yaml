@@ -1,0 +1,850 @@
+section: production-incidents
+topic:
+  slug: incidents-memory
+  name: Memory Leaks, OOM, Heap Dumps, Direct Memory
+  description: Real incident shapes for JVM memory failures - heap OOM, Metaspace, direct buffers, classloader leaks, ThreadLocal accumulators, JIT code cache.
+  sort_order: 30
+
+# DO-NOT-DUPLICATE (already authored in backend-engineer/production-debugging.yaml):
+#   kafka-consumer-lag-after-rebalance, latency-spike-after-deploy,
+#   database-deadlock-investigation, memory-leak-investigation,
+#   cascading-timeout-failure, stale-cache-after-deploy,
+#   thundering-herd-on-cache-expiry, out-of-order-events,
+#   high-cpu-investigation, idempotency-mistakes.
+# This file cross-links to memory-leak-investigation via related_to;
+# do NOT re-author that question here.
+
+resources:
+  - title: "Eclipse MAT documentation (page denied at fetch; concepts well documented in Eclipse MAT user guide)"
+    url: https://www.eclipse.org/mat/documentation/
+    description: Memory Analyzer Tool - dominator tree, retained vs shallow heap, leak suspects report, GC roots. Fetch blocked in this session; cross-referenced via Oracle's Java troubleshooting docs which describe MAT workflow.
+  - title: "Oracle - Troubleshooting Memory Leaks (Java SE 21)"
+    url: https://docs.oracle.com/en/java/javase/21/troubleshoot/troubleshoot-memory-leaks.html
+    description: Heap dump on OOM, jcmd, jmap, NMT, JFR Old Object Sample, Metaspace and Compressed Class Space, classloader stats.
+  - title: "Aleksey Shipilev - JVM Anatomy Quarks (page denied at fetch; concepts widely documented JVM internals)"
+    url: https://shipilev.net/jvm/anatomy-quarks/
+    description: JVM deep-dives covering allocation, references, finalization, ThreadLocal lifecycle. Fetch blocked; concepts cross-referenced from Oracle docs.
+  - title: Wikipedia - Out of memory
+    url: https://en.wikipedia.org/wiki/Out_of_memory
+    description: OOM definition, Linux OOM killer, per-process limits, language-specific behaviors.
+  - title: Wikipedia - Memory leak
+    url: https://en.wikipedia.org/wiki/Memory_leak
+    description: Definition, causes, thrashing, OOM, examples in GC and non-GC languages.
+  - title: Wikipedia - Thrashing (computer science)
+    url: https://en.wikipedia.org/wiki/Thrashing_(computer_science)
+    description: Working-set vs RAM, page faults, swap, "heap thrashing" as analogous GC pressure.
+  - title: Wikipedia - Java classloader
+    url: https://en.wikipedia.org/wiki/Classloader
+    description: Bootstrap, extension, system, user-defined classloaders; JAR hell; hot reload context.
+  - title: Wikipedia - Java performance
+    url: https://en.wikipedia.org/wiki/Java_performance
+    description: JIT, HotSpot, compressed oops, escape analysis, deoptimization - context for code cache.
+
+questions:
+  - slug: memory-leak-related
+    title: "Your JVM heap grows over hours and eventually OOMs. Walk me through the investigation."
+    difficulty: medium
+    tags: [cross-reference, memory, oom]
+    related_to: ["backend-engineer/production-debugging/memory-leak-investigation"]
+    answer:
+      brief: |
+        Covered in depth at backend-engineer/production-debugging.
+        Follow the linked canonical question for the full triage
+        path (heap dump, MAT dominator tree, dominant retainer).
+
+  - slug: heap-dump-on-oom-workflow
+    title: "Your JVM just OOMed. You have one chance to capture state before restart. What do you do?"
+    difficulty: medium
+    frequency: high
+    tags: [incident, oom, heap-dump, mat, jcmd]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/en/java/javase/21/troubleshoot/troubleshoot-memory-leaks.html
+    source_section: "Diagnosing Java Memory Leaks - Heap Dumps"
+    body: |
+      A JVM in production just OOMed. Auto-restart will kick in
+      shortly. Your team lead says "do not let it restart before
+      we have data." Walk through the diagnostic capture, in
+      order, against the clock.
+    answer:
+      hint: "If -XX:+HeapDumpOnOutOfMemoryError was set, the dump is already on disk. If not, capture now with jcmd."
+      brief: |
+        Per the Oracle troubleshooting guide, heap dumps are
+        captured via:
+
+        - jcmd <pid> GC.heap_dump filename=heap.dmp
+        - jmap -dump:format=b,file=snapshot.jmap <pid>
+        - -XX:+HeapDumpOnOutOfMemoryError (already running flag)
+        - jhsdb jmap for post-mortem from a core file
+
+        Capture order during a live OOM:
+
+        1. Check if HeapDumpOnOutOfMemoryError was set and a
+           hprof was written - look at HeapDumpPath. Done.
+        2. If not, immediately: jcmd <pid> GC.heap_dump
+           filename=/var/dumps/heap-$(date +%s).hprof. This is
+           the most important artifact.
+        3. While the dump writes, capture jstack <pid> several
+           times (thread state at OOM matters for some leak
+           shapes).
+        4. jcmd <pid> VM.native_memory summary - confirms heap
+           vs native attribution. Set -XX:NativeMemoryTracking
+           ahead of time or this is empty.
+        5. jcmd <pid> VM.classloader_stats - critical for
+           Metaspace OOM diagnosis.
+        6. Collect GC logs from the window (-Xlog:gc* or
+           equivalent).
+        7. Only THEN allow restart.
+
+        Workflow notes - jcmd is preferred over jmap; jmap can
+        hang the JVM in pathological cases. Heap-dump file size
+        is approximately the live heap, so plan disk space.
+      deep: |
+        Why HeapDumpOnOutOfMemoryError should be default in
+        production: by the time you SSH in, the JVM may already
+        have been restarted. The flag writes the dump
+        automatically on the OOM throw - free safety net.
+
+        The Oracle guide enumerates the different OOM detail
+        messages that point to different memory regions: "Java
+        heap space" (heap), "Metaspace" (class metadata),
+        "Compressed class space" (64-bit class pointer area),
+        "GC Overhead limit exceeded" (death spiral). Each
+        requires a different diagnostic - VM.classloader_stats
+        for Metaspace, heap dump for "Java heap space," etc.
+        Reading the OOM message correctly is the first triage.
+
+        Cluster note - if you have N replicas and only one
+        OOMed, capture from THAT one. Other replicas may have
+        a different shape (different traffic, different
+        warm-up state).
+      common_mistakes: |
+        Junior - "the JVM crashed, I restarted, the heap dump
+        was lost." Or jmap -dump on a 32GB heap during peak
+        traffic and the JVM stalls for minutes.
+
+        Senior - HeapDumpOnOutOfMemoryError is configured in
+        production. The capture is automatic. Restart hygiene
+        preserves the artifact.
+      real_world_examples: |
+        Standard SRE production runbooks (Google, Netflix,
+        LinkedIn) all bake HeapDumpOnOutOfMemoryError into
+        baseline JVM flags exactly for this reason.
+      tradeoffs: |
+        Heap dumps may contain PII (request payloads, cached
+        user data). Treat them as sensitive. Storage and access
+        policies matter.
+      related_concepts: [heap-dump, oom, jcmd, jmap, hprof, native-memory-tracking]
+    follow_ups:
+      - "What is the difference between jcmd GC.heap_dump and jmap -dump?"
+      - "How do you safely capture a heap dump without stalling the JVM?"
+      - "How would you triage a Metaspace OOM differently from a heap OOM?"
+
+  - slug: mat-dominator-tree-analysis
+    title: "Walk me through Eclipse MAT's dominator tree. Why is it more useful than the histogram?"
+    difficulty: medium
+    frequency: high
+    tags: [incident, mat, heap-analysis, dominator-tree, retained-heap]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/en/java/javase/21/troubleshoot/troubleshoot-memory-leaks.html
+    source_section: "Analysis Tools - Eclipse Memory Analyzer Tool (MAT)"
+    body: |
+      You opened a 12GB hprof in MAT. The histogram shows 90
+      million byte[] instances. The interviewer asks - "histogram
+      tells you what is large; what does the dominator tree tell
+      you that the histogram does not?"
+    answer:
+      hint: 'Histogram is shallow size. Dominator tree is retained size and answers "who is keeping this alive."'
+      brief: |
+        Histogram shows shallow size - the bytes each object
+        directly occupies. byte[] dominating a histogram is
+        nearly meaningless on its own (every cache, every
+        String pre-Java 9, every framework uses byte[]).
+
+        Dominator tree answers a different question: for each
+        object X, "if X went away, how much memory would be
+        freed." That is the retained size. The root of the tree
+        is the JVM; the immediate children are the largest
+        single retainers in the heap. Walking down the tree you
+        find the dominant data structure - usually a Map, List,
+        or cache - that owns the majority of the leak.
+
+        Workflow in MAT:
+
+        1. Open hprof. Run Leak Suspects Report first - MAT
+           does the dominator analysis and writes a narrative
+           ("Problem Suspect 1: instance of MyClass occupies 8GB").
+        2. Open the Dominator Tree view. Sort by retained
+           heap.
+        3. Top entry is your suspect. Right-click - Path to GC
+           Roots, excluding weak/soft refs. This shows WHY it
+           is alive.
+        4. Cross-check with OQL queries if you suspect a known
+           class is leaking - SELECT * FROM com.acme.MyCache.
+        5. Open the dominated set of the suspect - what is it
+           holding.
+
+        The histogram is for verifying numerically; the
+        dominator tree is for understanding structurally.
+      deep: |
+        The dominator concept comes from compiler theory - in a
+        graph, X dominates Y if every path from the root to Y
+        goes through X. Applied to a heap, X dominates Y means
+        Y's only path to a GC root is via X - so if X dies, Y
+        dies. Retained heap = sum of dominated objects.
+
+        Pitfall - very large heaps (>16GB hprof) can exceed
+        MAT's default heap. Run MAT with -vmargs -Xmx16g or
+        equivalent. The dominator computation is O(n) with
+        large constant factors.
+
+        Leak Suspects Report is the right starting point for
+        most engineers - it does the analysis for you. The
+        manual dominator-tree walk is for when the report
+        misses the real cause (e.g., many small suspects
+        rolled into a "rest" bucket).
+      common_mistakes: |
+        Junior - opens histogram, sees byte[] huge, declares
+        "byte[] leak" without going further. Or opens
+        dominator tree but sorts by shallow size, missing the
+        whole point.
+
+        Senior - starts with Leak Suspects Report, drills into
+        dominator tree, traces path to GC roots, identifies the
+        owning class and the lifecycle that should have
+        released it.
+      real_world_examples: |
+        MAT is the de-facto standard for hprof analysis at
+        Oracle, AWS, LinkedIn, and most JVM-heavy shops. The
+        Oracle troubleshooting guide explicitly lists MAT as
+        the heap-dump analysis tool.
+      tradeoffs: |
+        MAT is desktop-only and slow for huge dumps. Cloud
+        alternatives (JXRay, HeapHero) accept uploads and
+        return reports. Both miss the interactive drill-down
+        that MAT gives you.
+      related_concepts: [dominator-tree, retained-heap, shallow-heap, mat, leak-suspects, gc-roots]
+    follow_ups:
+      - "What is the difference between retained and shallow size?"
+      - "How would you use OQL to find all instances of a known leak class?"
+      - "How do you analyze an hprof larger than your laptop's RAM?"
+
+  - slug: classloader-leak-on-hot-reload
+    title: "Your app server's Metaspace fills up after several hot redeploys, eventually OOMing. Why?"
+    difficulty: hard
+    frequency: medium
+    tags: [incident, classloader-leak, metaspace, hot-reload, tomcat]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Classloader
+    source_section: "User-defined Class Loaders / JAR Hell Problem"
+    body: |
+      Your Tomcat redeploys the WAR every few hours during
+      development. After 10 redeploys you OOM with "Metaspace."
+      No redeploy means no OOM. Walk through the classloader-leak
+      mechanism.
+    answer:
+      hint: Each redeploy creates a new classloader. If the old one is referenced by anything, all its classes stay in Metaspace.
+      brief: |
+        Per the Wikipedia classloader article, hot redeploy works
+        by creating a new classloader for the new WAR and
+        abandoning the old one. The old classloader (and every
+        class it defined) should be GC-eligible. If ANY GC root
+        still holds even one reference to the old classloader,
+        ALL its classes and their static fields stay in
+        Metaspace forever. Multiply across redeploys and
+        Metaspace grows linearly.
+
+        Common offenders (each "leaks" the entire previous
+        classloader):
+
+        1. A ThreadLocal whose value class was loaded by the
+           webapp classloader - the value reference holds the
+           classloader. Tomcat thread-pool threads outlive the
+           webapp, so the ThreadLocal does too.
+        2. A logger or static cache in a shared library that
+           the webapp registered into - JDBC DriverManager is
+           the textbook case (DriverManager.registerDriver
+           keeps your driver class forever).
+        3. A custom thread started by the webapp that did not
+           stop on shutdown - its Runnable references webapp
+           classes.
+        4. JNDI bindings, JMX MBeans, or static maps in
+           bootstrap-loaded libraries that key on webapp
+           objects.
+        5. Animal sniffer / inheritable ThreadLocal patterns.
+
+        Debug path:
+
+        1. After several redeploys, jcmd VM.classloader_stats.
+           Look for many WebappClassLoader entries.
+        2. Take a heap dump. In MAT - Histogram - filter for
+           "WebappClassLoader" or your custom classloader.
+        3. For each old instance, Path to GC Roots (exclude
+           weak/soft). The non-weak path tells you the leak.
+        4. Patch the offender - explicit deregister on shutdown
+           (Tomcat fires a ServletContextListener#contextDestroyed
+           hook for exactly this).
+      deep: |
+        The Wikipedia "JAR hell" entry frames the broader
+        problem - "complex interactions between multiple nested
+        class loaders that developers may not fully understand."
+        Hot reload is one of the most fragile uses.
+
+        Tomcat ships a JreMemoryLeakPreventionListener and
+        WebappClassLoader has explicit "leak detection" code
+        that catches the most common offenders (JDBC, JAXP,
+        XStream cache). The fact that those exist tells you how
+        common this incident is.
+
+        Metaspace tuning note - per the Oracle troubleshooting
+        guide, MaxMetaspaceSize is unset by default (unlimited).
+        Setting an explicit cap makes the leak crash earlier
+        and louder rather than slowly consuming all native
+        memory.
+      common_mistakes: |
+        Junior - "increase MaxMetaspaceSize." Postpones the OOM,
+        does not fix the leak.
+
+        Senior - heap dump, classloader-stats, Path to GC
+        Roots, identify the rooted reference, register a proper
+        shutdown hook.
+      real_world_examples: |
+        The Tomcat documentation has an entire page on
+        classloader leaks - and named the prevention listener
+        because the failure mode is so frequent. The classic
+        JDBC DriverManager leak is fixed in modern JDBC drivers
+        (auto-deregister on context destroy) but appears in
+        legacy code constantly.
+      tradeoffs: |
+        Avoiding hot reload entirely in production is the safest
+        choice; many teams treat redeploy = restart. Hot reload
+        is mostly a dev-time convenience.
+      related_concepts: [classloader-leak, metaspace, hot-reload, tomcat, threadlocal, driver-manager]
+    follow_ups:
+      - "Why does a ThreadLocal value reference the webapp classloader?"
+      - "What does Tomcat's JreMemoryLeakPreventionListener actually do?"
+      - "How would you reproduce a classloader leak in a unit test?"
+
+  - slug: metaspace-oom-from-dynamic-class-generation
+    title: "Metaspace grows without bound on a production JVM that never redeploys. Where is the leak?"
+    difficulty: hard
+    frequency: medium
+    tags: [incident, metaspace, dynamic-proxies, bytecode-generation]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/en/java/javase/21/troubleshoot/troubleshoot-memory-leaks.html
+    source_section: "The java.lang.OutOfMemoryError Error - Metaspace"
+    body: |
+      Your service has run for 6 days. Heap is healthy. But
+      Metaspace has climbed from 80MB to 1.8GB and is still
+      growing. No redeploys, no hot reload. What is generating
+      class metadata?
+    answer:
+      hint: "Something is generating new classes at runtime. Common: proxies, scripting, JSON binding, ASM."
+      brief: |
+        Per the Oracle docs, Metaspace OOM ("Class metadata
+        exhausted, configure with -XX:MaxMetaspaceSize") means
+        the class-metadata region is full. With no redeploy the
+        only way it grows is runtime class generation.
+
+        Suspects:
+
+        1. Dynamic proxies - java.lang.reflect.Proxy.newProxyInstance
+           creates a class per interface combination. If the
+           interface set varies per call, you generate forever.
+        2. CGLIB / ByteBuddy / ASM-based libraries - Hibernate
+           proxies, Spring AOP, JSON binding caches. Misuse
+           generates a new class per object type at runtime.
+        3. JavaScript / Groovy / JRuby on the JVM - scripting
+           engines that compile each script to a class. Each
+           script eval = at least one new class.
+        4. Lambda metafactory abuse - extremely rare; lambdas
+           usually reuse the same generated class.
+        5. JAXB / Jackson serializer caches keyed on dynamic
+           classes - rebuilds the binding class each call.
+
+        Debug path:
+
+        1. jcmd <pid> VM.classloader_stats - look for
+           classloaders with thousands of loaded classes.
+           Common names - DelegatingClassLoader (reflection),
+           ScriptEngineLoader (scripting), ByteBuddyAgent.
+        2. jcmd <pid> GC.class_histogram - look for class names
+           with hashes or numeric suffixes (e.g.,
+           $Proxy12345, Generated_1234). The numeric tail
+           often correlates with generation count.
+        3. Heap dump and look at j.l.Class instances - the
+           dominators will be the generating classloader.
+        4. Fix - cache the proxy / generated class. Hibernate
+           and Spring already cache; if you are using the
+           library wrong (per-request creation) cache yourself.
+        5. Set -XX:MaxMetaspaceSize explicitly so the next
+           occurrence crashes early with a clear message
+           rather than silently growing.
+      deep: |
+        Why no Metaspace cap by default - the Oracle docs note
+        Metaspace is "configure with -XX:MaxMetaspaceSize." If
+        you don't set it, it grows to native-memory limits. In
+        a container with a memory limit, the cgroup OOM killer
+        eventually shoots the JVM and you get no useful error -
+        just "killed." Setting a cap makes the failure
+        OutOfMemoryError: Metaspace which writes to your log.
+
+        Compressed class space is a related but separate region
+        (64-bit JVMs with CompressedClassPointers on) - its OOM
+        message is distinct: "Compressed class space."
+      common_mistakes: |
+        Junior - "bump MaxMetaspaceSize" - same anti-pattern as
+        bumping the heap on a leak. Hides the cause.
+
+        Senior - finds the generating classloader, identifies
+        the misuse, caches at the right layer.
+      real_world_examples: |
+        Spring proxying without caching has been a recurring
+        Stack Overflow question for years. Groovy/Nashorn
+        scripting engines without script caching are the
+        textbook scripting case.
+      tradeoffs: |
+        Caching every generated proxy can hold memory you do
+        not need. Per-request generation can grow unbounded.
+        Bounded LRU is usually the right shape.
+      related_concepts: [metaspace, dynamic-proxies, asm, cglib, classloader-stats]
+    follow_ups:
+      - "How do you tell a Metaspace leak from a heap leak by the OOM message alone?"
+      - "Why does scripting on the JVM tend to leak Metaspace?"
+      - "What does VM.classloader_stats output look like for a healthy JVM?"
+
+  - slug: nio-direct-buffer-leak-cleaner-not-firing
+    title: "RSS is 4GB but heap is only 1GB. Direct memory is the suspect. How do you confirm and fix?"
+    difficulty: hard
+    frequency: medium
+    tags: [incident, direct-memory, nio, cleaner, off-heap]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/en/java/javase/21/troubleshoot/troubleshoot-memory-leaks.html
+    source_section: "Diagnosing Native Memory Leaks - Native Memory Tracking"
+    body: |
+      The container monitor shows the JVM at 4GB RSS but the
+      heap is 1GB. The Linux OOM killer is about to fire. Your
+      service uses Netty for I/O. What is consuming the
+      missing 3GB and how do you find it?
+    answer:
+      hint: Direct ByteBuffers and Netty pooled buffers live OFF heap; heap-dump tools miss them.
+      brief: |
+        Direct memory (java.nio.ByteBuffer.allocateDirect, Netty
+        PooledByteBufAllocator) is allocated outside the Java
+        heap via Unsafe.allocateMemory. It is freed by a Cleaner
+        when the wrapping Java object is GCd. If the wrapping
+        objects are long-lived (or in a leak), direct memory
+        accumulates and heap dumps will not show it.
+
+        Debug path:
+
+        1. Enable NMT before the next run: -XX:NativeMemoryTracking=summary.
+           Per the Oracle guide, jcmd <pid> VM.native_memory
+           summary gives a per-category breakdown - Java Heap,
+           Class, Thread, Code, GC, Compiler, Internal, Other,
+           Symbol. "Internal" includes direct buffers.
+        2. jcmd <pid> VM.native_memory baseline then a later
+           detail.diff to see WHAT is growing.
+        3. For Netty specifically - PooledByteBufAllocator
+           DEFAULT.metric() exposes the pool sizes. Log them
+           periodically.
+        4. Check if -XX:MaxDirectMemorySize is set. By default
+           it is approximately the max heap; can be exhausted
+           silently.
+        5. Heap dump - DirectByteBuffer Java wrappers are
+           still in heap. Count them and check what holds
+           them via Path to GC Roots. If a Map is caching
+           ByteBuffer values, that is the leak.
+        6. Mitigation - explicitly call buffer.release() in
+           Netty handlers (the reference-counting contract);
+           use a try-with-resources / finally pattern.
+      deep: |
+        Per the Wikipedia memory-leak article, modern GCd
+        languages still leak - "unreleased resources in system
+        calls or device drivers" is the classification that
+        covers direct memory. The Cleaner mechanism is on top
+        of PhantomReferences; it only fires when the JVM
+        decides to do a reference-processing pass during GC.
+        If old-gen GC is rare (large heap, low allocation), the
+        Cleaner is starved and direct memory piles up even
+        when nothing is "leaked" in the strict sense.
+
+        Netty's reference-counting model exists precisely
+        because relying on GC for off-heap cleanup is too
+        slow. Buffers MUST be released explicitly; missing a
+        release leaks until GC eventually catches up - or
+        forever, if the wrapper is in a long-lived collection.
+
+        Container interaction - cgroup memory limit counts ALL
+        memory, not just heap. A JVM with 1GB heap can hit a
+        4GB container limit via direct memory + Metaspace +
+        thread stacks + code cache. The JVM dies via SIGKILL
+        with no diagnostic. NMT must be enabled BEFORE the
+        crash.
+      common_mistakes: |
+        Junior - "my heap is fine, must be a container bug" -
+        misses that RSS is the relevant number for the OOM
+        killer, not heap.
+
+        Senior - enables NMT proactively, knows about direct
+        memory cap, audits Netty release patterns.
+      real_world_examples: |
+        Netty's documentation has extensive "resource leak
+        detection" sections - the existence of LEVEL_PARANOID
+        detection is a tell that direct-buffer leaks are
+        endemic.
+      tradeoffs: |
+        NMT has 5-10% overhead per Oracle's guide; some teams
+        leave it off in production. The trade is faster baseline
+        vs ability to diagnose this incident class.
+      related_concepts: [direct-memory, nmt, netty-pool, cleaner, rss, container-oom]
+    follow_ups:
+      - "Why does the Linux OOM killer ignore heap and look at RSS?"
+      - "How does Netty's reference counting work and what is LEAK_DETECTION?"
+      - "What does VM.native_memory detail.diff output show?"
+
+  - slug: threadlocal-accumulator-leak
+    title: "Your service uses a ThreadLocal cache. Heap grows steadily and never frees. What's happening?"
+    difficulty: medium
+    frequency: medium
+    tags: [incident, threadlocal, leak, executor]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/en/java/javase/21/troubleshoot/troubleshoot-memory-leaks.html
+    source_section: "Detecting a Memory Leak"
+    body: |
+      A team added a ThreadLocal Map<String, Object> for
+      per-request caching. Heap grows steadily. They claim the
+      ThreadLocal is short-lived. Why is it leaking?
+    answer:
+      hint: Thread-pool threads are long-lived. ThreadLocal values live as long as the thread.
+      brief: |
+        A ThreadLocal value is held by the THREAD, not the
+        request. In a thread pool the thread is recycled across
+        millions of requests. If a ThreadLocal is set but never
+        cleared, the value accumulates over the life of the
+        thread - which is the life of the JVM.
+
+        Failure modes:
+
+        1. ThreadLocal.set(value) without a finally
+           ThreadLocal.remove(). The value pins until the
+           thread dies.
+        2. ThreadLocal holding a Map that accumulates entries
+           (the per-thread "cache" pattern). Every request adds;
+           nothing removes. The map grows forever, multiplied
+           by the pool size.
+        3. InheritableThreadLocal copied to child threads
+           (executor task threads) - now leaks across the
+           pool.
+
+        Debug path:
+
+        1. Heap dump. In MAT - GC root analysis. ThreadLocal
+           leaks appear as "ThreadLocalMap" entries kept alive
+           by a Thread GC root.
+        2. Per Oracle's guide, watch live-set growth over time
+           with jstat -gc; ThreadLocal leaks follow the
+           classic linear-growth-after-full-GC pattern.
+        3. Fix - try { ThreadLocal.set(...); /* use */ }
+           finally { ThreadLocal.remove(); }. Or move the
+           caching to a request-scoped object instead of a
+           ThreadLocal.
+        4. Add a custom Thread wrapper that calls
+           ThreadLocal.remove on task completion if you must
+           keep the API.
+      deep: |
+        ThreadLocal's value reference is a strong reference;
+        the KEY (ThreadLocal instance) is a weak reference
+        inside ThreadLocalMap. This is asymmetric: if the
+        ThreadLocal itself becomes unreachable (e.g., in a
+        webapp that's redeployed), the key is GCd but the
+        value stays referenced until the ThreadLocalMap entry
+        is overwritten or removed. This is why ThreadLocal
+        is part of classloader leaks too (cross-link to
+        classloader-leak-on-hot-reload).
+
+        Senior framing - ThreadLocal is for per-thread STATE
+        that the thread initializes once (e.g., a per-thread
+        SimpleDateFormat), not for per-request scope.
+        Per-request scope belongs to the request object.
+      common_mistakes: |
+        Junior - "the ThreadLocal will be cleaned up when the
+        request ends" - false; nothing automatic happens at
+        request end in a pool.
+
+        Senior - knows the value lives with the thread, uses
+        try/finally, considers whether ThreadLocal is even the
+        right tool.
+      real_world_examples: |
+        Logback's MDC (mapped diagnostic context) is a
+        ThreadLocal Map and the framework itself warns about
+        cleanup. Older Spring code used ThreadLocal for security
+        context and required explicit clearing.
+      tradeoffs: |
+        ThreadLocal saves a parameter-passing burden; the cost
+        is lifecycle responsibility. Modern alternatives -
+        explicit context objects, ScopedValue (JEP 446) which
+        is structurally bounded.
+      related_concepts: [threadlocal, executor, leak, mdc, scoped-values]
+    follow_ups:
+      - "Why is ThreadLocal's key a WeakReference but the value strong?"
+      - "What is ScopedValue (JEP 446) and how does it avoid this leak?"
+      - "How would you detect a ThreadLocal leak from a heap dump?"
+
+  - slug: jit-code-cache-exhaustion
+    title: "Your service stops getting faster over time and CPU climbs. JIT code cache is full. Diagnose."
+    difficulty: hard
+    frequency: low
+    tags: [incident, jit, code-cache, deoptimization, performance]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Java_performance
+    source_section: "Adaptive Optimizing / Just-in-time Compiling"
+    body: |
+      Throughput is fine after JVM startup. After 4 days
+      throughput drops 20% and CPU climbs. The log line
+      "CodeCache is full. Compiler has been disabled" appears.
+      What happened and how do you fix it?
+    answer:
+      hint: HotSpot stores JIT-compiled native code in a fixed-size cache. When full, JIT stops and methods run interpreted.
+      brief: |
+        Per the Wikipedia Java performance article, HotSpot
+        compiles hot methods to native code and stores them in
+        a fixed-size CodeCache. When the cache fills, the
+        compiler shuts off and previously-compiled methods may
+        be flushed - new hot methods run interpreted,
+        throughput collapses.
+
+        Why it fills over time:
+
+        1. Tiered compilation generates both C1 and C2 code
+           for the same method - twice the space.
+        2. Deoptimization rebuilds compiled code repeatedly
+           (frequent class loading, polymorphic call sites that
+           change shape over time).
+        3. Default cache size on Java 8+ is 240MB - enough for
+           most apps. Big apps (Hibernate + Spring + many
+           dependencies) genuinely use most of it.
+        4. Long-running JVMs that load classes dynamically -
+           OSGi, scripting, etc.
+
+        Debug path:
+
+        1. Confirm via log - "CodeCache is full" or via jcmd
+           <pid> Compiler.codecache_sweeper_statistics.
+        2. Add -XX:+PrintCodeCache to startup to log cache
+           pressure.
+        3. jcmd <pid> Compiler.directives_print - check for
+           weird compilation directives.
+        4. Mitigation - bump -XX:ReservedCodeCacheSize (e.g.,
+           512m). Enable -XX:+UseCodeCacheFlushing (default in
+           modern JVMs).
+        5. If deopt-driven, check for megamorphic call sites
+           (PrintInlining), polymorphic dispatch on a long
+           type hierarchy. Refactor to monomorphic where
+           possible.
+      deep: |
+        The Wikipedia Java performance entry frames adaptive
+        optimization as a feature: "HotSpot can deoptimize
+        previously compiled code, enabling aggressive (and
+        potentially unsafe) optimizations." The cost is that
+        every deopt-and-recompile cycle churns CodeCache.
+
+        Code cache exhaustion is rarely the FIRST OOM symptom;
+        it usually shows as throughput decay over days. Without
+        the log line you would not suspect it. The fix is
+        usually just bumping the size and monitoring.
+
+        Senior signal - knows that long-lived JVMs need code
+        cache monitoring just like heap monitoring, and
+        knows the cache is independent of heap.
+      common_mistakes: |
+        Junior - assumes throughput drop must be GC or downstream.
+        Misses the log line.
+
+        Senior - alerts on CodeCache usage, knows the symptom
+        signature, distinguishes from GC-driven decay.
+      real_world_examples: |
+        Cassandra's startup guide explicitly recommends bumping
+        ReservedCodeCacheSize. Long-running Tomcat or Jetty
+        instances hit this after multiple redeploys.
+      tradeoffs: |
+        Bigger code cache = more memory used. The cost is small
+        compared to heap; usually a free win to bump it for
+        large apps.
+      related_concepts: [code-cache, jit, deoptimization, tiered-compilation, hotspot]
+    follow_ups:
+      - "How does tiered compilation interact with code cache pressure?"
+      - "What is a megamorphic call site and why does it churn the cache?"
+      - "How would you monitor CodeCache usage in production?"
+
+  - slug: off-heap-cache-fragmentation
+    title: "Your off-heap cache (Chronicle, Caffeine off-heap) reports 4GB used but the box has 12GB allocated to it. Why?"
+    difficulty: hard
+    frequency: low
+    tags: [incident, off-heap, fragmentation, cache, native-memory]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Memory_leak
+    source_section: "Effects / Thrashing"
+    body: |
+      You configured an off-heap cache with a 12GB region.
+      Cache reports 4GB of live entries. RSS still shows 12GB
+      committed and growing. Performance has degraded.
+    answer:
+      hint: Off-heap allocators fragment. Live size != committed size.
+      brief: |
+        Off-heap caches use a slab or arena allocator on top of
+        Unsafe / malloc. Without compaction, freed entries
+        leave holes. New allocations cannot fit into small
+        holes and grab fresh pages. Committed memory grows;
+        live size stays flat. This is fragmentation, not a leak.
+
+        Symptoms specific to fragmentation:
+
+        1. RSS climbs faster than the cache's "used" counter.
+        2. Allocation latency increases (longer search for a
+           fit).
+        3. Some allocators return false on put when no
+           contiguous block is available, even with apparent
+           free space.
+        4. Restart frees all memory cleanly - the box is fine
+           after restart and slowly degrades again.
+
+        Debug path:
+
+        1. Compare allocator's reported free vs largest
+           contiguous free block. If largest contiguous is
+           much smaller than total free, fragmentation.
+        2. Track allocation/free histograms - many small,
+           variable-sized allocations are worst.
+        3. Mitigation options - switch to fixed-size slab
+           allocator if entry sizes allow; periodic restart
+           rotation; if the cache supports compaction, schedule
+           it during low-traffic windows.
+
+        Note this is analogous to the Wikipedia thrashing
+        article's description - working set fits in the
+        allocator's reserved region in theory, but
+        fragmentation prevents efficient use, just as page
+        faults prevent efficient use of physical RAM.
+      deep: |
+        Java heap has the compacting collector and does not
+        suffer external fragmentation. Off-heap regions usually
+        do not - they are managed by allocator libraries with
+        their own trade-offs. Chronicle uses memory-mapped
+        regions; Caffeine's heap-only mode does not fragment;
+        Ehcache off-heap uses an arena allocator with its own
+        characteristics.
+
+        Pre-allocating fixed-size slabs for known entry-size
+        distributions sidesteps fragmentation entirely. The
+        cost is wasted space when the actual distribution
+        differs from expected.
+
+        Senior framing - off-heap is not free. You trade GC
+        pressure for allocator management. Whether that's a
+        win depends on access patterns.
+      common_mistakes: |
+        Junior - "the cache must be leaking" - filed as a bug
+        against the cache library. Library is fine; allocator
+        is fragmenting.
+
+        Senior - measures live vs reserved separately, knows
+        compaction strategies for the chosen allocator.
+      real_world_examples: |
+        Memcached's slab allocator and Redis's jemalloc-tuning
+        documentation both discuss fragmentation explicitly. In
+        the JVM world, Chronicle Software has published blog
+        posts on managing their off-heap behavior over long
+        periods.
+      tradeoffs: |
+        Compacting off-heap requires stopping access during
+        compaction (or a careful concurrent compactor) - both
+        are expensive. Restart rotation is simpler and often
+        chosen.
+      related_concepts: [off-heap, fragmentation, slab-allocator, jemalloc, chronicle]
+    follow_ups:
+      - "Why does the JVM heap not fragment in the same way?"
+      - "When is restart rotation preferable to fixing fragmentation?"
+      - "How does jemalloc differ from glibc malloc on this dimension?"
+
+  - slug: working-set-growth-not-a-leak
+    title: "Heap usage rises with traffic and never returns to baseline. Is this a leak?"
+    difficulty: medium
+    frequency: medium
+    tags: [incident, working-set, capacity, false-positive]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/en/java/javase/21/troubleshoot/troubleshoot-memory-leaks.html
+    source_section: "Detecting a Memory Leak"
+    body: |
+      Heap-used metric grows over the day and plateaus near the
+      max. Overnight it drops back. No OOM. Engineers are
+      arguing whether it is a leak. Adjudicate.
+    answer:
+      hint: A leak does not drop overnight. Working-set growth does.
+      brief: |
+        Per the Oracle troubleshooting guide, a memory leak is
+        defined by the LIVE SET (heap used immediately after a
+        full GC) growing under stable load. A leak's live set
+        is monotonic - it cannot fall on its own.
+
+        If heap drops overnight, the additional usage was held
+        by short-lived references that legitimately released
+        when traffic eased. That is working-set growth, not
+        a leak.
+
+        Distinguish:
+
+        - Allocation rate up + collected on minor GC = healthy
+          increased throughput.
+        - Promoted to old-gen, retained while traffic is high,
+          released on full GC after traffic dies = legitimate
+          per-request cache, session state, or in-flight
+          buffers.
+        - Promoted to old-gen, retained even after traffic
+          ends, never released = leak.
+
+        Diagnostic procedure:
+
+        1. Trigger a full GC manually (jcmd <pid> GC.run) at
+           the high point. Did the live set come down? If yes,
+           not a leak. If no, leak.
+        2. Plot post-GC heap (live set) over days, NOT raw
+           heap-used. Leak trend is monotonic; working-set is
+           seasonal.
+        3. If the live set legitimately exceeds heap during
+           peak, you have a CAPACITY problem (need bigger heap)
+           not a leak.
+      deep: |
+        The framing matters because "leak" is overloaded. The
+        Wikipedia memory-leak article defines it as memory
+        "which is no longer needed is not released" - the
+        operative phrase is "no longer needed." A cache holding
+        50,000 entries because traffic is 50,000 RPS is
+        currently NEEDED. It just looks like a leak on a
+        usage graph.
+
+        Senior framing - alert on live-set after GC, not raw
+        heap-used. The latter graph is dominated by young-gen
+        churn and is essentially noise for leak detection.
+      common_mistakes: |
+        Junior - sees rising heap, files a leak ticket, asks
+        engineering to find the leak. Wastes a week. There is
+        no leak.
+
+        Senior - distinguishes raw heap from post-GC live set,
+        induces a full GC to confirm, capacity-plans if
+        legitimate.
+      real_world_examples: |
+        Plumbr's (now Splunk APM) blog historically had several
+        posts on the "looks like a leak, is actually working
+        set" pattern. The Oracle troubleshooting guide leads
+        the "Detecting a Memory Leak" section with the
+        live-set definition for this reason.
+      tradeoffs: |
+        Running a manual full GC to test the hypothesis itself
+        causes a pause. Acceptable in development; needs care
+        in production.
+      related_concepts: [working-set, live-set, full-gc, capacity-planning, leak-detection]
+    follow_ups:
+      - "How would you write an alert that fires on leaks but not on working-set growth?"
+      - "Why is heap-used a noisy metric for leak detection?"
+      - "When does a real cache become indistinguishable from a leak?"

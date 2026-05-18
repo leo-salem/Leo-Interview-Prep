@@ -1,0 +1,513 @@
+section: compilers
+topic:
+  slug: optimization
+  name: Compiler Optimization
+  description: Machine-independent and machine-dependent optimizations - DCE, folding, inlining, loop transforms, register allocation.
+  sort_order: 60
+
+resources:
+  - title: "Wikipedia: Optimizing compiler"
+    url: https://en.wikipedia.org/wiki/Optimizing_compiler
+    description: Overview of optimization categories, scope (local/global/inter-procedural), and machine-independent vs machine-dependent passes.
+  - title: "Wikipedia: Dead-code elimination"
+    url: https://en.wikipedia.org/wiki/Dead-code_elimination
+    description: Removing unreachable code and dead stores, SSA-based detection.
+  - title: "Wikipedia: Constant folding"
+    url: https://en.wikipedia.org/wiki/Constant_folding
+    description: Evaluating constant expressions at compile time and propagating known constants.
+  - title: "Wikipedia: Inline expansion"
+    url: https://en.wikipedia.org/wiki/Inline_expansion
+    description: Replacing call sites with the callee body - benefits, code-bloat tradeoffs, knapsack-style heuristics.
+  - title: "Wikipedia: Loop optimization"
+    url: https://en.wikipedia.org/wiki/Loop_optimization
+    description: LICM, loop unrolling, loop fusion, strength reduction and the polyhedral framework.
+  - title: "Wikipedia: Register allocation"
+    url: https://en.wikipedia.org/wiki/Register_allocation
+    description: Graph coloring, linear scan, spilling, live ranges.
+
+questions:
+  - slug: what-is-an-optimizing-compiler
+    title: What does it mean for a compiler to be an "optimizing" compiler, and how are optimizations categorized?
+    difficulty: easy
+    frequency: high
+    tags: [optimization, overview, classification]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Optimizing_compiler
+    source_section: "Categorization"
+    body: |
+      A junior on your team asks why GCC has "so many flags" and what the
+      compiler is actually doing under -O2. Explain what an optimizing
+      compiler is and the main axes used to categorize the passes it runs.
+    answer:
+      hint: Think about scope (where the pass looks) and target dependence (whether the pass cares about the CPU).
+      brief: |
+        An optimizing compiler is one that transforms the intermediate
+        representation of a program to reduce execution time, memory use,
+        power, or code size while preserving observable behavior. The
+        transformations are organized as a pipeline of passes.
+
+        Wikipedia's "Categorization" section lists the main axes. By
+        scope: local (within a basic block), global (within a function),
+        inter-procedural (across functions), and link-time (across
+        translation units). By dependence: language-independent vs
+        language-dependent, and machine-independent vs machine-dependent.
+        Peephole optimization is called out as a separate small-window
+        category that rewrites short instruction sequences.
+      deep: |
+        The article emphasizes that "many of the most effective
+        optimizations are those that best exploit special features of the
+        target platform" - so the machine-dependent passes (instruction
+        selection patterns, scheduling for a specific pipeline, vector
+        width choices) often dominate raw speed, while machine-independent
+        passes (DCE, constant folding, LICM) provide the steady gains
+        that survive across targets.
+      common_mistakes: |
+        - Confusing "optimization" with "always faster." An optimization
+          preserves semantics; it doesn't promise universal speedup.
+        - Forgetting that link-time optimization exists, and treating
+          each .o file as the final unit.
+      related_concepts: [intermediate-representation, ssa, link-time-optimization]
+    follow_ups:
+      - Why is peephole optimization typically a final pass?
+      - What's the difference between local and global optimization scope?
+
+  - slug: o2-vs-o3-difference
+    title: Why does -O3 sometimes produce slower or larger code than -O2?
+    difficulty: medium
+    frequency: high
+    tags: [optimization-levels, gcc, clang, code-size]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Optimizing_compiler
+    source_section: "Practical Considerations / Categorization"
+    body: |
+      A teammate flipped a release build from -O2 to -O3 expecting a
+      universal speedup. Some hot paths got faster, but binary size grew
+      and a couple of microbenchmarks regressed. Explain why this happens
+      from what the optimizing-compiler article tells us.
+    answer:
+      hint: -O3 enables more aggressive transforms that trade code size and cache footprint for fewer instructions executed.
+      brief: |
+        The Wikipedia article notes that compiler flags like -O2 affect
+        "a variety of optimization choices" and that optimization
+        decisions involve practical tradeoffs. -O3 turns on additional
+        passes such as more aggressive inlining and loop unrolling that
+        increase code size. Larger code can push hot loops out of the L1
+        instruction cache, so the per-instruction savings are eaten by
+        I-cache misses.
+
+        The result is workload-dependent: tight kernels with small
+        working sets benefit, while large code bases with many cold paths
+        often see no improvement or a regression. -O2 is the sweet spot
+        most distributions ship because its passes are usually win-win;
+        -O3 needs measurement.
+      tradeoffs: |
+        Fewer dynamic instructions vs larger code footprint. The compiler
+        cannot model your CPU's exact cache behavior, so the heuristics
+        are best-effort.
+      common_mistakes: |
+        - Treating -O3 as "free speed." Always benchmark.
+        - Assuming -O3 implies -Ofast (it does not; -Ofast also relaxes
+          IEEE 754 conformance).
+      related_concepts: [inline-expansion, loop-unrolling, instruction-cache]
+    follow_ups:
+      - What does -Os optimize for, and when would you use it?
+      - How does profile-guided optimization (PGO) interact with -O levels?
+
+  - slug: dead-code-elimination
+    title: How does a compiler decide that a piece of code is dead and safe to remove?
+    difficulty: medium
+    frequency: high
+    tags: [dce, ssa, data-flow]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Dead-code_elimination
+    source_section: "Examples / Detection"
+    body: |
+      During a code review you see a local variable assigned but never
+      read, and an early return that makes the next block unreachable.
+      Walk through how an optimizing compiler proves these are dead and
+      removes them.
+    answer:
+      hint: Two flavors - unreachable code from control flow, and dead stores from data flow.
+      brief: |
+        The Wikipedia DCE article splits dead code into two categories.
+        Unreachable code is detected via control-flow analysis - any
+        basic block that no path from entry can reach (for example,
+        statements after an unconditional return) is removed. Dead stores
+        are values written but never subsequently read; they are found by
+        data-flow analysis, traditionally backward live-variable analysis.
+
+        Modern compilers use SSA form to make this efficient. The article
+        cites the original Cytron et al SSA paper, which gives an
+        algorithm that turns "is this assignment ever used?" into a quick
+        graph lookup over the def-use chains SSA provides directly.
+      deep: |
+        DCE often unlocks more optimization. Removing a dead store can
+        make the value's defining expression itself dead, which can in
+        turn make a call dead if the call is pure. So DCE is usually run
+        in a loop with constant propagation and copy propagation until
+        nothing changes.
+
+        The article also notes DCE is a common alternative to
+        preprocessor directives - if you write if (DEBUG) and DEBUG is a
+        compile-time false constant, the optimizer folds and then DCE
+        strips the whole block.
+      common_mistakes: |
+        - Forgetting that a store can be "live" because of aliasing or
+          volatile semantics. The compiler must prove no other pointer
+          reaches the location.
+        - Assuming side-effecting calls can be removed. Only pure / no-op
+          calls are candidates.
+      related_concepts: [ssa, reachability, data-flow-analysis, constant-folding]
+    follow_ups:
+      - Why can't DCE remove a write to a volatile variable?
+      - How does SSA form make DCE faster than classical data-flow?
+
+  - slug: constant-folding-vs-propagation
+    title: What is the difference between constant folding and constant propagation?
+    difficulty: easy
+    frequency: high
+    tags: [constant-folding, constant-propagation]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Constant_folding
+    source_section: "Constant folding / Constant propagation"
+    body: |
+      An interviewer hands you the snippet int x = 14; int y = 7 - x / 2;
+      and asks what the optimizer does step by step. Distinguish folding
+      from propagation in your explanation.
+    answer:
+      hint: Folding evaluates a constant expression. Propagation substitutes a known constant into other expressions.
+      brief: |
+        Constant folding is "the process of recognizing and evaluating
+        constant expressions at compile time rather than computing them
+        at runtime." Given i = 320 * 200 * 32 the compiler evaluates it
+        once during compilation to 2,048,000.
+
+        Constant propagation substitutes a known constant value for a
+        variable wherever that variable is used. In int x = 14; int y =
+        7 - x / 2; propagation replaces x with 14 to give y = 7 - 14 / 2,
+        and then folding evaluates that to y = 0. The two passes feed
+        each other and are typically iterated until a fixpoint.
+      tradeoffs: |
+        Cross-compilation is tricky: if the host and target evaluate
+        floating-point arithmetic differently, folding on the host can
+        change program behavior. The article calls this out explicitly.
+      related_concepts: [dead-code-elimination, sccp, ssa]
+    follow_ups:
+      - What is sparse conditional constant propagation (SCCP)?
+      - Why is floating-point constant folding risky in cross-compilers?
+
+  - slug: common-subexpression-elimination
+    title: When does common subexpression elimination (CSE) actually help, and how does it relate to the other classical optimizations?
+    difficulty: medium
+    frequency: medium
+    tags: [cse, optimization, redundancy]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Optimizing_compiler
+    source_section: "Common Themes / Specific Techniques"
+    body: |
+      You see code that computes a[i] * b[j] twice in the same basic
+      block. Explain what CSE does, when it is safe, and where it sits
+      in the typical optimization pipeline described in the optimizing
+      compiler article.
+    answer:
+      hint: CSE replaces the second computation with a reference to the first when the operands have not changed.
+      brief: |
+        Common subexpression elimination is one of the "specific
+        techniques" listed in the optimizing-compiler article. It
+        identifies expressions that compute the same value more than once
+        within a scope and rewrites later occurrences to reuse the first
+        result via a temporary.
+
+        Safety requires that none of the operands change between the
+        first and second occurrence, and that the expression has no
+        side effects. CSE is typically done after constant propagation
+        (which exposes more equal expressions) and before register
+        allocation (so the new temporary can be assigned a register).
+      deep: |
+        Local CSE works within a basic block and is essentially
+        bookkeeping. Global CSE crosses block boundaries and needs
+        available-expressions data-flow analysis - the article lists
+        this among the "list of static code analyses" used by optimizers.
+      common_mistakes: |
+        - Eliminating across a call that could write to a global the
+          expression depends on - that violates safety.
+        - Adding a temporary that increases register pressure and forces
+          a spill, making things slower.
+      related_concepts: [available-expressions, value-numbering, gvn]
+    follow_ups:
+      - How does global value numbering (GVN) extend CSE?
+      - When would CSE be a pessimization?
+
+  - slug: loop-invariant-code-motion
+    title: What is loop-invariant code motion and what makes a computation eligible to be hoisted?
+    difficulty: medium
+    frequency: high
+    tags: [licm, loop-optimization, hoisting]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Loop_optimization
+    source_section: "Loop-Invariant Code Motion"
+    body: |
+      A loop in your inner kernel recomputes the same array address
+      expression every iteration. Explain what LICM does, why it is a
+      win, and the conditions a compiler must verify before hoisting.
+    answer:
+      hint: Hoist computations whose inputs do not change inside the loop to a pre-header.
+      brief: |
+        Loop-invariant code motion moves "a computation from inside the
+        loop to outside of it" when the result is the same on every
+        iteration. The hoisted code lives in a pre-header block executed
+        once before the loop body.
+
+        The article highlights array address calculation as a canonical
+        win: if base + offset is constant across iterations, computing
+        it once saves N-1 adds. To hoist safely, the compiler must prove
+        the expression has no side effects, its operands are not modified
+        inside the loop, and that the loop pre-header is executed at
+        least when the original loop body would have executed (so a
+        guarded version may be needed when the loop might not iterate).
+      tradeoffs: |
+        Hoisting a computation that the loop sometimes skips entirely can
+        actually waste work, which is why LICM either proves the loop
+        runs at least once or inserts a guard.
+      related_concepts: [loop-unrolling, induction-variable, ssa]
+    follow_ups:
+      - What is induction variable elimination?
+      - When does LICM need to insert a runtime guard?
+
+  - slug: loop-unrolling
+    title: What does loop unrolling buy you, and what does it cost?
+    difficulty: medium
+    frequency: high
+    tags: [loop-unrolling, ilp, code-size]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Loop_optimization
+    source_section: "Loop Unrolling"
+    body: |
+      You are reviewing a hot loop that the compiler has unrolled by 4.
+      Explain what unrolling is, why it helps modern CPUs, and the
+      reasons a compiler might choose not to unroll.
+    answer:
+      hint: Trade larger code for fewer branches and more instruction-level parallelism.
+      brief: |
+        Loop unrolling "duplicates the body of the loop multiple times,
+        in order to decrease the number of times the loop condition is
+        tested and the number of jumps." After unrolling by 4, the
+        compiler executes one branch per 4 iterations instead of one per
+        iteration, and the larger straight-line body exposes more
+        instruction-level parallelism for the CPU's out-of-order engine.
+
+        Costs are real: bigger code means worse I-cache utilization, and
+        partial unrolling needs a "tail" to handle the remainder when the
+        trip count is not a multiple of the unroll factor. The article
+        also notes the technique works best when the trip count is known
+        at compile time.
+      tradeoffs: |
+        Loop body size vs branch overhead. On embedded targets with tiny
+        I-caches, full unrolling can be disastrous; on a server CPU with
+        large caches it is often a clean win.
+      related_concepts: [loop-fusion, strength-reduction, vectorization]
+    follow_ups:
+      - What is the difference between full and partial unrolling?
+      - How does unrolling interact with auto-vectorization?
+
+  - slug: inline-expansion-tradeoffs
+    title: How does a compiler decide whether to inline a function call?
+    difficulty: medium
+    frequency: high
+    tags: [inlining, code-bloat, heuristics]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Inline_expansion
+    source_section: "Compiler Decision-Making"
+    body: |
+      You marked a function inline in C++ and the compiler still didn't
+      inline it. Explain the cost / benefit model an optimizer uses and
+      why the inline keyword is more a hint than a command.
+    answer:
+      hint: It is a budgeted decision modeled, the article says, after the Knapsack problem.
+      brief: |
+        Inlining replaces a call site with a copy of the callee body. The
+        benefit is real - no argument passing, no prologue / epilogue, no
+        return - and importantly it enables further optimization, because
+        constant propagation, DCE, and LICM can now see across the old
+        call boundary.
+
+        The cost is code size, which the article calls out as the central
+        risk: "excess inlining will hurt speed, due to inlined code
+        consuming too much of the instruction cache." Compilers model the
+        decision as a budgeted problem ("after the Knapsack problem"),
+        picking the highest-value candidates that fit in a per-function
+        size budget. The C++ inline keyword today mostly affects linkage
+        rules; the optimizer makes its own inlining decisions.
+      tradeoffs: |
+        Recursive functions cannot be fully inlined - the article notes
+        the need for termination constraints. JITs can do better than
+        AOT compilers here because they have runtime profile data to
+        identify hot call sites.
+      common_mistakes: |
+        - Marking everything inline and expecting speedup.
+        - Forgetting that very large callees pollute the I-cache when
+          inlined into a hot caller.
+      related_concepts: [dead-code-elimination, constant-folding, pgo, jit]
+    follow_ups:
+      - How does PGO change inlining heuristics?
+      - Why do JIT compilers inline more aggressively than AOT compilers?
+
+  - slug: tail-call-optimization
+    title: What is tail call optimization and when can a compiler apply it?
+    difficulty: medium
+    frequency: medium
+    tags: [tco, calling-convention, recursion]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Inline_expansion
+    source_section: "Specific Techniques"
+    body: |
+      A teammate writes a recursive function and worries about stack
+      overflow. They have heard of "tail call optimization" but are not
+      sure when it kicks in. Explain it in terms the optimizing-compiler
+      literature uses.
+    answer:
+      hint: Reuse the caller's stack frame for the tail call instead of pushing a new one.
+      brief: |
+        A tail call is a call that is the very last action of a function
+        - the caller has nothing left to do but return whatever the
+        callee returns. Tail call optimization (TCO) reuses the caller's
+        stack frame for the callee, converting what would have been a
+        call + return pair into an unconditional jump.
+
+        This turns tail-recursive functions into the equivalent of loops
+        with O(1) stack usage. The optimizing-compiler article groups TCO
+        among the inter-procedural / specific techniques that the back
+        end performs after standard lowering. Eligibility requires that
+        the caller make no further use of its frame, that calling
+        conventions allow the jump (parameters fit in the existing
+        argument area), and that debugging requirements do not insist on
+        a separate frame.
+      common_mistakes: |
+        - Assuming any recursive call is tail-recursive. f(n-1) + 1 is
+          not - the + 1 happens after the call returns.
+        - Expecting TCO in languages whose standard does not guarantee
+          it (C and Java do not; Scheme does).
+      related_concepts: [calling-convention, recursion, inlining]
+    follow_ups:
+      - Why does the JVM not perform TCO by default?
+      - How does TCO interact with stack traces and debugging?
+
+  - slug: register-allocation-graph-vs-linear
+    title: Compare graph-coloring register allocation with linear scan. When would you pick each?
+    difficulty: hard
+    frequency: high
+    tags: [register-allocation, graph-coloring, linear-scan, jit]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Register_allocation
+    source_section: "Graph Coloring / Linear Scan"
+    body: |
+      You are choosing the register allocator for a new compiler. The
+      AOT version wants the best code; the JIT version wants the
+      allocator to finish quickly. Walk through the two main algorithms
+      and the tradeoff.
+    answer:
+      hint: Code quality vs compilation speed.
+      brief: |
+        Graph coloring models allocation as a graph problem. Nodes are
+        variables (or live ranges); edges connect variables whose live
+        ranges overlap and therefore cannot share a register. Coloring
+        the graph with K colors gives a valid assignment to K registers.
+        The pipeline builds the interference graph from liveness
+        analysis, coalesces copy-related nodes, computes spill costs,
+        then simplifies and selects. The article notes the spill
+        decision is NP-complete and that, without live-range splitting,
+        spilled variables are spilled everywhere they appear.
+
+        Linear scan walks live ranges as sorted intervals and assigns
+        registers greedily without building the interference graph. It
+        is much faster - the article points out it is "ideal for JIT
+        compilers like Hotspot client compiler and V8" - but produces
+        worse code because the greedy choices miss reuse opportunities
+        that holes in live ranges would expose.
+      tradeoffs: |
+        Graph coloring: higher compile time, better code. Linear scan:
+        lower compile time, worse code. JIT compilers use linear scan
+        in baseline tiers and graph coloring (or more sophisticated
+        variants) in the optimizing tier.
+      common_mistakes: |
+        - Forgetting that spilling has a cost - "spill everywhere" can
+          dominate the runtime of an otherwise-tight function.
+        - Treating register count as the only constraint; register
+          classes (integer vs float vs vector) form separate subproblems.
+      related_concepts: [liveness-analysis, ssa, spilling, coalescing]
+    follow_ups:
+      - What is live-range splitting and why does it help graph coloring?
+      - How does SSA form simplify register allocation?
+
+  - slug: strength-reduction
+    title: What is strength reduction in an optimizing compiler?
+    difficulty: medium
+    frequency: medium
+    tags: [strength-reduction, loops, induction-variable]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Loop_optimization
+    source_section: "Strength Reduction"
+    body: |
+      You see a loop where i*4 is computed each iteration, and after the
+      optimizer runs the multiplication is gone - replaced with an add
+      that updates a running total. Explain the transformation.
+    answer:
+      hint: Replace an expensive operation with a cheaper one that produces the same sequence of values.
+      brief: |
+        Strength reduction rewrites an expensive operation as a cheaper
+        equivalent. The loop-optimization article lists it among the
+        classical loop transformations. The canonical case is replacing
+        a multiplication by an induction variable (i*4) with an addition
+        on a derived induction variable that is incremented by 4 each
+        iteration.
+
+        Outside loops the same idea applies to integer division by a
+        constant (replace with a multiply-and-shift) and to power-of-two
+        multiplications (replace with a shift). The win depends on the
+        target: on a modern CPU integer multiply is fast, so strength
+        reduction is most valuable when it eliminates the operation
+        entirely (as in the induction-variable case) rather than
+        replacing one cheap op with another.
+      related_concepts: [induction-variable, loop-invariant-code-motion, peephole]
+    follow_ups:
+      - How does strength reduction interact with induction variable elimination?
+      - Why is multiplication by a constant often left to the back end?
+
+  - slug: peephole-optimization
+    title: What is peephole optimization and why is it usually one of the last passes?
+    difficulty: easy
+    frequency: medium
+    tags: [peephole, code-generation, back-end]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Optimizing_compiler
+    source_section: "Categorization / Peephole optimization"
+    body: |
+      In a back end you find a small pattern-matching pass that rewrites
+      short instruction sequences - mov + add becomes lea, xor reg, reg
+      replaces mov 0. Explain what this kind of pass is called and where
+      it fits.
+    answer:
+      hint: Pattern-match a small sliding window of instructions and rewrite.
+      brief: |
+        Peephole optimization scans a small "window" (the peephole) over
+        the generated instruction stream and applies local rewrite rules:
+        substitute cheaper instructions, fold redundant moves, exploit
+        target-specific idioms like lea or xor-zero. The optimizing
+        compiler article lists it as its own category alongside local
+        and global scope.
+
+        It runs late - typically after instruction selection and
+        scheduling - because it works on the final target instructions
+        and is meant to clean up patterns that earlier passes left
+        behind. The Davidson-Fraser approach the instruction-selection
+        article describes combines macro expansion with peephole rewrite
+        and is still used in GCC.
+      common_mistakes: |
+        - Running peephole before scheduling and then re-creating the
+          patterns it cleaned up.
+        - Writing peephole rules that change observable behavior (for
+          example, flag side effects on x86).
+      related_concepts: [instruction-selection, code-generation, back-end]
+    follow_ups:
+      - Why does peephole optimization need to be target-specific?
+      - How does superoptimization differ from peephole optimization?

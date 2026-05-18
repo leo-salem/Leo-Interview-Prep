@@ -1,0 +1,379 @@
+section: software-engineer
+topic:
+  slug: net-osi-tcp-udp
+  name: Networks - OSI, TCP, UDP, Sockets
+  description: OSI layers, TCP handshake/teardown, sliding window, UDP, sockets, TCP vs UDP tradeoffs.
+  sort_order: 70
+
+resources:
+  - title: "OSI model - Wikipedia"
+    url: https://en.wikipedia.org/wiki/OSI_model
+    description: Seven-layer reference model and how it maps to TCP/IP.
+  - title: "TCP - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Transmission_Control_Protocol
+    description: Handshake, teardown, sliding window, retransmission, congestion control.
+  - title: "UDP - Wikipedia"
+    url: https://en.wikipedia.org/wiki/User_Datagram_Protocol
+    description: Connectionless datagram protocol header and use cases.
+  - title: "Network socket - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Network_socket
+    description: Stream vs datagram sockets, client/server flow.
+
+questions:
+  - slug: osi-seven-layers
+    title: List the seven OSI layers with one job each.
+    difficulty: easy
+    frequency: high
+    tags: [osi, layers, fundamentals]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/OSI_model
+    source_section: "Description of OSI layers"
+    body: |
+      An interviewer asks you to "go through the OSI layers from bottom to
+      top". Give one sentence and one protocol or device example per layer.
+    answer:
+      hint: Physical, Data Link, Network, Transport, Session, Presentation, Application.
+      brief: |
+        1. **Physical** — moves raw bits over the medium. Cables, fiber,
+           radio. Example: Ethernet PHY, Wi-Fi radio.
+        2. **Data Link** — frames bits between directly connected nodes
+           and handles MAC addressing. Example: Ethernet, Wi-Fi (802.11),
+           switches.
+        3. **Network** — routes packets across multiple networks using
+           logical addresses. Example: IP, ICMP, routers.
+        4. **Transport** — end-to-end delivery between processes, with or
+           without reliability. Example: TCP, UDP.
+        5. **Session** — sets up, maintains, and tears down sessions
+           between endpoints. Example: legacy RPC, some VoIP signaling.
+        6. **Presentation** — translates data formats: encoding,
+           compression, encryption. Example: TLS (often placed here),
+           character set conversion.
+        7. **Application** — user-facing protocols. Example: HTTP, SMTP,
+           DNS, SSH.
+
+        Real implementations follow the four-layer TCP/IP model, which
+        collapses 5, 6, 7 into one Application layer and 1, 2 into a
+        Link layer — but OSI is the shared vocabulary.
+      related_concepts: [tcp-ip-model, encapsulation, mac-address]
+    follow_ups:
+      - Which layer does TLS most naturally fit, and why is that debated?
+
+  - slug: tcp-three-way-handshake
+    title: Walk through the TCP three-way handshake.
+    difficulty: easy
+    frequency: high
+    tags: [tcp, handshake, connection]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Transmission_Control_Protocol
+    source_section: "Connection establishment"
+    body: |
+      Describe SYN, SYN-ACK, ACK and what each side is establishing.
+    answer:
+      hint: Three segments that agree on initial sequence numbers in both directions.
+      brief: |
+        1. Client sends **SYN** with its initial sequence number `x`.
+        2. Server replies with **SYN-ACK**: its own initial sequence
+           number `y` and `ack = x+1` to confirm the client's SYN.
+        3. Client sends **ACK** with `ack = y+1` to confirm the server's
+           SYN. The connection is now open in both directions.
+
+        Each direction has its own sequence space because TCP is
+        full-duplex. After the handshake, both sides know the other's
+        starting point and can detect missing, duplicated, or reordered
+        bytes via sequence numbers.
+
+        Cost: one full round trip before any application byte flows.
+        That latency is why HTTP/2 multiplexes over a single connection
+        and why HTTP/3 (QUIC) folds the transport handshake into the
+        crypto handshake.
+      related_concepts: [syn, sequence-number, full-duplex]
+    follow_ups:
+      - What is a SYN flood and how do SYN cookies mitigate it?
+
+  - slug: tcp-four-way-teardown
+    title: Explain TCP's four-way teardown and the TIME_WAIT state.
+    difficulty: medium
+    frequency: medium
+    tags: [tcp, teardown, time-wait]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Transmission_Control_Protocol
+    source_section: "Connection termination"
+    body: |
+      You see thousands of sockets stuck in TIME_WAIT on a busy proxy.
+      Walk through TCP's four-segment teardown and why TIME_WAIT exists.
+    answer:
+      hint: Each side independently sends FIN and gets ACK; the initiator waits 2*MSL in TIME_WAIT.
+      brief: |
+        Either side can initiate close. Because TCP is full-duplex, each
+        direction must be shut down independently:
+
+        1. A sends **FIN** to signal it has no more data.
+        2. B replies with **ACK**.
+        3. When B finishes its own writes, B sends **FIN**.
+        4. A replies with **ACK** and enters **TIME_WAIT**.
+
+        TIME_WAIT lasts roughly 2*MSL (Maximum Segment Lifetime, often
+        60-120s total) on the initiator. It serves two roles: allow the
+        final ACK to be retransmitted if lost, and prevent stray
+        segments from the closed connection being delivered to a new
+        connection that reuses the same (ip, port) tuple.
+
+        On a busy proxy that opens many short-lived outbound connections,
+        the local ephemeral port range can be exhausted by TIME_WAIT
+        sockets. Mitigations: connection reuse, longer keep-alives, or
+        SO_REUSEADDR/SO_REUSEPORT where appropriate.
+      common_mistakes: |
+        Disabling TIME_WAIT entirely with kernel knobs; you trade off a
+        real correctness guarantee for short-term socket reuse.
+      related_concepts: [msl, ephemeral-ports, keep-alive]
+    follow_ups:
+      - Why is TIME_WAIT on the initiator and not the receiver of the first FIN?
+
+  - slug: tcp-vs-udp-tradeoffs
+    title: Compare TCP and UDP and say when you would choose each.
+    difficulty: easy
+    frequency: high
+    tags: [tcp, udp, comparison]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/User_Datagram_Protocol
+    source_section: "Comparison of UDP and TCP"
+    body: |
+      A junior asks whether to "just use UDP for speed". Give a precise
+      comparison and the cases where UDP actually fits.
+    answer:
+      hint: TCP gives reliability and ordering with handshake cost; UDP gives raw datagrams with no guarantees.
+      brief: |
+        **TCP** is connection-oriented and reliable: bytes are delivered
+        in order, lost segments are retransmitted, flow and congestion
+        control protect the receiver and the network. Cost: handshake
+        latency, per-segment overhead, retransmission delays.
+
+        **UDP** is connectionless and best-effort. Each datagram is
+        independent; no handshake, no ordering, no retry, no congestion
+        control. Header is only 8 bytes. The application has to do
+        anything resembling reliability itself.
+
+        Pick UDP when:
+
+        - **Latency matters more than perfect delivery** — VoIP, real-time
+          game state, video calls. A late packet is worthless; drop it.
+        - **Request-response with one tiny packet each way** — DNS, NTP.
+          TCP's handshake doubles the round trips.
+        - **You roll your own reliability** — QUIC (HTTP/3) uses UDP and
+          rebuilds reliability with better flexibility than TCP allows.
+        - **Multicast and broadcast** — TCP cannot.
+
+        Otherwise default to TCP.
+      tradeoffs: |
+        UDP shifts complexity into your app. If you find yourself
+        reimplementing acks, retransmits, and ordering, you may be
+        rebuilding TCP poorly.
+      related_concepts: [quic, multicast, dns]
+    follow_ups:
+      - Why is DNS over UDP, but also over TCP for some responses?
+
+  - slug: tcp-sliding-window
+    title: How does TCP's sliding window flow control work?
+    difficulty: medium
+    frequency: medium
+    tags: [tcp, sliding-window, flow-control]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Transmission_Control_Protocol
+    source_section: "Flow control"
+    body: |
+      Explain the sliding window mechanism — what is the window, who
+      advertises it, and what happens when the receiver is slow.
+    answer:
+      hint: The receiver advertises buffer space; the sender can have up to that many unacknowledged bytes in flight.
+      brief: |
+        Every TCP segment carries a `Window` field where the receiver
+        tells the sender how many additional bytes it is willing to
+        buffer right now. The sender may have at most that many bytes
+        unacknowledged in flight.
+
+        As the receiver acks data, the window "slides" forward and the
+        sender may transmit more. If the application drains slowly, the
+        advertised window shrinks; if it stalls completely, the sender
+        eventually sees window=0 and pauses, periodically probing with
+        a "zero window probe" until the receiver re-advertises space.
+
+        Flow control protects the receiver from being overwhelmed.
+        Congestion control (separate mechanism) protects the network.
+        The effective send window is `min(receive_window,
+        congestion_window)`.
+      related_concepts: [congestion-window, zero-window, ack]
+    follow_ups:
+      - What is "silly window syndrome" and how is it avoided?
+
+  - slug: tcp-retransmission
+    title: How does TCP decide to retransmit a segment?
+    difficulty: medium
+    frequency: medium
+    tags: [tcp, retransmission, rto]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Transmission_Control_Protocol
+    source_section: "Retransmission timer and fast retransmit"
+    body: |
+      A segment is lost. Walk through how TCP detects the loss and
+      retransmits, both via the retransmission timer and via fast
+      retransmit.
+    answer:
+      hint: Either the RTO fires or the sender sees three duplicate ACKs.
+      brief: |
+        Each sent segment has a retransmission timeout (RTO) computed
+        from a smoothed estimate of round-trip time. If no ACK arrives
+        before the RTO expires, TCP retransmits and doubles the RTO
+        (exponential backoff).
+
+        Waiting for the RTO is slow. **Fast retransmit** improves on it:
+        when the receiver gets an out-of-order segment it immediately
+        sends a duplicate ACK for the last in-order byte. If the sender
+        sees three duplicate ACKs in a row, it assumes the missing
+        segment was lost (not just reordered) and retransmits without
+        waiting for the timer.
+
+        Modern TCP also uses selective acknowledgment (SACK) so the
+        receiver can tell the sender exactly which bytes it has, avoiding
+        retransmission of segments that arrived out of order.
+      related_concepts: [rto, fast-retransmit, sack]
+    follow_ups:
+      - Why exponential backoff for the RTO?
+
+  - slug: sockets-stream-vs-datagram
+    title: Stream socket vs datagram socket — what's the practical difference?
+    difficulty: easy
+    frequency: medium
+    tags: [sockets, programming, fundamentals]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Network_socket
+    source_section: "Types"
+    body: |
+      Walk through the difference between a stream socket and a datagram
+      socket from the application programmer's perspective.
+    answer:
+      hint: Stream = byte stream over TCP, no message boundaries. Datagram = independent UDP packets with boundaries.
+      brief: |
+        A **stream socket** (SOCK_STREAM) gives you a byte stream backed
+        by TCP. `write` and `read` work on bytes; the kernel buffers and
+        reassembles. There are no message boundaries — two writes of 100
+        bytes can be read as one 200-byte chunk or as three reads of
+        50/100/50. You must frame messages yourself (length prefix,
+        delimiter, or higher-level protocol).
+
+        A **datagram socket** (SOCK_DGRAM) sends and receives discrete
+        UDP packets. Each `sendto` produces one packet; each `recvfrom`
+        delivers one packet. Boundaries are preserved, but delivery is
+        best-effort: packets may be lost, reordered, or duplicated.
+
+        Server flow differs too: a TCP server `bind`s and `listen`s, then
+        `accept`s per-connection sockets; a UDP server `bind`s one socket
+        and `recvfrom`s from many peers through it.
+      common_mistakes: |
+        Assuming one `write` becomes one `read` on a stream socket.
+        That works for short messages on local loopback and fails the
+        moment you go over a real network.
+      related_concepts: [framing, accept-loop, sendto]
+    follow_ups:
+      - How would you frame messages over a TCP stream?
+
+  - slug: tcp-server-flow
+    title: Walk through the standard accept loop for a TCP server.
+    difficulty: medium
+    frequency: medium
+    tags: [sockets, server, accept]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Network_socket
+    source_section: "Client-server model"
+    body: |
+      In an interview you are asked to whiteboard the system calls a
+      simple TCP echo server makes from socket creation to handling a
+      client.
+    answer:
+      hint: socket -> bind -> listen -> accept loop -> read/write -> close.
+      brief: |
+        1. `socket(AF_INET, SOCK_STREAM, 0)` — create a listening socket.
+        2. `bind(fd, addr)` — attach it to a local IP and port.
+        3. `listen(fd, backlog)` — mark it as a passive listener with a
+           queue of pending connections.
+        4. `accept(fd)` — block until a client completes the handshake;
+           returns a new per-connection socket. The listener stays open.
+        5. On the connection socket, `read` request bytes and `write`
+           the response. Repeat as the protocol requires.
+        6. `close` the connection socket when done; the listener
+           continues `accept`ing more clients.
+
+        Production servers do not block one client at a time. They use
+        thread-per-connection, a thread pool, or an event loop with
+        `epoll`/`kqueue`/`IOCP` to multiplex many sockets on few threads.
+      related_concepts: [epoll, backlog, blocking-io]
+    follow_ups:
+      - What is the listen backlog and what happens when it overflows?
+
+  - slug: when-to-use-udp
+    title: Give three real-world systems where UDP is the right choice and say why.
+    difficulty: medium
+    frequency: medium
+    tags: [udp, design, use-cases]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/User_Datagram_Protocol
+    source_section: "Applications"
+    body: |
+      Justify UDP for three concrete systems, citing the property of UDP
+      that makes it the right call.
+    answer:
+      hint: DNS (tiny request/response), VoIP and live video (latency over completeness), QUIC/HTTP/3 (custom reliability).
+      brief: |
+        **DNS** — a query and answer typically fit in a single small
+        packet. TCP would add at least one handshake round trip per
+        lookup; UDP delivers in one. DNS falls back to TCP when the
+        response exceeds the UDP size limit or for zone transfers.
+
+        **VoIP and live video** — a packet that arrives late is useless
+        for real-time playback; you would rather drop it than wait for
+        a retransmission. The application uses jitter buffers and
+        forward error correction, not TCP-style retry.
+
+        **QUIC (HTTP/3)** — runs over UDP precisely so that reliability,
+        flow control, and ordering can be implemented at the application
+        layer with finer control than TCP allows. Per-stream loss does
+        not block other streams the way it does in HTTP/2 over TCP.
+
+        Common thread: tiny requests, latency-critical traffic, or
+        custom reliability.
+      related_concepts: [dns, voip, quic]
+    follow_ups:
+      - Why does QUIC need to run on UDP instead of inventing a brand new transport?
+
+  - slug: tcp-keep-alive
+    title: What is TCP keep-alive and what problem does it solve?
+    difficulty: medium
+    frequency: low
+    tags: [tcp, keep-alive, half-open]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Transmission_Control_Protocol
+    source_section: "Connection management"
+    body: |
+      A long-lived TCP connection is sitting silent for hours. The peer
+      may have died without notice. Explain what TCP keep-alive does and
+      how it differs from HTTP keep-alive.
+    answer:
+      hint: TCP keep-alive probes detect dead peers; HTTP keep-alive reuses an open TCP connection across requests.
+      brief: |
+        A TCP connection consumes no bandwidth when idle, so a peer can
+        die or a NAT mapping can expire without either side noticing
+        until the next write fails. TCP keep-alive is an OS-level
+        feature that periodically sends a tiny probe segment on idle
+        connections. If a probe goes unanswered after N retries, the
+        kernel tears the connection down and the application gets an
+        error on its next read or write.
+
+        HTTP keep-alive is a different concept at the application layer:
+        the `Connection: keep-alive` (default in HTTP/1.1) tells the
+        server not to close the TCP connection after the response, so
+        the client can send another request on the same socket. It
+        avoids handshake cost across many small requests.
+
+        Both can be tuned; one detects death, the other amortizes setup.
+      related_concepts: [nat-timeout, half-open, http-keep-alive]
+    follow_ups:
+      - Why are default keep-alive intervals (often 2 hours) usually too long for modern systems?

@@ -1,0 +1,632 @@
+section: production-incidents
+topic:
+  slug: incidents-database
+  name: Database Incidents - Deadlocks, Pools, Slow Queries
+  description: Real-world database incident narratives - connection pool exhaustion, lock escalation, XID wraparound, replication lag, WAL bloat.
+  sort_order: 40
+
+# DO-NOT-DUPLICATE (covered in backend-engineer/production-debugging):
+#   - database-deadlock-investigation
+#   - kafka-consumer-lag-after-rebalance
+#   - cascading-timeout-failure
+#   - stale-cache-after-deploy
+#   - thundering-herd-on-cache-expiry
+
+resources:
+  - title: PostgreSQL Documentation - WAL Configuration
+    url: https://www.postgresql.org/docs/current/runtime-config-wal.html
+    description: Official reference for wal_level, max_wal_size, checkpoint_timeout, archive_mode, and replication slot WAL retention behavior.
+  - title: PostgreSQL Documentation - Routine Vacuuming
+    url: https://www.postgresql.org/docs/current/routine-vacuuming.html
+    description: Authoritative source on transaction ID wraparound, autovacuum_freeze_max_age, and the 200M / 40M / 3M XID thresholds.
+  - title: AWS Builders Library - Timeouts, Retries, and Backoff with Jitter
+    url: https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
+    description: Marc Brooker's article on multiplicative retry amplification, capped exponential backoff, jitter, and token-bucket retry budgets.
+  - title: Wikipedia - Multiversion Concurrency Control
+    url: https://en.wikipedia.org/wiki/Multiversion_concurrency_control
+    description: Background on MVCC, version chains, dead tuples, snapshot isolation, and why long-running transactions cause bloat.
+  - title: Wikipedia - Database Transaction
+    url: https://en.wikipedia.org/wiki/Database_transaction
+    description: Background on ACID, isolation levels (READ COMMITTED, READ UNCOMMITTED, SERIALIZABLE).
+
+questions:
+  - slug: hikaricp-connection-pool-exhaustion
+    title: All your API threads are stuck waiting for a database connection. HikariCP shows a 30-second timeout storm. Walk me through the debug.
+    difficulty: hard
+    frequency: high
+    tags: [incident, database, connection-pool, hikaricp, postgres]
+    source_repo: aws-builders-library
+    source_url: https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
+    source_section: "Retries and backoff"
+    body: |
+      At 10:42 alerts fire: p99 latency on the orders API jumped from
+      120ms to 30s. HikariCP logs are full of
+      "Connection is not available, request timed out after 30000ms".
+      Pool size is 20, active connections are 20, idle is 0. The
+      database itself reports CPU at 45 percent, not pegged. What is
+      happening and how do you investigate?
+    answer:
+      hint: Pool exhaustion is rarely "the pool is too small". It is almost always "a query is holding connections too long" or "callers are retrying instead of failing fast".
+      brief: |
+        1. Confirm symptom on the pool side - HikariCP metrics for
+           activeConnections, pendingThreads, connectionAcquireMillis.
+        2. Confirm symptom on the DB side - pg_stat_activity, filter
+           by state (active, idle in transaction) and query_start.
+           Look for "idle in transaction" holding connections.
+        3. Look for long-running queries - any query with
+           query_start older than 10 seconds is suspect.
+        4. Check application thread dumps - which code path is
+           parked on getConnection?
+        5. Check retry behavior - per the AWS Builders article on
+           retries and backoff, retries multiply load across layers.
+           A failing downstream that returns 500 may have spawned a
+           retry storm that drained the pool.
+        6. Mitigate by killing long-running queries
+           (pg_terminate_backend) and short-term raising the pool
+           size cap is a band-aid.
+        7. Root cause is usually one of: a slow query that should be
+           indexed, a transaction left open by code that forgot to
+           commit, or a retry-amplified caller.
+      deep: |
+        Misleading symptoms to watch for:
+
+        - DB CPU looks fine because the queries are blocked on a
+          lock or on I/O, not running.
+        - "Pool is too small" is the wrong frame. If your average
+          query runs in 5ms, 20 connections handle 4000 QPS. If
+          you are out of connections at 200 QPS, queries are
+          slow or held open.
+        - "idle in transaction" connections are the silent killer.
+          A BEGIN with no matching COMMIT pins a connection
+          forever. Set idle_in_transaction_session_timeout.
+        - HikariCP leakDetectionThreshold will log a warning when
+          a connection is held longer than expected - turn it on
+          in production.
+      common_mistakes: |
+        Junior: "Raise the pool size to 100" - just moves the
+        bottleneck to the DB, which then starts thrashing.
+
+        Senior: Treats pool exhaustion as a symptom and asks
+        "what is consuming a connection for too long?" - then
+        proves it with pg_stat_activity.
+      real_world_examples: |
+        Many public postmortems describe pool exhaustion driven by
+        a slow downstream that everyone retried against. The AWS
+        Builders article on retries explicitly warns of the 243x
+        multiplicative amplification across five layers - a common
+        shape behind sudden pool exhaustion.
+      tradeoffs: |
+        Rollback: only useful if the last deploy added the
+        offending query.
+        Mitigate: kill long-running queries, restart app pods to
+        free connections.
+        Investigate: find the query, add an index or remove the
+        retry storm.
+      related_concepts: [hikaricp, pg_stat_activity, idle-in-transaction, retry-storm, connection-leak]
+    follow_ups:
+      - What is the difference between "idle" and "idle in transaction" in pg_stat_activity, and which one should alert you?
+      - How would HikariCPs leakDetectionThreshold have caught this earlier?
+
+  - slug: lock-escalation-incident
+    title: A bulk DELETE is suddenly blocking all read traffic on a table that used to be fine. What changed?
+    difficulty: hard
+    frequency: medium
+    tags: [incident, database, locking, postgres, mvcc]
+    source_repo: wikipedia-mvcc
+    source_url: https://en.wikipedia.org/wiki/Multiversion_concurrency_control
+    source_section: "Implementations"
+    body: |
+      A nightly job runs DELETE FROM events WHERE created_at < now()
+      interval '90 days'. For two years this finished in 4 minutes.
+      Last night it ran for 90 minutes and blocked reads on the
+      events table the entire time. Nothing about the job changed.
+      What do you investigate?
+    answer:
+      hint: MVCC means DELETE does not free space - it creates dead tuples that future scans still have to step over.
+      brief: |
+        1. Check table size and bloat - DELETE under MVCC marks
+           rows dead but does not reclaim space. The events table
+           may have grown enormously between runs.
+        2. Check autovacuum activity - if autovacuum cannot keep
+           up, dead tuples accumulate and sequential scans get
+           slower.
+        3. Check for long-running transactions that block vacuum.
+           Per the MVCC article, "garbage collection cannot safely
+           remove versions still needed by running transactions" -
+           so one long open transaction stalls cleanup for the
+           entire DB.
+        4. Check the explain plan - it may have switched to a seq
+           scan because stats are stale.
+        5. Check lock graph (pg_locks join pg_stat_activity) -
+           identify what is being blocked and on which lock mode.
+        6. Mitigation: break the DELETE into batches with LIMIT
+           and short transactions, so locks are short-lived and
+           autovacuum gets gaps to run.
+      deep: |
+        The misleading part: DELETE itself does not take an
+        ACCESS EXCLUSIVE lock on the table. It takes ROW EXCLUSIVE,
+        which does not block SELECT. So if reads are blocked, look
+        elsewhere - usually a concurrent autovacuum (FULL or anti-
+        wraparound) was triggered by the dead-tuple flood.
+
+        Lock escalation is mostly a SQL Server term. PostgreSQL
+        does not escalate locks the way SQL Server does, but it
+        does take stronger locks for VACUUM FULL and certain
+        DDL operations.
+      common_mistakes: |
+        Junior: assumes DELETE locks the table - blames the
+        statement itself.
+
+        Senior: investigates dead tuple accumulation, vacuum
+        backlog, and whether a long-running transaction stopped
+        the vacuum from progressing.
+      tradeoffs: |
+        Rollback: there is nothing to roll back, behavior changed
+        gradually.
+        Mitigate: kill the DELETE, run a manual VACUUM, batch
+        the cleanup.
+        Investigate: find the open transaction blocking vacuum
+        (pg_stat_activity backend_xmin).
+      related_concepts: [mvcc, dead-tuples, autovacuum, vacuum-full, pg_locks, idle-in-transaction]
+    follow_ups:
+      - Why does PostgreSQL not reclaim disk space on DELETE, and what does it do instead?
+      - When would you reach for VACUUM FULL despite the ACCESS EXCLUSIVE lock?
+
+  - slug: xid-wraparound-emergency
+    title: The database stopped accepting writes with "must be vacuumed within 3 million transactions". You are paged. Go.
+    difficulty: hard
+    frequency: low
+    tags: [incident, database, postgres, vacuum, xid-wraparound]
+    source_repo: postgres-docs
+    source_url: https://www.postgresql.org/docs/current/routine-vacuuming.html
+    source_section: "Preventing Transaction ID Wraparound Failures"
+    body: |
+      All writes to the primary started failing at 03:00. The error
+      is "database is not accepting commands that assign new XIDs
+      to avoid wraparound data loss". Reads still work. The on-call
+      handed you the pager. What is going on and what do you do in
+      what order?
+    answer:
+      hint: PostgreSQL uses 32-bit XIDs. At 3 million transactions from wraparound, the database stops accepting writes to prevent silent data loss.
+      brief: |
+        1. Understand the state - per the Postgres docs on Routine
+           Vacuuming, this error fires when fewer than 3 million
+           transactions remain. Reads work; writes and DDL fail;
+           only VACUUM can still run.
+        2. Find what blocked vacuum - check pg_stat_activity for
+           long-running transactions, pg_prepared_xacts for
+           orphaned prepared transactions, pg_stat_replication
+           for replication slots holding back xmin.
+        3. Resolve the blockers - commit or rollback prepared
+           transactions, pg_terminate_backend long-running
+           sessions, drop abandoned replication slots.
+        4. Run VACUUM (not VACUUM FULL, which needs a new XID
+           and will fail; not VACUUM FREEZE specifically -
+           the docs recommend plain VACUUM ANALYZE).
+        5. Verify with SELECT datname, age(datfrozenxid)
+           FROM pg_database. The age should drop.
+        6. Postmortem: configure autovacuum_freeze_max_age
+           alerting at 50 percent and again at 75 percent so this
+           never gets close again.
+      deep: |
+        The traps:
+
+        - VACUUM FULL needs to assign a new XID, so it will fail
+          here. Use plain VACUUM.
+        - Anti-wraparound autovacuum will run "even if autovacuum
+          is disabled" per the docs - so if it never finished,
+          something blocked it (long txn, prepared txn, replication
+          slot).
+        - On replicas you must also bring xmin forward; an
+          unconsumed logical slot can hold the primary at the same
+          XID indefinitely.
+        - At 40 million from wraparound the docs say you get a
+          WARNING message in the log - that is the alarm you
+          should never have ignored.
+      common_mistakes: |
+        Junior: panics, runs VACUUM FULL, watches it fail.
+
+        Senior: knows the 200M / 40M / 3M thresholds, knows to
+        look at replication slots and prepared transactions
+        FIRST, then VACUUM.
+      real_world_examples: |
+        Sentry published a famous postmortem on hitting XID
+        wraparound. The shape is always the same: a vacuum was
+        blocked for weeks by something nobody noticed, then one
+        morning writes stop.
+      tradeoffs: |
+        Rollback: nothing to roll back.
+        Mitigate: this IS the mitigation - run VACUUM, the
+        database resumes accepting writes.
+        Investigate after: why did autovacuum not keep up?
+      related_concepts: [xid-wraparound, autovacuum_freeze_max_age, pg_prepared_xacts, replication-slots, vacuum-freeze]
+    follow_ups:
+      - Why does VACUUM FULL fail in this situation but plain VACUUM works?
+      - How would you alert on this 30 days before it became an incident?
+
+  - slug: read-replica-replication-lag-spike
+    title: Your read replica is 14 minutes behind primary and growing. The application is now serving stale data to users. What do you check first?
+    difficulty: medium
+    frequency: high
+    tags: [incident, database, postgres, replication, lag]
+    source_repo: postgres-docs
+    source_url: https://www.postgresql.org/docs/current/runtime-config-wal.html
+    source_section: "Write Ahead Log"
+    body: |
+      Your read replica was within 1 second of primary all week.
+      This morning lag started climbing - now at 14 minutes and
+      still growing. The primary looks normal. Reads are now stale
+      enough that users see "your order has not shipped" 10 minutes
+      after the shipping confirmation email. Walk me through the
+      investigation.
+    answer:
+      hint: Replication lag has three possible bottlenecks - WAL generation, WAL transport, WAL replay. Find which one.
+      brief: |
+        1. Quantify - SELECT pg_wal_lsn_diff(pg_current_wal_lsn(),
+           replay_lsn) FROM pg_stat_replication. Convert bytes to
+           minutes.
+        2. Bottleneck classification:
+           a. WAL generation: did the primary just start a huge
+              bulk job (large UPDATE, index build)?
+           b. WAL transport: network saturation, replication slot
+              behind, write_lag growing but flush_lag fine.
+           c. WAL replay: replay_lag growing while flush_lag is
+              flat - the replica cannot apply WAL fast enough.
+        3. Most common cause of pure replay lag: a long-running
+           query on the replica conflicting with WAL replay
+           (replay paused to avoid query cancellation - see
+           hot_standby_feedback / max_standby_streaming_delay).
+        4. Check the replica disk - WAL replay is single-threaded
+           and disk I/O bound. Saturated disk equals stuck replay.
+        5. Mitigations: kill the blocking query, route reads back
+           to primary, scale replica disk IOPS.
+        6. Long-term: ensure hot_standby_feedback is set so the
+           primary delays vacuum for replica queries, but be aware
+           this can cause bloat on primary.
+      deep: |
+        Misleading symptoms:
+
+        - "Primary looks normal" - primary CAN be normal while
+          generating 200MB/s of WAL during a batch job that fits
+          easily in its disk budget but overruns the replicas
+          ability to replay.
+        - flush_lag vs replay_lag in pg_stat_replication - replay
+          lag is what users feel.
+        - WAL bloat connection: per the Postgres WAL docs, replication
+          slots with lag hold WAL on the primary. A stuck replica
+          plus a slot equals WAL filling the primarys disk.
+      common_mistakes: |
+        Junior: restarts the replica - probably resyncs from
+        scratch and loses days of data history if base backup is
+        unavailable.
+
+        Senior: distinguishes write/flush/replay lag, knows that
+        replay is single-threaded, knows about
+        max_standby_streaming_delay tradeoffs.
+      tradeoffs: |
+        Rollback: only if a recent app change caused a write
+        amplification.
+        Mitigate: drop the conflicting replica query, route reads
+        away.
+        Investigate: classify the lag (gen / transport / replay)
+        before acting.
+      related_concepts: [pg_stat_replication, hot_standby_feedback, max_standby_streaming_delay, replication-slots, wal-replay]
+    follow_ups:
+      - What is the risk of setting hot_standby_feedback = on?
+      - Why is WAL replay single-threaded and what changed in recent Postgres versions?
+
+  - slug: slow-query-missing-index-discovered-in-prod
+    title: A specific endpoint is 200x slower at 10:00 traffic peak than 02:00. Same query, same code. What is happening?
+    difficulty: medium
+    frequency: high
+    tags: [incident, database, slow-query, index, postgres]
+    source_repo: postgres-docs
+    source_url: https://www.postgresql.org/docs/current/routine-vacuuming.html
+    source_section: "Updating Planner Statistics"
+    body: |
+      GET /api/orders/search is fast (60ms) during the night and
+      catastrophic (12s) during the day. Same SQL, same parameters.
+      The dataset is 20M rows. You suspect an index issue. Where
+      do you look?
+    answer:
+      hint: A query plan is data-dependent. Same SQL can flip from index scan to seq scan when stats change or when buffer cache is cold.
+      brief: |
+        1. EXPLAIN (ANALYZE, BUFFERS) the query during the slow
+           window. Look at the plan.
+        2. Compare to EXPLAIN during the fast window. Different
+           plans means stats changed or autovacuum/ANALYZE just
+           ran and flipped the planner.
+        3. Check buffer cache - night runs may be hitting cache
+           on every page, day runs are cold-cache + competing
+           for shared_buffers.
+        4. Check pg_stat_user_indexes - is the index you expect
+           actually being used? If idx_scan is 0, no.
+        5. Check pg_stat_statements - is total_exec_time
+           concentrated in this query?
+        6. Fix candidates: add missing composite index, force
+           plan via extended stats, raise default_statistics_target.
+      deep: |
+        The misleading clue - "same query, same parameters". The
+        Postgres planner uses statistics histograms. When ANALYZE
+        runs (manually or via autovacuum), the planner can pick a
+        different plan for the SAME SQL.
+
+        Bind-variable / prepared-statement plan cache poisoning
+        is another shape: the first execution chose an index scan
+        good for narrow filters, but cached the plan; later
+        executions with broad filters reuse the bad plan. JDBCs
+        prepareThreshold (default 5) and PgBouncers transaction
+        mode interact here.
+      common_mistakes: |
+        Junior: blames the cloud DB for being slow during the day.
+
+        Senior: gets EXPLAIN (ANALYZE, BUFFERS) from both fast
+        and slow windows, identifies plan flip, ships an index.
+      tradeoffs: |
+        Rollback: nothing in code changed.
+        Mitigate: pg_hint_plan / SET LOCAL enable_seqscan = off
+        for the critical query, then deploy real fix.
+        Investigate: get the actual two plans side by side.
+      related_concepts: [explain-analyze, pg_stat_statements, pg_stat_user_indexes, plan-cache, default_statistics_target]
+    follow_ups:
+      - What is plan cache poisoning with prepared statements and how do you spot it?
+      - Why might EXPLAIN show a different plan than what the application actually runs?
+
+  - slug: vacuum-freeze-threshold-incident
+    title: Autovacuum is constantly running aggressive freezes on the same table and IOPS is at 100 percent. Walk me through this.
+    difficulty: hard
+    frequency: low
+    tags: [incident, database, postgres, vacuum, autovacuum]
+    source_repo: postgres-docs
+    source_url: https://www.postgresql.org/docs/current/routine-vacuuming.html
+    source_section: "Preventing Transaction ID Wraparound Failures"
+    body: |
+      Your monitoring shows autovacuum has been running on the
+      orders table for 6 hours, finished, and started again. IOPS
+      on the disk is pinned at 100 percent. The table is 2 TB and
+      heavily updated. What is going on and what do you do?
+    answer:
+      hint: vacuum_freeze_table_age controls when vacuum upgrades to an "aggressive" full-table scan. On a 2TB table that upgrade is expensive.
+      brief: |
+        1. Per the Postgres routine vacuuming docs, when
+           age(relfrozenxid) exceeds vacuum_freeze_table_age,
+           vacuum becomes "aggressive" and scans all non-frozen
+           pages instead of just modified ones.
+        2. On a 2 TB table this can take hours and saturate disk.
+        3. Confirm: pg_stat_progress_vacuum shows phase =
+           scanning heap and heap_blks_total ~ relpages.
+        4. Why is this happening? Either the table churn is so
+           high that XID age advances faster than the
+           non-aggressive vacuum can freeze, or visibility map
+           is not effective (long-running transactions hold
+           xmin back).
+        5. Mitigations: raise autovacuum_vacuum_cost_limit so the
+           current vacuum finishes faster, schedule a manual VACUUM
+           FREEZE during off-peak to get ahead of it, partition
+           the table so aggressive vacuums work on smaller pieces.
+        6. Investigate why xmin is not advancing - usually a
+           replication slot or a long-running query elsewhere
+           in the cluster.
+      deep: |
+        Trap: turning down autovacuum to "give the DB a break"
+        accelerates the path to XID wraparound. Per the docs,
+        anti-wraparound vacuum runs even if autovacuum is
+        disabled - you just lose all the gentle background work
+        and get one giant emergency vacuum instead.
+
+        The visibility map is the key efficiency mechanism:
+        vacuum skips pages marked all-frozen. If something keeps
+        invalidating the map (heavy UPDATE, long open
+        transactions), vacuum can never skip enough.
+      common_mistakes: |
+        Junior: disables autovacuum to recover IOPS.
+
+        Senior: tunes vacuum cost limit, partitions the table,
+        investigates the xmin holder.
+      tradeoffs: |
+        Rollback: not applicable.
+        Mitigate: throttle vacuum cost, schedule manual freeze
+        off-peak.
+        Investigate: pg_stat_replication and pg_stat_activity
+        for old xmin holders.
+      related_concepts: [autovacuum, vacuum_freeze_table_age, visibility-map, pg_stat_progress_vacuum, table-partitioning]
+    follow_ups:
+      - What is the visibility map and how does it speed up VACUUM?
+      - Why does partitioning a hot table help with vacuum cost?
+
+  - slug: long-running-transaction-blocking-everyone
+    title: pg_stat_activity shows a session "idle in transaction" for 4 hours. Half the application is timing out. What is the chain of consequences?
+    difficulty: medium
+    frequency: high
+    tags: [incident, database, postgres, transactions, locking]
+    source_repo: wikipedia-mvcc
+    source_url: https://en.wikipedia.org/wiki/Multiversion_concurrency_control
+    source_section: "Implementations"
+    body: |
+      You see a backend in pg_stat_activity with state = idle in
+      transaction, query = BEGIN, xact_start = 4 hours ago. The
+      app is degraded and several timeouts are firing. Explain
+      the full chain of consequences and what to do.
+    answer:
+      hint: A held transaction holds locks AND holds the snapshot horizon. Both have separate effects.
+      brief: |
+        1. Lock holding - any tables touched in that transaction
+           hold their row/table locks until COMMIT or ROLLBACK.
+           Other writers on those rows block.
+        2. Snapshot horizon - per MVCC, garbage collection cannot
+           safely remove versions still needed by running
+           transactions. So vacuum cannot reclaim dead tuples
+           created in the last 4 hours - bloat grows.
+        3. Replica replay - if hot_standby_feedback is on, the
+           primary delays vacuum to protect the replicas snapshot.
+           A long replica query has the same global effect.
+        4. Connection pool - the idle session pins one connection
+           in the pool.
+        5. Immediate action: identify the application that opened
+           the transaction (application_name, client_addr), kill
+           with pg_terminate_backend after coordinating with the
+           service owner.
+        6. Long term: set idle_in_transaction_session_timeout so
+           PostgreSQL kills these automatically.
+      deep: |
+        The reason "idle in transaction" is worse than "idle":
+
+        - "idle" - connection is in the pool, no transaction
+          open, no locks, no snapshot.
+        - "idle in transaction" - BEGIN was issued, no work is
+          happening, but the snapshot is held and any locks taken
+          earlier in the transaction are still held.
+
+        Common root cause: an application bug where an exception
+        between BEGIN and COMMIT bypasses ROLLBACK, then the
+        connection is returned to the pool dirty. Frameworks
+        like Spring with declarative transactions usually
+        prevent this but raw JDBC is a frequent offender.
+      common_mistakes: |
+        Junior: kills the session without warning, the upstream
+        app loses partial work silently.
+
+        Senior: identifies the offender, coordinates the kill,
+        rolls out idle_in_transaction_session_timeout as a
+        guardrail.
+      tradeoffs: |
+        Rollback: not applicable.
+        Mitigate: pg_terminate_backend the session.
+        Investigate: client_addr / application_name to find the
+        guilty service.
+      related_concepts: [idle-in-transaction, idle_in_transaction_session_timeout, snapshot-isolation, mvcc-bloat, hot_standby_feedback]
+    follow_ups:
+      - Why does an "idle in transaction" session hold up vacuum even on tables it never touched?
+      - What does idle_in_transaction_session_timeout do and why is it not the default?
+
+  - slug: wal-bloat-disk-full-incident
+    title: pg_wal directory grew from 4 GB to 800 GB in an hour and is filling the disk. What is happening?
+    difficulty: hard
+    frequency: medium
+    tags: [incident, database, postgres, wal, disk-full]
+    source_repo: postgres-docs
+    source_url: https://www.postgresql.org/docs/current/runtime-config-wal.html
+    source_section: "Settings"
+    body: |
+      Your monitoring alerts that the data volume is 92 percent
+      full. ls -lah on pg_wal shows 800 GB of WAL segments. The
+      database is otherwise healthy. The disk fills in 20 minutes
+      at this rate. What do you do, in what order?
+    answer:
+      hint: Per the Postgres WAL docs, max_wal_size is a SOFT limit. WAL exceeds it under heavy load, failing archive_command, or replication slots holding it.
+      brief: |
+        1. Identify why WAL is not being recycled. Per the docs,
+           the three main causes are - failing archive_command /
+           archive_library, replication slots with lag, high
+           wal_keep_size.
+        2. SELECT slot_name, active, wal_status, restart_lsn
+           FROM pg_replication_slots - any slot with
+           wal_status = reserved or extended that is inactive
+           is the culprit.
+        3. Check archive_command - is the archiver process
+           failing? Logs will show repeated "archive command
+           failed" messages.
+        4. Decide - drop the inactive slot (lose the replica
+           but free WAL), fix the archive destination
+           (S3 / FTP / NFS unreachable), raise disk capacity.
+        5. After freeing space, force a checkpoint (CHECKPOINT)
+           so old WAL can be recycled.
+        6. Postmortem - alert on pg_wal directory growth rate
+           and on inactive replication slots.
+      deep: |
+        Trap: just deleting WAL files manually corrupts the
+        database. Never rm WAL segments. The fix is to free the
+        thing holding them - the slot or the archiver - and let
+        Postgres recycle.
+
+        max_wal_size being a soft limit means you cannot rely on
+        it as a disk-protection mechanism. The docs explicitly
+        list four conditions where WAL grows past it.
+
+        Replication slots are by far the most common cause in
+        modern setups because they were introduced to GUARANTEE
+        WAL retention - thats their job, and a dead consumer
+        keeps the slot.
+      common_mistakes: |
+        Junior: rm -f pg_wal/*.
+
+        Senior: identifies the WAL-holder, fixes that, then
+        CHECKPOINT.
+      tradeoffs: |
+        Rollback: not applicable.
+        Mitigate: drop inactive slot, fix archive_command.
+        Investigate: pg_replication_slots, archiver process
+        status.
+      related_concepts: [pg_wal, pg_replication_slots, archive_command, max_wal_size, max_slot_wal_keep_size]
+    follow_ups:
+      - Why is rm on a WAL segment file dangerous even if you have it backed up?
+      - What does max_slot_wal_keep_size do and why was it added?
+
+  - slug: prepared-statement-plan-cache-poisoning
+    title: After 5 executions, a previously fast prepared statement becomes 100x slower for every subsequent call. Why?
+    difficulty: hard
+    frequency: medium
+    tags: [incident, database, postgres, prepared-statements, plan-cache]
+    source_repo: postgres-docs
+    source_url: https://www.postgresql.org/docs/current/routine-vacuuming.html
+    source_section: "Updating Planner Statistics"
+    body: |
+      A Java service uses JDBC prepared statements. After about
+      five executions of a particular query, latency jumps from
+      8ms to 800ms and stays there. Restarting the app fixes it
+      for another five executions. What is happening?
+    answer:
+      hint: PostgreSQL/JDBC switches from custom-plans-per-call to a generic plan after 5 executions. That generic plan may be much worse.
+      brief: |
+        1. JDBCs prepareThreshold default is 5. After 5 calls the
+           driver sends "PREPARE" once and Postgres builds a
+           generic plan ignoring parameter values.
+        2. Postgres also auto-chooses between custom and generic
+           plans (5 is the magic number here too).
+        3. The generic plan is built without knowing parameter
+           distribution. For a column with skewed values
+           (status = "open" returns 0.1 percent, status = "closed"
+           returns 90 percent) the generic plan optimizes for the
+           average and is terrible for both ends.
+        4. Confirm by checking auto_explain output or pg_stat_statements
+           - the query has stable text but bimodal latency.
+        5. Fixes - set prepareThreshold = 0 (disable, custom plan
+           every time, costs planner CPU), or set
+           plan_cache_mode = force_custom_plan for the session.
+        6. For PgBouncer transaction-mode users, named prepared
+           statements break across pooled backends entirely
+           (each backend has its own plan cache).
+      deep: |
+        The misleading part: the query slug never changes, so APM
+        tools group all calls together and show "average latency
+        rising" rather than a bimodal distribution. Look at
+        latency percentiles or histograms, not averages.
+
+        The Postgres docs on statistics imply this implicitly -
+        the planner uses histograms it has. When it cannot use
+        the parameter value (because the plan is generic), it
+        loses that selectivity information.
+      common_mistakes: |
+        Junior: blames the JVM, restarts pods on a cron.
+
+        Senior: knows the 5-execution rule, fixes prepareThreshold
+        or plan_cache_mode, validates with explain.
+      tradeoffs: |
+        Custom plan every time - planner CPU cost, but accurate.
+        Generic plan - one-time planning cost, but blind to
+        parameter distribution.
+        Disable prepared statements entirely - lose injection
+        safety on raw drivers.
+      related_concepts: [prepared-statements, plan-cache-mode, pgbouncer, jdbc-preparethreshold, generic-vs-custom-plan]
+    follow_ups:
+      - Why does PgBouncer in transaction mode break server-side prepared statements?
+      - When would you want plan_cache_mode = force_generic_plan despite this risk?
+
+  - slug: database-deadlock-investigation
+    title: Production is throwing intermittent deadlock errors between two services. Walk me through the investigation.
+    difficulty: hard
+    tags: [cross-reference, database, deadlocks]
+    related_to: ["backend-engineer/production-debugging/database-deadlock-investigation"]
+    answer:
+      brief: |
+        Covered in depth at backend-engineer/production-debugging/database-deadlock-investigation. The canonical question covers lock-order analysis via pg_locks, the cycle detection algorithm, and the standard fix patterns (consistent lock ordering, SELECT FOR UPDATE ordering, retry-on-40P01).

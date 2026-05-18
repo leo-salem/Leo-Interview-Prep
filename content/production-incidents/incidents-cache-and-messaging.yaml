@@ -1,0 +1,550 @@
+section: production-incidents
+topic:
+  slug: incidents-cache-and-messaging
+  name: Cache and Messaging Incidents - Stampede, Eviction, Kafka Lag
+  description: Real-world incident narratives - Redis fallback storms, eviction cascades, Kafka poison pills, rebalance loops, MM2 lag.
+  sort_order: 50
+
+# DO-NOT-DUPLICATE (covered in backend-engineer/production-debugging):
+#   - kafka-consumer-lag-after-rebalance
+#   - stale-cache-after-deploy
+#   - thundering-herd-on-cache-expiry
+#   - database-deadlock-investigation
+#   - cascading-timeout-failure
+
+resources:
+  - title: Redis Documentation - Key Eviction
+    url: https://redis.io/docs/latest/develop/reference/eviction/
+    description: Official reference for maxmemory, eviction policies (noeviction default, allkeys-lru, allkeys-lfu, volatile-*), and the approximated LRU sampling algorithm.
+  - title: AWS Builders Library - Avoiding Fallback in Distributed Systems
+    url: https://aws.amazon.com/builders-library/avoiding-fallback-in-distributed-systems/
+    description: Jacob Gabrielson on why distributed fallbacks make outages worse, the 2001 Amazon cache-fallback incident, and preferred alternatives.
+  - title: Dan Luu - Postmortems Collection
+    url: https://github.com/danluu/post-mortems
+    description: Curated list of public postmortems organized by category - Database, Conflicts, Config Errors, Hardware/Power, etc.
+  - title: AWS Builders Library - Timeouts, Retries, and Backoff with Jitter
+    url: https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
+    description: Marc Brookers article on synchronized retry storms, jitter, and multiplicative retry amplification.
+
+questions:
+  - slug: redis-down-fallback-storm
+    title: Your Redis cluster went down. Now every request falls back to the database and the database is melting. What did you do wrong architecturally?
+    difficulty: hard
+    frequency: high
+    tags: [incident, redis, fallback, cache-stampede, cascading-failure]
+    source_repo: aws-builders-library
+    source_url: https://aws.amazon.com/builders-library/avoiding-fallback-in-distributed-systems/
+    source_section: "Distributed fallback strategies often make the outage worse"
+    body: |
+      Redis was healthy for 18 months. This morning the cluster
+      master failed over and was unreachable for 90 seconds. During
+      those 90 seconds, every cache miss fell through to Postgres.
+      Postgres saturated at 100 percent CPU, queries queued, and the
+      ENTIRE API went down for 12 minutes. Why was the blast radius
+      so much bigger than 90 seconds?
+    answer:
+      hint: The AWS Builders article on avoiding fallbacks calls this exact shape out - fallback paths get exercised only in chaos and are usually undersized.
+      brief: |
+        1. The 90-second cache outage caused a 12-minute database
+           outage because the fallback (DB) was sized for cache-hit
+           traffic, not cache-miss traffic. Per the AWS article on
+           avoiding fallback - "This created enough load to
+           completely lock up the database."
+        2. Investigate - what was the cache hit ratio in steady
+           state? If it was 95 percent, falling back to the DB
+           meant 20x the previous DB traffic.
+        3. Investigate - did the fallback path have any rate
+           limiting? Probably not. It was the "emergency exit".
+        4. Mitigations once the DB recovered - shed traffic at
+           the edge, warm the cache before reopening, or fail
+           closed (return cached-or-error rather than cached-or-DB).
+        5. Postmortem: the article quotes Amazons 2001 incident
+           where the same shape took down the entire fulfillment
+           network. The lesson - either size the fallback for
+           full failover, or do not have a fallback.
+        6. Long-term - consider request coalescing
+           (single-flight) and stale-while-revalidate so cache
+           misses do not stampede the same key.
+      deep: |
+        Misleading framing - "the cache only went down for 90
+        seconds, why was the impact bigger?" The answer is that
+        the fallback path was untested under full load. Per the
+        Avoiding Fallback article, fallback strategies "merely
+        reduce the likelihood of complete failures" rather than
+        guaranteeing success, and they enter an "operational
+        mode that a system enters only in the most chaotic
+        moments."
+
+        That mode is by definition under-tested. Production load
+        on the fallback path is the first real test.
+      common_mistakes: |
+        Junior: blames the Redis failure and asks for HA Redis.
+
+        Senior: separates the cache outage (90s) from the
+        cascading consequences (12 min DB outage), and asks
+        "what is our actual failover behavior under load?"
+      real_world_examples: |
+        The AWS Builders article on avoiding fallback describes
+        an Amazon retail incident around 2001 where a cache
+        layer failed and the fallback to direct database queries
+        "took down the entire Amazon fulfillment network." The
+        shape repeats constantly in industry.
+      tradeoffs: |
+        Rollback: not applicable; Redis failed, not code.
+        Mitigate: shed traffic, warm cache, return errors not
+        DB-direct.
+        Investigate: cache hit ratio, fallback path capacity,
+        whether to remove the fallback entirely.
+      related_concepts: [fallback-anti-pattern, cache-stampede, single-flight, stale-while-revalidate, traffic-shedding]
+    follow_ups:
+      - The AWS article argues for NOT having a fallback. What would you do instead when the cache is down?
+      - How does request coalescing or single-flight prevent this exact storm?
+
+  - slug: redis-maxmemory-eviction-cascade
+    title: Redis hit maxmemory. Now hot keys keep getting evicted, regenerated, evicted again. The hit rate dropped from 95 to 30 percent. What happened?
+    difficulty: hard
+    frequency: medium
+    tags: [incident, redis, eviction, maxmemory, cache]
+    source_repo: redis-docs
+    source_url: https://redis.io/docs/latest/develop/reference/eviction/
+    source_section: "Eviction policies"
+    body: |
+      You run Redis with maxmemory = 32GB and
+      maxmemory-policy = allkeys-lru. Yesterday a new feature
+      started writing large per-user session blobs into the same
+      Redis. Memory pressure crossed maxmemory. Hit ratio collapsed.
+      Walk me through what is happening and what to fix.
+    answer:
+      hint: Per the Redis eviction docs, allkeys-lru is an APPROXIMATED LRU using sampling (default 5 keys). Under churn it can evict hot keys.
+      brief: |
+        1. Diagnose - INFO memory shows used_memory, maxmemory,
+           and evicted_keys. INFO stats shows keyspace_hits vs
+           keyspace_misses.
+        2. Per the eviction docs, allkeys-lru samples
+           maxmemory-samples keys (default 5) and evicts the
+           coldest. With a small sample, hot keys can be
+           evicted by chance under heavy memory pressure.
+        3. The new large-value workload caused churn that
+           "pushed" hot keys out. Regenerating those keys
+           hits the DB. Now the workload is repeating -
+           evict, regenerate, evict.
+        4. Short-term mitigations - increase maxmemory-samples
+           to 10 (CPU vs accuracy tradeoff per docs), increase
+           maxmemory if hardware allows, separate the new
+           workload into its own Redis or namespace with a
+           bounded volatile-ttl policy.
+        5. Long-term - use allkeys-lfu (Redis 4.0+, frequency-
+           based, better hit ratio for skewed workloads per the
+           eviction docs).
+        6. Validate - watch keyspace_hits / (hits + misses) and
+           evicted_keys/sec.
+      deep: |
+        The docs explicitly note - approximated LRU "samples a
+        small number of keys and evicts those with longest time
+        since last access". With 5 samples in a billion-key
+        cache the eviction decision is statistical, not exact.
+
+        LFU is usually better for hot-key workloads because it
+        protects keys that are repeatedly read, but LRU is
+        better for time-windowed workloads.
+
+        Worth noting - the default policy is noeviction. If a
+        Redis was deployed without setting maxmemory-policy
+        and hit maxmemory, writes would have started failing
+        with OOM error instead. Different symptom, same
+        underlying problem.
+      common_mistakes: |
+        Junior: thinks LRU is exact and asks why hot keys are
+        evicted.
+
+        Senior: knows about sampling, tunes maxmemory-samples
+        or switches to LFU.
+      real_world_examples: |
+        Many Twitter, Stripe, and Shopify postmortems mention
+        Redis hit-ratio collapses caused by a single new
+        workload sharing a cache. The cure is namespace
+        isolation or dedicated Redis per workload.
+      tradeoffs: |
+        Higher maxmemory-samples - more CPU per eviction, more
+        accurate LRU.
+        LFU vs LRU - LFU protects hot keys, LRU protects
+        recently-accessed.
+        noeviction - errors visible to caller (fail fast) but
+        no silent cache miss explosion.
+      related_concepts: [allkeys-lru, allkeys-lfu, maxmemory-samples, noeviction, cache-hit-ratio]
+    follow_ups:
+      - What is the difference between LRU and LFU and when would you choose each?
+      - Why is the default policy noeviction and what does it mean for your application?
+
+  - slug: kafka-poison-pill-blocks-partition
+    title: One Kafka partition has been stuck for 6 hours. Lag on that partition only is at 4 million. Other partitions are fine. What is going on?
+    difficulty: hard
+    frequency: high
+    tags: [incident, kafka, poison-pill, consumer-lag, partition]
+    source_repo: danluu-postmortems
+    source_url: https://github.com/danluu/post-mortems
+    source_section: "Database"
+    body: |
+      You have a 12-partition topic. 11 partitions show lag near
+      zero. Partition 7 has 4 million messages of lag and is not
+      moving. The consumer process is alive. You suspect a single
+      message is causing the consumer to crash and retry the same
+      offset forever. How do you confirm and unblock?
+    answer:
+      hint: A poison pill is a message that throws on every deserialize/process attempt. Without DLQ, the consumer is stuck at one offset, retrying forever.
+      brief: |
+        1. Confirm partition 7 is the only one stuck - lag per
+           partition, not aggregate.
+        2. Check consumer logs for repeating exception with the
+           same partition + offset signature. Repeated
+           "DeserializationException at partition 7 offset
+           1234567" is the smoking gun.
+        3. Inspect the message - use kafka-console-consumer with
+           --partition 7 --offset 1234567 --max-messages 1 to
+           see the raw bytes.
+        4. Decide - is it a schema-evolution bug (producer wrote
+           a new schema, consumer cannot read), corrupted bytes,
+           or a business-rule failure that should not have been
+           accepted?
+        5. Unblock - either fix the consumer (handle the new
+           schema), or skip the offset (manual commit of
+           offset+1), or route to a dead-letter topic.
+        6. Build a permanent DLQ pattern so this never blocks
+           the whole partition again.
+      deep: |
+        Why does this only happen on one partition - Kafka
+        guarantees per-partition ordering. The consumer cannot
+        commit offset N+1 until offset N is acknowledged.
+        A single un-processable message at offset N blocks
+        every subsequent message on that partition forever.
+
+        Schema evolution is the most common cause. A producer
+        deploys a new field. The consumer was deployed with
+        the old schema. If the serializer is strict
+        (Avro / Protobuf with FAIL_ON_UNKNOWN_PROPERTIES) the
+        message blows up.
+
+        DLQ pattern - on N retries, write the message and
+        error to a separate topic for human review, then
+        commit and move on. Trade exactly-once for
+        keep-the-pipeline-moving.
+      common_mistakes: |
+        Junior: restarts the consumer - it crashes again at the
+        same offset. Repeats forever.
+
+        Senior: identifies the specific offset, reads the raw
+        bytes, decides between fix-schema or DLQ-and-skip.
+      real_world_examples: |
+        From the Dan Luu postmortems collection - several
+        Kafka-related entries describe partition-stuck
+        scenarios. The post-mortems repo also includes
+        GitHubs October 2020 incident where two ZooKeeper
+        clusters caused split-brain on a Kafka controller.
+      tradeoffs: |
+        Skip the offset - lose one message, pipeline resumes.
+        Fix the consumer and redeploy - no message loss, but
+        partition stays stuck during the fix.
+        DLQ - record for postmortem, continue, retry later.
+      related_concepts: [poison-pill, dead-letter-queue, partition-ordering, schema-evolution, kafka-offsets]
+    follow_ups:
+      - Why does a poison pill only block one partition and not the whole topic?
+      - What is the DLQ pattern and what tradeoffs does it make?
+
+  - slug: kafka-rebalance-loop-after-scaling
+    title: You scaled your consumer group from 6 to 12 pods and now the group is rebalancing every 30 seconds in a loop. What did you misconfigure?
+    difficulty: hard
+    frequency: medium
+    tags: [incident, kafka, rebalance, consumer-group]
+    source_repo: aws-builders-library
+    source_url: https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
+    source_section: "Retries and backoff"
+    body: |
+      You scaled the orders-consumer deployment from 6 to 12 pods
+      to handle higher throughput. The new pods join. The group
+      starts rebalancing. Before rebalance finishes, a pod is
+      marked dead, triggering another rebalance. Loop. Throughput
+      is now zero. Walk me through the diagnosis.
+    answer:
+      hint: A rebalance loop is almost always max.poll.interval.ms or session.timeout.ms violations. Cooperative-sticky rebalancing prevents the stop-the-world phase.
+      brief: |
+        1. Look at consumer logs for "Member is leaving the group"
+           or "max.poll.interval.ms exceeded".
+        2. Standard cause - during stop-the-world rebalance, every
+           consumer pauses processing. If processing one batch
+           normally takes 4 minutes and max.poll.interval.ms is
+           5 minutes, the rebalance itself can push processing
+           past the limit, triggering ANOTHER rebalance. Loop.
+        3. Confirm with the coordinator broker logs - "Preparing
+           to rebalance" repeating every 30s.
+        4. Short-term - stop scaling, let things settle,
+           temporarily raise max.poll.interval.ms or lower
+           max.poll.records so each batch is faster.
+        5. Long-term - switch the partition.assignment.strategy
+           to cooperative-sticky (KIP-429). Cooperative
+           rebalancing does not stop the world; consumers keep
+           processing partitions they will retain.
+        6. Consider whether the new pods were the cause - did
+           they start with cold caches and process slowly,
+           failing to poll in time?
+      deep: |
+        The trap - a rebalance is supposed to be brief. But if
+        processing is slow AND rebalances are eager
+        (stop-the-world), you get a feedback loop. The Kafka
+        community fixed this with KIP-429 cooperative rebalancing.
+
+        Per the AWS retries article, this shape is similar to
+        a retry storm - the system enters a state that consumes
+        all its capacity recovering instead of doing work.
+      common_mistakes: |
+        Junior: scales further, adding more pods, making the
+        rebalance even longer.
+
+        Senior: diagnoses the poll-loop / timeout interaction,
+        moves to cooperative-sticky, raises timeouts
+        carefully.
+      tradeoffs: |
+        Raise max.poll.interval.ms - more tolerance for slow
+        batches, but failed consumers are detected later.
+        Lower max.poll.records - faster per-poll, less progress
+        per call.
+        Cooperative-sticky - no stop-the-world, but harder to
+        reason about partial assignment.
+      related_concepts: [max.poll.interval.ms, session.timeout.ms, cooperative-sticky, KIP-429, rebalance-loop]
+    follow_ups:
+      - What does cooperative-sticky rebalancing do differently from the default eager strategy?
+      - How does max.poll.interval.ms relate to session.timeout.ms?
+
+  - slug: redis-cluster-failover-gone-wrong
+    title: Redis Cluster failed over to a replica. The replica was 30 seconds behind. Clients saw "key not found" for keys they just wrote. What went wrong?
+    difficulty: hard
+    frequency: low
+    tags: [incident, redis, redis-cluster, failover, replication]
+    source_repo: danluu-postmortems
+    source_url: https://github.com/danluu/post-mortems
+    source_section: "Database"
+    body: |
+      Your Redis Cluster master in shard 3 went unhealthy. A replica
+      was promoted. Application clients reconnected. But for the
+      next 5 minutes, GETs on keys they had SET 30 seconds before
+      returned nil. Eventually it stabilized. Explain the failure
+      and how to prevent it.
+    answer:
+      hint: Redis replication is asynchronous by default. Failover to a lagging replica drops the writes that did not replicate.
+      brief: |
+        1. Confirm the replication lag pattern - the replica had
+           buffered writes still in the master replication
+           backlog when the master went down. Those writes are
+           lost.
+        2. The 30-second-old writes that DID replicate are
+           visible. Newer ones are not. Application logic that
+           assumes write-then-read consistency breaks.
+        3. From the Dan Luu postmortems collection - the
+           Discord postmortem describes a similar Redis
+           failover incident where a GCP migration "caused
+           the node to incorrectly drop offline".
+        4. Mitigations during the incident - app should treat
+           cache as a hint, not a source of truth. Fall back
+           to the source-of-truth store for missing keys
+           (with rate limiting, see the fallback-storm question).
+        5. Long-term - use WAIT command for critical writes
+           (synchronous replication to N replicas), or use
+           Redis Sentinel min-replicas-to-write to refuse
+           writes when not enough replicas are caught up.
+        6. Best practice - never treat cache as source of truth.
+           Cache is best-effort.
+      deep: |
+        The fundamental issue - Redis chose AP (availability +
+        partition-tolerance) over consistency. Failover happens
+        fast and may drop unreplicated writes. You can tune
+        toward CP with WAIT and min-replicas-to-write, but you
+        sacrifice availability under partition.
+
+        This is why Redis is a cache, not a database.
+      common_mistakes: |
+        Junior: assumes Redis replication is synchronous.
+
+        Senior: understands the async tradeoff, uses cache as
+        cache, treats source-of-truth queries differently from
+        cache hits.
+      real_world_examples: |
+        Discord postmortem documented in the Dan Luu collection
+        describes a Redis instance "acting as the primary for
+        a highly-available cluster" failing in unexpected ways
+        during cloud platform maintenance.
+      tradeoffs: |
+        Async replication - fast failover, possible data loss.
+        WAIT N - durable to N replicas but blocks the client.
+        min-replicas-to-write - refuse writes under degraded
+        replication (give up availability for safety).
+      related_concepts: [redis-cluster, async-replication, WAIT-command, min-replicas-to-write, sentinel]
+    follow_ups:
+      - What does the Redis WAIT command do and what are its limits?
+      - Why is "cache as source of truth" generally considered an anti-pattern?
+
+  - slug: consumer-group-offset-reset-incident
+    title: A consumer group was paused for a maintenance window. When restarted with auto.offset.reset = latest, you lost 6 hours of messages. Why?
+    difficulty: medium
+    frequency: medium
+    tags: [incident, kafka, offset, consumer-group]
+    source_repo: danluu-postmortems
+    source_url: https://github.com/danluu/post-mortems
+    source_section: "Config Errors"
+    body: |
+      You paused a consumer group for a 6-hour maintenance window.
+      The retention period on the topic is 4 hours. When the
+      consumers came back, they had no stored offset (it had
+      expired) and the configured auto.offset.reset was "latest".
+      You discovered 6 hours of unprocessed messages were gone.
+      Walk through how this happened and how to recover.
+    answer:
+      hint: auto.offset.reset fires when no committed offset exists OR when the committed offset is out of range. "latest" skips to the head, dropping the gap.
+      brief: |
+        1. Two compounding configurations created the loss -
+           offsets.retention.minutes (broker config, default 7
+           days now but used to be 24h) deleted the consumer
+           groups committed offset, and auto.offset.reset =
+           latest seeked to the tail when the consumer found
+           no committed offset.
+        2. Recovery options are limited - if the topic
+           retention has not yet purged the messages (4-hour
+           retention means anything more than 4 hours old is
+           already gone), you cannot recover.
+        3. Verify what is actually still on disk - use
+           kafka-run-class kafka.tools.DumpLogSegments or
+           kafka-console-consumer with --from-beginning to see
+           the oldest available offset.
+        4. Postmortem fixes - extend offsets.retention.minutes,
+           use auto.offset.reset = earliest for at-least-once
+           pipelines that prefer reprocessing over skipping,
+           or never rely on auto-reset and require manual seek
+           on cold start.
+        5. Pause consumers without losing offsets - keep them
+           alive but with partition.assignment.strategy set so
+           they hold partitions; or take a snapshot of offsets
+           before pausing.
+      deep: |
+        The trap - auto.offset.reset has only two safe values
+        and both can hurt:
+        - earliest - reprocess from the start of retention,
+          can flood downstream with duplicates.
+        - latest - skip the gap, silently lose messages.
+        - none - throw on missing offset, force a human
+          decision.
+
+        Production-grade systems usually pick "none" and rely
+        on stored offsets, treating absence-of-offset as an
+        operator event.
+
+        From the Dan Luu collection - many postmortems involve
+        config-error categories where a default that "felt
+        safe" silently dropped data.
+      common_mistakes: |
+        Junior: changes to earliest, accidentally reprocesses
+        a week of data, causes downstream chaos.
+
+        Senior: knows the three reset modes, uses "none" in
+        production, separates "pause" from "stop".
+      tradeoffs: |
+        earliest - never lose, but duplicates.
+        latest - never duplicate, but lose.
+        none - safest, requires human attention.
+      related_concepts: [auto.offset.reset, offsets.retention.minutes, consumer-group-offsets, at-least-once, at-most-once]
+    follow_ups:
+      - Why is auto.offset.reset = none the safest production default?
+      - How would you "pause" a consumer group without risking offset expiration?
+
+  - slug: kafka-mm2-replication-lag
+    title: Your MirrorMaker 2 cross-region replication is 45 minutes behind. Producers in region A keep writing. What do you check?
+    difficulty: hard
+    frequency: low
+    tags: [incident, kafka, mirrormaker, cross-region, replication]
+    source_repo: danluu-postmortems
+    source_url: https://github.com/danluu/post-mortems
+    source_section: "Database"
+    body: |
+      You replicate critical topics from us-east-1 to eu-west-1
+      using MirrorMaker 2. Replication lag on the
+      orders.events.replica topic in eu-west-1 is at 45 minutes
+      and growing. The us-east-1 cluster is healthy. What is
+      going on and how do you triage?
+    answer:
+      hint: MM2 is itself a Kafka Connect cluster with source connector (read from us-east-1) and sink (write to eu-west-1). Lag can be in source, in transit, or in sink.
+      brief: |
+        1. Identify which stage is the bottleneck - source
+           connector consumer lag on us-east-1, network
+           throughput between regions, or producer-side
+           buffering on the eu-west-1 brokers.
+        2. Check MM2 connector status via Kafka Connect REST -
+           GET /connectors/mm2-source/status. A failed task
+           means the connector is not running at all.
+        3. Inspect MM2 consumer group on us-east-1 (the source
+           reader) - lag here equals how far behind the read
+           side is.
+        4. Check network metrics - inter-region throughput
+           tends to be capped. If 50 MB/s is the cap and
+           topic produce rate is 80 MB/s, you can never catch
+           up; you can only fall behind less or more.
+        5. Mitigation - increase MM2 task parallelism
+           (more tasks equal more partitions per connector
+           instance), increase batch size and compression to
+           pack more data per network call, prioritize the
+           topics that matter and delay the rest.
+        6. Long-term - if produce rate persistently exceeds
+           replication capacity, you cannot cross-region
+           replicate everything. Choose what is critical.
+      deep: |
+        MM2 specifics - it uses internal topics
+        (heartbeats, checkpoints, mm2-offsets) and a Kafka
+        Connect cluster. A misconfigured Connect cluster
+        (under-provisioned workers, REST port unreachable)
+        often surfaces as "MM2 is broken" when the actual
+        issue is the Connect runtime.
+
+        Lag in MM2 is multi-hop - source read lag plus
+        sink produce lag. Both must be measured.
+      common_mistakes: |
+        Junior: blames the network blindly.
+
+        Senior: separates source-read lag from sink-produce
+        lag, looks at task count vs partition count, and
+        considers whether produce rate exceeds inter-region
+        bandwidth.
+      tradeoffs: |
+        More MM2 tasks - more throughput, more cost, more
+        Connect-cluster resource pressure.
+        Larger batches and compression - higher throughput,
+        higher latency per record.
+        Selective replication - some topics catch up, others
+        fall further behind.
+      related_concepts: [mirrormaker-2, kafka-connect, cross-region, source-sink-lag, kafka-replication]
+    follow_ups:
+      - How is MM2 different from the original MirrorMaker, and what problems did MM2 solve?
+      - What is the difference between "checkpoint" and "heartbeat" topics in MM2?
+
+  # Cross-reference stubs (canonical questions in backend-engineer/production-debugging)
+  - slug: kafka-consumer-lag-after-rebalance
+    title: Your Kafka consumers are lagging heavily after a rebalance. Walk me through your debugging.
+    difficulty: hard
+    tags: [cross-reference, kafka, consumer-lag]
+    related_to: ["backend-engineer/production-debugging/kafka-consumer-lag-after-rebalance"]
+    answer:
+      brief: |
+        Covered in depth at backend-engineer/production-debugging/kafka-consumer-lag-after-rebalance. The canonical answer covers per-partition lag inspection, broker-side vs consumer-side rebalance distinction, max.poll.interval.ms diagnostics, and cooperative rebalancing.
+
+  - slug: stale-cache-after-deploy
+    title: After a deploy, users see stale data even though the database has the new value. The cache was supposed to be invalidated. Walk me through.
+    difficulty: medium
+    tags: [cross-reference, cache, invalidation]
+    related_to: ["backend-engineer/production-debugging/stale-cache-after-deploy"]
+    answer:
+      brief: |
+        Covered in depth at backend-engineer/production-debugging/stale-cache-after-deploy. The canonical answer covers cache-versioning strategies (version-in-key), the difference between TTL expiry and active invalidation, and the multi-region cache-coherence trap.
+
+  - slug: thundering-herd-on-cache-expiry
+    title: A popular key in your cache expired and now 10,000 concurrent requests are hammering the database to regenerate it. What pattern fixes this?
+    difficulty: medium
+    tags: [cross-reference, cache, thundering-herd]
+    related_to: ["backend-engineer/production-debugging/thundering-herd-on-cache-expiry"]
+    answer:
+      brief: |
+        Covered in depth at backend-engineer/production-debugging/thundering-herd-on-cache-expiry. The canonical answer covers single-flight / request coalescing, probabilistic early expiration, stale-while-revalidate, and using a distributed lock to gate the regeneration.

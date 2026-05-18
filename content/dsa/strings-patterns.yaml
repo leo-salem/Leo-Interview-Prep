@@ -1,0 +1,751 @@
+section: dsa
+topic:
+  slug: strings-patterns
+  name: Strings - Patterns and Problems
+  description: Classic string problems - sliding window, two pointers, palindromes, KMP, anagrams.
+  sort_order: 20
+
+questions:
+  - slug: valid-anagram
+    title: Determine if two strings are anagrams of each other
+    difficulty: easy
+    frequency: high
+    tags: [strings, hashing, sorting]
+    companies: [amazon, google, meta]
+    source_url: https://leetcode.com/problems/valid-anagram/
+    body: |
+      Given two strings `s` and `t`, return `true` if `t` is an anagram
+      of `s`, and `false` otherwise. An anagram is formed by rearranging
+      the letters of the original string using all the original letters
+      exactly once.
+    answer:
+      hint: Count character frequencies.
+      brief: |
+        Two approaches:
+
+        1. **Sort both strings** and compare. O(n log n) time, O(1) or
+           O(n) extra depending on sort.
+        2. **Count frequencies** in an array of size 26 (or a hashmap
+           for Unicode), then compare. O(n) time, O(1) extra for ASCII.
+
+        Frequency counting is the standard answer.
+      deep: |
+        For ASCII lowercase you can use a single int[26] array:
+        increment for chars in s, decrement for chars in t. If the array
+        is all zeros at the end -> anagram. This is one pass plus one
+        check, no extra hashmap overhead.
+
+        For arbitrary Unicode, use HashMap<Character, Integer>. Code
+        points outside the BMP need careful handling (use
+        codePointAt + iterate over int code points, not chars).
+      common_mistakes: |
+        - Comparing string lengths AFTER sorting both. Compare lengths
+          first - O(1) early reject.
+        - Using a single counter and adding for s / subtracting for t,
+          but never re-checking - you need to verify all counts hit 0.
+        - Assuming ASCII when the problem says Unicode.
+      tradeoffs: |
+        Sort vs count: sort is shorter to write and works for any
+        alphabet without size assumption; count is faster (O(n)) but
+        needs a known alphabet size or a hashmap.
+      related_concepts: [hashing, frequency-counter, sorting]
+      code_snippets:
+        - language: java
+          caption: Frequency counter (ASCII)
+          code: |
+            public boolean isAnagram(String s, String t) {
+              if (s.length() != t.length()) return false;
+              int[] freq = new int[26];
+              for (int i = 0; i < s.length(); i++) {
+                freq[s.charAt(i) - 'a']++;
+                freq[t.charAt(i) - 'a']--;
+              }
+              for (int f : freq) if (f != 0) return false;
+              return true;
+            }
+    follow_ups:
+      - How would you handle Unicode characters?
+      - How would you group all anagrams from a list of strings?
+
+  - slug: group-anagrams
+    title: Group an array of strings into anagram groups
+    difficulty: medium
+    frequency: high
+    tags: [strings, hashing]
+    companies: [amazon, google, meta, uber]
+    source_url: https://leetcode.com/problems/group-anagrams/
+    body: |
+      Given an array of strings, group the anagrams together. Return
+      a list of lists. Each group contains strings that are anagrams
+      of each other.
+    answer:
+      hint: What canonical key uniquely identifies an anagram class?
+      brief: |
+        Build a hashmap from a **canonical key** to a list of strings.
+        Two canonical-key options:
+
+        1. **Sorted string** - "eat" -> "aet". Simple, O(k log k) per
+           string where k = string length.
+        2. **Character count signature** - e.g. "a1e1t1" or a 26-element
+           int array converted to a key. O(k) per string.
+
+        Total: O(n * k log k) or O(n * k). Use whichever you can write
+        without bugs in the interview.
+      deep: |
+        For very long strings, the count signature wins because it
+        avoids sorting. But for typical interview inputs (short words),
+        sort is fast enough and reads more naturally.
+
+        In Java, `Arrays.sort(char[])` is faster than `String -> stream
+        -> sort -> collect` because it stays in primitive land.
+
+        For the count-based key, the trick in Java is converting int[26]
+        to a hashable key - either build a string like "#1#0#2..." or
+        wrap the int[] in a list (don't use int[] directly as a map key;
+        arrays use identity equals).
+      common_mistakes: |
+        - Using `int[]` directly as a HashMap key - arrays compare by
+          identity, not content.
+        - Forgetting that the output order doesn't matter but the input
+          order within each group may need to be preserved (check the
+          spec).
+        - Allocating a new int[26] per string and a new key string per
+          string when you could reuse a single buffer.
+      real_world_examples: |
+        - Deduplicating search queries that are typos of each other
+          (after normalization).
+        - Grouping permutations in a combinatorial enumeration.
+      related_concepts: [hashing, canonical-form, valid-anagram]
+      code_snippets:
+        - language: java
+          caption: Sorted-key grouping
+          code: |
+            public List<List<String>> groupAnagrams(String[] strs) {
+              Map<String, List<String>> groups = new HashMap<>();
+              for (String s : strs) {
+                char[] c = s.toCharArray();
+                Arrays.sort(c);
+                String key = new String(c);
+                groups.computeIfAbsent(key, k -> new ArrayList<>()).add(s);
+              }
+              return new ArrayList<>(groups.values());
+            }
+
+  - slug: longest-substring-without-repeating
+    title: Longest substring without repeating characters
+    difficulty: medium
+    frequency: high
+    tags: [strings, sliding-window, hashing]
+    companies: [amazon, google, meta, bloomberg]
+    source_url: https://leetcode.com/problems/longest-substring-without-repeating-characters/
+    body: |
+      Given a string `s`, find the length of the longest substring
+      that contains no repeated characters.
+
+      Example: "abcabcbb" -> 3 ("abc"). "bbbbb" -> 1 ("b").
+    answer:
+      hint: Sliding window with a hashmap of last seen index.
+      brief: |
+        Maintain a sliding window [left, right]. Expand `right` one
+        character at a time. If the new character is already inside the
+        window, move `left` past its previous occurrence. Track the
+        max window size.
+
+        Use a HashMap<Character, Integer> mapping char -> last seen
+        index so you can jump `left` directly instead of incrementing.
+
+        O(n) time, O(min(n, alphabet)) space.
+      deep: |
+        Two flavors of the sliding window:
+
+        1. **Set-based**: When you hit a duplicate, advance `left`
+           one-by-one removing chars from the set until the duplicate
+           is gone. Simple but O(2n) movements.
+
+        2. **Index-map-based**: When you see a duplicate, jump `left`
+           to `max(left, lastSeen[c] + 1)`. The `max` is critical -
+           the previous occurrence might be BEHIND `left` already, in
+           which case it's irrelevant.
+
+        Always update `lastSeen[c] = right` for the current char,
+        whether or not it caused a jump.
+
+        For pure ASCII you can use `int[128]` initialized to -1
+        instead of a HashMap for a 5-10x speedup.
+      common_mistakes: |
+        - Setting `left = lastSeen[c] + 1` without the `max(left, ...)` -
+          window can move backwards and double-count.
+        - Off-by-one in the window length: `right - left + 1`, not
+          `right - left`.
+        - Resetting the map on duplicate instead of keeping last-seen
+          indices.
+      real_world_examples: |
+        - DNA / protein sequence scanning for unique k-mers.
+        - URL query-parameter parsers detecting parameter collisions
+          inside a fixed lookback window.
+      tradeoffs: |
+        Sliding window beats brute force O(n^2) for any input where
+        the answer can be reasonably long. For very short strings or
+        very small alphabets it makes little difference.
+      related_concepts: [sliding-window, two-pointer, hashing]
+      code_snippets:
+        - language: java
+          caption: Sliding window with last-seen map
+          code: |
+            public int lengthOfLongestSubstring(String s) {
+              int[] lastSeen = new int[128];
+              Arrays.fill(lastSeen, -1);
+              int left = 0, best = 0;
+              for (int right = 0; right < s.length(); right++) {
+                char c = s.charAt(right);
+                if (lastSeen[c] >= left) left = lastSeen[c] + 1;
+                lastSeen[c] = right;
+                best = Math.max(best, right - left + 1);
+              }
+              return best;
+            }
+    follow_ups:
+      - What if you wanted the longest substring with AT MOST K distinct chars?
+      - What if you wanted the longest substring with EXACTLY K distinct chars?
+
+  - slug: longest-palindromic-substring
+    title: Find the longest palindromic substring
+    difficulty: medium
+    frequency: high
+    tags: [strings, palindrome, dp, expand-around-center]
+    companies: [amazon, google, meta]
+    source_url: https://leetcode.com/problems/longest-palindromic-substring/
+    body: |
+      Given a string `s`, return the longest substring of `s` that is
+      a palindrome.
+    answer:
+      hint: Expand around each center; remember palindromes have odd or even length.
+      brief: |
+        Three real approaches:
+
+        1. **Expand around center**: For each index, try expanding both
+           as an odd-length palindrome (single-char center) and as an
+           even-length palindrome (two-char center). O(n^2) time,
+           O(1) space. **Best for interviews.**
+
+        2. **DP table**: dp[i][j] = true if s[i..j] is a palindrome.
+           Fill by length. O(n^2) time and O(n^2) space.
+
+        3. **Manacher's algorithm**: O(n). Rarely expected; mention
+           it as the optimal-known.
+      deep: |
+        Expand-around-center loop:
+
+        ```
+        for i in 0..n-1:
+          len1 = expand(i, i)        // odd
+          len2 = expand(i, i + 1)    // even
+          if max(len1, len2) > best, update best + bounds
+        ```
+
+        The trick everyone misses: you must check BOTH parities at
+        every center, because "abba" has its center between two chars,
+        not on one.
+
+        Manacher's idea: insert separators ("a#b#b#a") so all
+        palindromes become odd-length, then use previously computed
+        palindrome radii to skip work via symmetry. Worth knowing the
+        name + complexity, not always worth implementing under
+        interview pressure.
+      common_mistakes: |
+        - Forgetting the even-length case - "cbbd" returns "b"
+          instead of "bb".
+        - Recomputing the substring on every expansion instead of
+          tracking [start, end] indices and slicing once at the end.
+        - Treating the empty string as a bug case - just return "".
+      real_world_examples: |
+        - Bioinformatics: detecting reverse-complement palindromes in
+          DNA (restriction enzyme cut sites).
+        - Compression: longest-common-substring variants.
+      tradeoffs: |
+        Expand-around-center: best time/space ratio for interviews,
+        very readable. DP: easier to extend to "count all palindromic
+        substrings" or "palindrome partitioning DP". Manacher: optimal
+        but error-prone.
+      related_concepts: [palindrome, dp, two-pointer, manacher]
+      code_snippets:
+        - language: java
+          caption: Expand around center
+          code: |
+            public String longestPalindrome(String s) {
+              if (s == null || s.isEmpty()) return "";
+              int start = 0, end = 0;
+              for (int i = 0; i < s.length(); i++) {
+                int len1 = expand(s, i, i);
+                int len2 = expand(s, i, i + 1);
+                int len = Math.max(len1, len2);
+                if (len > end - start) {
+                  start = i - (len - 1) / 2;
+                  end = i + len / 2;
+                }
+              }
+              return s.substring(start, end + 1);
+            }
+            private int expand(String s, int l, int r) {
+              while (l >= 0 && r < s.length() && s.charAt(l) == s.charAt(r)) {
+                l--; r++;
+              }
+              return r - l - 1;
+            }
+
+  - slug: valid-palindrome
+    title: Check if a string is a palindrome (ignoring case + non-alphanumerics)
+    difficulty: easy
+    frequency: high
+    tags: [strings, two-pointer]
+    companies: [meta, amazon, microsoft]
+    source_url: https://leetcode.com/problems/valid-palindrome/
+    body: |
+      Given a string `s`, return `true` if it reads the same forward
+      and backward after removing all non-alphanumeric characters and
+      lowercasing. Example: "A man, a plan, a canal: Panama" -> true.
+    answer:
+      hint: Two pointers from both ends; skip non-alphanumerics.
+      brief: |
+        Two pointers: `l = 0`, `r = n - 1`. Skip past any non-
+        alphanumeric on either side, then compare lowercased chars.
+        Mismatch -> return false. Pointers meet -> return true.
+
+        O(n) time, O(1) space.
+      common_mistakes: |
+        - Building a cleaned-and-lowercased copy first - works but
+          uses O(n) extra space. The in-place two-pointer is the
+          expected answer.
+        - Using `Character.isLetter()` when the spec says
+          alphanumeric (digits should count).
+        - Bound bugs: forgetting `l < r` inside the skip loops, walking
+          off the end.
+      tradeoffs: |
+        Build-cleaned-copy version is more readable; two-pointer is
+        what the interviewer wants to see.
+      related_concepts: [two-pointer, palindrome]
+      code_snippets:
+        - language: java
+          caption: Two-pointer in place
+          code: |
+            public boolean isPalindrome(String s) {
+              int l = 0, r = s.length() - 1;
+              while (l < r) {
+                while (l < r && !Character.isLetterOrDigit(s.charAt(l))) l++;
+                while (l < r && !Character.isLetterOrDigit(s.charAt(r))) r--;
+                if (Character.toLowerCase(s.charAt(l))
+                    != Character.toLowerCase(s.charAt(r))) return false;
+                l++; r--;
+              }
+              return true;
+            }
+    follow_ups:
+      - What if you can delete AT MOST one character?
+      - What if you're allowed K deletions?
+
+  - slug: string-to-integer-atoi
+    title: Implement atoi (string to integer)
+    difficulty: medium
+    frequency: medium
+    tags: [strings, parsing, edge-cases]
+    companies: [amazon, meta, microsoft]
+    source_url: https://leetcode.com/problems/string-to-integer-atoi/
+    body: |
+      Convert a string to a 32-bit signed integer (similar to C/C++'s
+      atoi). Rules:
+
+      1. Skip leading whitespace.
+      2. Read optional '+' or '-'.
+      3. Read digits until a non-digit. Ignore everything after.
+      4. Clamp to [INT_MIN, INT_MAX] on overflow.
+      5. If no digits read, return 0.
+    answer:
+      hint: This problem is 100% about edge cases, not the algorithm.
+      brief: |
+        A simple state machine / linear scan. The "algorithm" is
+        trivial - the difficulty is enumerating and handling every
+        edge case:
+
+        - Empty string -> 0
+        - Pure whitespace -> 0
+        - "+", "-", "+-2", "-+5" -> 0
+        - "  -42abc" -> -42
+        - "words 123" -> 0 (no digits BEFORE non-digit, non-sign)
+        - "9999999999999" -> INT_MAX
+        - "-9999999999999" -> INT_MIN
+        - Leading zeros -> ignored
+      deep: |
+        Overflow detection without using long:
+
+        ```
+        if (result > INT_MAX / 10 ||
+           (result == INT_MAX / 10 && digit > INT_MAX % 10)) {
+          return sign == 1 ? INT_MAX : INT_MIN;
+        }
+        ```
+
+        Most interview answers cheat and accumulate into `long`, then
+        clamp. That's fine and shorter - but mention you'd switch to
+        the explicit overflow check if `long` isn't available (e.g.,
+        in environments without 64-bit ints).
+      common_mistakes: |
+        - Treating leading '+' as an error - it's valid.
+        - Accumulating in `int` and getting silent overflow.
+        - Forgetting that input like "   +0 123" returns 0 (digits stop
+          at the space).
+        - Returning Integer.MIN_VALUE * -1 - overflow trap.
+      tradeoffs: |
+        Long-accumulator: clean and safe; explicit overflow check:
+        no 64-bit dependency, slightly faster.
+      related_concepts: [parsing, state-machine, overflow]
+
+  - slug: implement-strstr-kmp
+    title: Implement strstr / substring search (KMP)
+    difficulty: medium
+    frequency: medium
+    tags: [strings, kmp, pattern-matching]
+    companies: [google, amazon, meta]
+    source_url: https://leetcode.com/problems/find-the-index-of-the-first-occurrence-in-a-string/
+    body: |
+      Return the index of the first occurrence of `needle` in
+      `haystack`, or -1 if not found. (Like C's `strstr`.)
+    answer:
+      hint: Naive is O(n*m). KMP is O(n+m) via the failure function.
+      brief: |
+        Two answers depending on what the interviewer wants:
+
+        1. **Naive sliding compare**: For each `i` in haystack, compare
+           needle[0..m-1] with haystack[i..i+m-1]. O(n*m) worst case
+           ("aaaaa" / "aaab"). Fine for short inputs.
+
+        2. **KMP**: Precompute the **failure function** (longest
+           proper prefix of needle that's also a suffix) so that on
+           mismatch you can shift the pattern intelligently instead
+           of restarting. O(n + m).
+
+        Always say "I'd use Java's String.indexOf in production -
+        the JDK uses a sufficiently optimized search."
+      deep: |
+        **Failure function** (also called LPS - "longest proper
+        prefix that is also suffix"):
+
+        For pattern "ababaca":
+        - lps[0] = 0
+        - lps[1] = 0  (a != b)
+        - lps[2] = 1  ("a" matches the start)
+        - lps[3] = 2  ("ab")
+        - lps[4] = 3  ("aba")
+        - lps[5] = 0  (mismatch resets)
+        - lps[6] = 1  ("a")
+
+        Search phase: on mismatch at pattern index `j`, instead of
+        rewinding the text pointer `i`, you set `j = lps[j-1]` and
+        keep `i` where it is. This is what makes KMP O(n+m).
+
+        Boyer-Moore and Rabin-Karp are alternatives worth naming;
+        BM is the fastest in practice for English text, Rabin-Karp
+        is the one to mention for multi-pattern search via rolling
+        hash.
+      common_mistakes: |
+        - Confusing prefix length with index (off-by-one in LPS).
+        - On mismatch in the search phase, decrementing `i` instead of
+          leaving it - defeats the whole point of KMP.
+        - Handling the empty needle inconsistently - by convention,
+          return 0.
+      real_world_examples: |
+        - `grep`, `git grep` and many `*grep` tools mix Boyer-Moore,
+          BM-Horspool, and KMP variants depending on pattern length
+          and alphabet.
+        - Bioinformatics motif search.
+        - Intrusion detection signature matching.
+      tradeoffs: |
+        Naive: O(n*m) but constant factors low - wins for short
+        patterns. KMP: O(n+m) but more code and worse cache behavior.
+        Boyer-Moore: best average case for long patterns + large
+        alphabets. Rabin-Karp: best when you need to search for many
+        patterns at once (rolling hash).
+      related_concepts: [kmp, boyer-moore, rabin-karp, rolling-hash]
+      code_snippets:
+        - language: java
+          caption: KMP search
+          code: |
+            public int strStr(String haystack, String needle) {
+              if (needle.isEmpty()) return 0;
+              int[] lps = buildLps(needle);
+              int i = 0, j = 0;
+              while (i < haystack.length()) {
+                if (haystack.charAt(i) == needle.charAt(j)) {
+                  i++; j++;
+                  if (j == needle.length()) return i - j;
+                } else if (j > 0) {
+                  j = lps[j - 1];
+                } else {
+                  i++;
+                }
+              }
+              return -1;
+            }
+            private int[] buildLps(String p) {
+              int[] lps = new int[p.length()];
+              int len = 0;
+              for (int i = 1; i < p.length(); ) {
+                if (p.charAt(i) == p.charAt(len)) {
+                  lps[i++] = ++len;
+                } else if (len > 0) {
+                  len = lps[len - 1];
+                } else {
+                  lps[i++] = 0;
+                }
+              }
+              return lps;
+            }
+    follow_ups:
+      - What about searching for multiple patterns at once? (Aho-Corasick)
+      - What if the haystack is a stream you can only read once?
+
+  - slug: minimum-window-substring
+    title: Minimum window substring containing all characters of T
+    difficulty: hard
+    frequency: high
+    tags: [strings, sliding-window, hashing]
+    companies: [amazon, google, meta, linkedin]
+    source_url: https://leetcode.com/problems/minimum-window-substring/
+    body: |
+      Given strings `s` and `t`, find the smallest substring of `s`
+      that contains every character of `t` (with multiplicity). Return
+      "" if none exists.
+
+      Example: s = "ADOBECODEBANC", t = "ABC" -> "BANC".
+    answer:
+      hint: Sliding window + counter of "how many required chars are still missing".
+      brief: |
+        Sliding window. Maintain:
+
+        - `need` map: char -> required count from `t`.
+        - `have` count: how many required chars (with multiplicity)
+          the current window currently satisfies.
+        - When `have == required`, try shrinking the left side.
+
+        Expand right; whenever the window covers all of `t`, shrink
+        left while it still covers. Track min window seen. O(|s| + |t|).
+      deep: |
+        Key trick: don't compare two maps on every step. Track a single
+        integer `have` (how many DISTINCT required chars are currently
+        at the required count) and compare `have == required` where
+        `required = need.size()`.
+
+        On expansion: if `windowCount[c] == need[c]` after incrementing,
+        `have++`.
+
+        On contraction: if `windowCount[c] == need[c] - 1` after
+        decrementing, `have--` (we just dropped below requirement).
+
+        Why this matters: comparing two HashMaps is O(alphabet) per
+        step, ballooning the complexity. The counter trick keeps it
+        truly O(n).
+      common_mistakes: |
+        - Comparing the entire `windowCount` map vs `need` map on every
+          window move - O(n * alphabet) instead of O(n).
+        - Shrinking the window with a `while` but forgetting to track
+          the best window BEFORE shrinking past validity.
+        - Not handling duplicate chars in `t` - e.g. t="AABC" needs
+          two A's, not one.
+      tradeoffs: |
+        Sliding window is asymptotically optimal. The implementation
+        is fragile - lots of off-by-one risk. Practice writing it from
+        scratch a few times before the interview.
+      related_concepts: [sliding-window, longest-substring-without-repeating]
+      code_snippets:
+        - language: java
+          caption: Sliding window with have/required counter
+          code: |
+            public String minWindow(String s, String t) {
+              if (s.length() < t.length()) return "";
+              int[] need = new int[128];
+              int required = 0;
+              for (char c : t.toCharArray()) {
+                if (need[c]++ == 0) required++;
+              }
+              int[] have = new int[128];
+              int satisfied = 0, left = 0, bestLen = Integer.MAX_VALUE, bestL = 0;
+              for (int right = 0; right < s.length(); right++) {
+                char c = s.charAt(right);
+                have[c]++;
+                if (need[c] > 0 && have[c] == need[c]) satisfied++;
+                while (satisfied == required) {
+                  if (right - left + 1 < bestLen) {
+                    bestLen = right - left + 1;
+                    bestL = left;
+                  }
+                  char lc = s.charAt(left++);
+                  have[lc]--;
+                  if (need[lc] > 0 && have[lc] < need[lc]) satisfied--;
+                }
+              }
+              return bestLen == Integer.MAX_VALUE
+                ? "" : s.substring(bestL, bestL + bestLen);
+            }
+    follow_ups:
+      - What if you wanted the smallest window containing at least K of every required char?
+      - How would you adapt this if the alphabet was Unicode (full BMP)?
+
+  - slug: word-break
+    title: Word Break - can string be segmented from a dictionary?
+    difficulty: medium
+    frequency: high
+    tags: [strings, dp, trie]
+    companies: [amazon, google, meta]
+    source_url: https://leetcode.com/problems/word-break/
+    body: |
+      Given a string `s` and a dictionary of words, return true if
+      `s` can be segmented into a space-separated sequence of one or
+      more dictionary words. Words may be reused.
+    answer:
+      hint: DP - is s[0..i] segmentable?
+      brief: |
+        Let `dp[i]` = "s[0..i)" can be segmented.
+
+        - `dp[0] = true` (empty prefix).
+        - `dp[i] = true` if there exists `j < i` such that `dp[j]` is
+          true and `s[j..i)` is in the dictionary.
+
+        Answer: `dp[n]`. O(n^2 * w) where w is max word length, or
+        O(n * w) if you only try j values within max-word-length of i.
+
+        Put the dictionary in a `HashSet<String>` for O(1) lookup.
+      deep: |
+        Two optimizations that matter in interviews:
+
+        1. **Bound inner loop by max word length**: only try `j` such
+           that `i - j <= maxWordLen`. Reduces work for short
+           dictionaries.
+
+        2. **Trie**: walk the trie from position `i` and on every
+           terminal node mark `dp[i + matchedLen] = true`. Removes
+           substring hashing overhead.
+
+        For "Word Break II" (return all segmentations), DP alone is
+        not enough because the output can be exponential. Use memoized
+        recursion returning `List<String>`.
+      common_mistakes: |
+        - Brute-force recursion without memoization - exponential.
+        - Iterating `j` from 0 to i and creating a new substring every
+          time - quadratic-string-build penalty. Use trie or
+          bound-by-maxLen.
+        - Forgetting `dp[0] = true`.
+      real_world_examples: |
+        - Chinese / Japanese text segmentation (no spaces between
+          words).
+        - Compound-word splitting in spell-check.
+        - Hashtag splitter ("#wordbreak" -> "word break").
+      related_concepts: [dp, trie, memoization]
+      code_snippets:
+        - language: java
+          caption: DP with set lookup
+          code: |
+            public boolean wordBreak(String s, List<String> wordDict) {
+              Set<String> dict = new HashSet<>(wordDict);
+              int n = s.length(), maxLen = 0;
+              for (String w : dict) maxLen = Math.max(maxLen, w.length());
+              boolean[] dp = new boolean[n + 1];
+              dp[0] = true;
+              for (int i = 1; i <= n; i++) {
+                for (int j = Math.max(0, i - maxLen); j < i; j++) {
+                  if (dp[j] && dict.contains(s.substring(j, i))) {
+                    dp[i] = true;
+                    break;
+                  }
+                }
+              }
+              return dp[n];
+            }
+    follow_ups:
+      - How would you return all possible segmentations?
+      - How would you handle a dictionary of millions of words?
+
+  - slug: encode-decode-strings
+    title: Encode and decode a list of strings for transport
+    difficulty: medium
+    frequency: medium
+    tags: [strings, design, serialization]
+    companies: [google, meta, amazon]
+    source_url: https://leetcode.com/problems/encode-and-decode-strings/
+    body: |
+      Design an algorithm to encode a list of strings into a single
+      string, and decode that single string back into the original
+      list. The encoded string must be unambiguous regardless of what
+      characters the original strings contained (including any
+      delimiter you might pick).
+    answer:
+      hint: A naive delimiter fails because the delimiter might appear in the data.
+      brief: |
+        Length-prefix encoding: for each string, write its length,
+        then a separator, then the string itself.
+
+        Example: ["hello", "wo:rld"] -> "5:hello6:wo:rld"
+
+        On decode: read digits up to the ':', take that many chars,
+        repeat.
+
+        Why this works: the length tells you EXACTLY how many bytes
+        to read, so embedded colons (or any other char) inside the
+        payload are not a problem.
+      deep: |
+        Alternative encodings:
+
+        - **Escape the delimiter**: pick "#" as separator, escape
+          every "#" in data as "##". Works, but error-prone and slow.
+        - **Use a char that can't appear**: if you control the source,
+          maybe (e.g., null byte). Fragile assumption.
+        - **JSON / protobuf**: in production, just use these. In an
+          interview the question is testing whether you spot the
+          delimiter-collision pitfall.
+
+        Edge cases to call out:
+
+        - Empty list -> empty string.
+        - Empty string in the list -> "0:".
+        - Very long strings -> length prefix grows but still correct.
+      common_mistakes: |
+        - Using a delimiter and assuming it won't appear in the data
+          ("they probably won't have ':' in input").
+        - Decoding by `split(":")` instead of reading exactly `len`
+          bytes.
+        - Integer parsing overflow on attacker-controlled length
+          prefix (production concern).
+      real_world_examples: |
+        - HTTP `Content-Length` headers.
+        - Redis protocol (RESP) uses length-prefixed bulk strings.
+        - Kafka's wire protocol.
+        - Most binary framing protocols.
+      tradeoffs: |
+        Length-prefix: simple, robust, slightly larger output. Escaped
+        delimiter: smaller for unrestricted data with rare delimiters.
+        Schema-based (protobuf): smallest + fastest but requires
+        shared schema.
+      related_concepts: [serialization, framing, wire-protocol]
+      code_snippets:
+        - language: java
+          caption: Length-prefix encoder/decoder
+          code: |
+            public String encode(List<String> strs) {
+              StringBuilder sb = new StringBuilder();
+              for (String s : strs) {
+                sb.append(s.length()).append(':').append(s);
+              }
+              return sb.toString();
+            }
+            public List<String> decode(String s) {
+              List<String> out = new ArrayList<>();
+              int i = 0;
+              while (i < s.length()) {
+                int colon = s.indexOf(':', i);
+                int len = Integer.parseInt(s.substring(i, colon));
+                out.add(s.substring(colon + 1, colon + 1 + len));
+                i = colon + 1 + len;
+              }
+              return out;
+            }
+    follow_ups:
+      - How would this change if encoded bytes had to be ASCII-safe?
+      - How would you handle very large strings without buffering all in memory?

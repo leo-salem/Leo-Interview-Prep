@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}Mock interview · Interview Prep{% endblock %}
+
+{% block crumbs %}
+<a href="/">Home</a><span class="sep">/</span><strong>Mock interview</strong>
+{% endblock %}
+
+{% block main_class %}narrow{% endblock %}
+
+{% block content %}
+<h1>Mock interview</h1>
+<p class="muted">Pick the question pool, then click Start. We'll show one question at a time with reveal buttons and ask you to rate yourself after each.</p>
+
+<form method="post" action="/mock/start" class="qbody" style="display:grid;gap:14px;">
+  <label style="display:grid;gap:6px;">
+    <span class="muted small">Section (optional)</span>
+    <select name="section_slug" style="padding:8px 10px;background:var(--panel-2);color:var(--text);border:1px solid var(--border);border-radius:6px;">
+      <option value="">Any section</option>
+      {% for s in sections %}
+      <option value="{{ s.slug }}">{{ s.name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+
+  <label style="display:grid;gap:6px;">
+    <span class="muted small">Difficulty (optional)</span>
+    <select name="difficulty" style="padding:8px 10px;background:var(--panel-2);color:var(--text);border:1px solid var(--border);border-radius:6px;">
+      <option value="">Any</option>
+      <option value="easy">Easy</option>
+      <option value="medium">Medium</option>
+      <option value="hard">Hard</option>
+    </select>
+  </label>
+
+  <label style="display:grid;gap:6px;">
+    <span class="muted small">Company tag (optional - e.g. amazon, google)</span>
+    <input type="text" name="company" placeholder="amazon" style="padding:8px 10px;background:var(--panel-2);color:var(--text);border:1px solid var(--border);border-radius:6px;" />
+  </label>
+
+  <label style="display:grid;gap:6px;">
+    <span class="muted small">Number of questions</span>
+    <input type="number" name="target_count" value="10" min="1" max="50"
+           style="padding:8px 10px;background:var(--panel-2);color:var(--text);border:1px solid var(--border);border-radius:6px;width:120px;" />
+  </label>
+
+  <div>
+    <button class="btn btn-primary" type="submit">Start session</button>
+  </div>
+</form>
+
+{% if recent %}
+<h2 style="margin-top:32px;">Recent sessions</h2>
+<div class="qlist">
+  {% for s in recent %}
+  <a class="qlist-row" href="/mock/{{ s.id }}/finish">
+    <span class="qtitle">
+      Session #{{ s.id }} - {{ s.mode.value }}
+      <div class="muted small">
+        {{ s.started_at.strftime('%Y-%m-%d %H:%M') }} -
+        {{ s.attempts|length }}/{{ s.target_count }} attempted
+        {% if s.finished_at %}- finished{% else %}- in progress{% endif %}
+      </div>
+    </span>
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}

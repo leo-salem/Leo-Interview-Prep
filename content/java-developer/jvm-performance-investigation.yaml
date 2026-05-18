@@ -1,0 +1,1168 @@
+section: java-developer
+topic:
+  slug: jvm-performance-investigation
+  name: JVM Performance - Real Investigations
+  description: Senior Java interview questions framed as performance investigations. Heap, GC, latency, throughput - all scenario-based.
+  sort_order: 80
+
+questions:
+  - slug: g1gc-latency-spike
+    title: Your JVM latency spiked after enabling G1GC. Why might that happen?
+    difficulty: hard
+    frequency: medium
+    tags: [jvm, g1gc, gc-tuning, latency]
+    companies: [oracle, datadog, uber, amazon]
+    body: |
+      Your team switched a long-running Java service from Parallel
+      GC to G1GC for "better pause times". After deployment, p99
+      latency actually got WORSE. Throughput dropped 10%. Why
+      might this happen and what would you do?
+    answer:
+      hint: G1's design trades throughput for pause predictability. Mis-tuning makes it the worst of both worlds.
+      brief: |
+        Common reasons G1 underperforms after the switch:
+
+        1. **Heap too small** - G1 needs headroom for its region-
+           based collection. Below ~6GB, ParallelGC or even SerialGC
+           often wins.
+        2. **`MaxGCPauseMillis` set too aggressively** - tells G1 to
+           target short pauses, which forces more frequent and less
+           productive collections.
+        3. **Humongous objects** - any allocation >50% of region
+           size (1MB-32MB depending on heap) goes straight to the
+           old gen via humongous allocation. If your code has many,
+           G1 thrashes.
+        4. **Mixed GC tuning unchanged** - G1 has different knobs;
+           Parallel-era settings might be hurting it.
+        5. **Old metaspace / code cache pressure** - GC type doesn't
+           affect these; the "fix" you tried doesn't address what
+           was actually wrong.
+
+        Debugging approach:
+        - Enable GC logging with histograms
+          (`-Xlog:gc*=info:file=gc.log`).
+        - Use `gceasy.io` or analyze gc.log directly - look for
+          frequent mixed GCs, humongous allocations, evacuation
+          failures.
+        - Profile allocation rate - high alloc rate is the root
+          cause of GC pressure regardless of collector.
+      deep: |
+        When G1 is the wrong choice:
+        - Small heap (<6 GB) where ParallelGC's throughput-
+          oriented design wins.
+        - Batch workloads where pause time doesn't matter but
+          throughput does - ParallelGC.
+        - Extreme low-latency requirements - ZGC or Shenandoah
+          (sub-ms pauses, but lower throughput).
+
+        When G1 shines:
+        - Medium-large heaps (4-32 GB) with mixed allocation
+          patterns and human-visible latency requirements.
+
+        **Humongous allocations** deserve special attention.
+        A G1 region is heap-size / 2048, capped at 32MB. An
+        allocation >= 50% of region size is "humongous" - it
+        bypasses the young gen entirely, goes to a special
+        humongous region in old gen, and must be specifically
+        cleaned up by a full GC (older Java) or mixed GC
+        (newer).
+
+        Spotting them: in gc.log, look for `Humongous allocations`
+        in the "Pre Evacuate Collection Set" phase.
+
+        Fixes:
+        - Increase `-XX:G1HeapRegionSize` so allocations stop
+          being humongous (round up to next power of 2, max 32M).
+        - Refactor code to avoid huge allocations (chunk large
+          byte arrays).
+
+        **MaxGCPauseMillis** is a TARGET, not a guarantee. Setting
+        it to 10ms when your allocation rate would need 5ms of GC
+        per second is unphysical - G1 just runs collections
+        constantly trying.
+
+        Senior signal: you mention **ZGC and Shenandoah** as
+        alternatives when latency really matters - both are
+        concurrent and achieve sub-ms pauses at the cost of
+        higher CPU and slightly lower throughput. Java 21
+        production-ready ZGC is generational, addressing its
+        earlier throughput concerns.
+      common_mistakes: |
+        Weak answers:
+
+        - "Switch back to ParallelGC" - might be correct but
+          shows no diagnosis.
+        - "Increase the heap" - sometimes helps but might mask
+          the real allocation issue.
+        - Tuning by trial-and-error without GC logs.
+        - Not knowing G1's region size or humongous threshold.
+      real_world_examples: |
+        Strong answer pattern:
+
+        "First I'd look at gc.log - frequency of mixed GCs,
+        any humongous allocations, evacuation failures. If
+        humongous allocations are frequent, the region size
+        is too small for our workload; increase it. If mixed
+        GCs are firing constantly, MaxGCPauseMillis might be
+        too aggressive. If allocation rate is genuinely high,
+        ParallelGC is probably the right collector for this
+        service - G1 trades throughput for pause predictability
+        and our throughput requirements make that a bad trade."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you understand WHY G1 exists vs. other collectors?
+        - Do you know the knobs and the cost of tuning them
+          wrong?
+        - Do you have a debugging methodology, not just guesses?
+      related_concepts: [g1gc, zgc, shenandoah, parallel-gc, humongous-allocation, gc-tuning]
+    follow_ups:
+      - When would you prefer ParallelGC over G1?
+      - How do humongous allocations affect G1?
+      - What's the difference between ZGC and Shenandoah?
+      - How do you decide MaxGCPauseMillis?
+
+  - slug: synchronized-vs-reentrantlock-perf
+    title: Why might `synchronized` outperform `ReentrantLock` in some JVM versions?
+    difficulty: hard
+    frequency: medium
+    tags: [jvm, synchronization, biased-locking, jit]
+    companies: [oracle, jane-street, hft]
+    body: |
+      A common belief is that `ReentrantLock` is "faster and more
+      flexible" than `synchronized`. Yet on modern JVMs benchmarks
+      sometimes show `synchronized` winning on simple critical
+      sections. Why?
+    answer:
+      hint: The JIT has been optimizing `synchronized` for 20+ years. Biased locking, lock coarsening, lock elision.
+      brief: |
+        JVM optimizations that apply to `synchronized` but not
+        to `ReentrantLock`:
+
+        1. **Biased locking** (HotSpot, deprecated in Java 15+):
+           the first thread to acquire an uncontended monitor
+           "biases" the lock to itself - subsequent acquires are
+           essentially free (no atomic op). Was huge for
+           single-threaded paths through "synchronized" code.
+
+        2. **Lock coarsening**: JIT merges adjacent
+           `synchronized` blocks on the same object into one,
+           reducing lock acquire/release overhead.
+
+        3. **Lock elision**: escape analysis proves an object is
+           not visible to other threads, so the lock can be
+           dropped entirely.
+
+        4. **Lightweight / fast-path locking**: when contention
+           is low, uncontested acquires use just a few CAS
+           operations on the object header, not a kernel-level
+           mutex.
+
+        `ReentrantLock` is a regular Java object - the JIT can't
+        treat it specially. It's a Java implementation built on
+        `AbstractQueuedSynchronizer`, which uses CAS + park/unpark
+        - good but not specially optimized.
+      deep: |
+        **When `ReentrantLock` wins**:
+        - High contention (the JUC tunings around AQS handle
+          queue management better than legacy monitor).
+        - Need for `tryLock(timeout)` - can't do this with
+          `synchronized`.
+        - Need for multiple condition variables on one lock
+          (`Lock.newCondition()`).
+        - Need for fairness (FIFO ordering) - synchronized is
+          always unfair.
+        - Lock acquisition in one method, release in another
+          (not possible with `synchronized` block scoping).
+
+        **When `synchronized` wins**:
+        - Simple critical sections, uncontested or
+          low-contention.
+        - Code on a hot path where JIT optimizations kick in.
+
+        **JVM version matters**:
+        - Java 6-8: biased locking was huge for many workloads.
+        - Java 15+: biased locking deprecated by default;
+          performance assumptions shifted.
+        - Java 21+ with virtual threads: a thread BLOCKING in a
+          `synchronized` block PINS the carrier thread (can't
+          unmount). Same code with `ReentrantLock` doesn't
+          pin. This is a real-world reason to prefer
+          `ReentrantLock` in virtual-thread code.
+
+        Senior signal: you mention virtual thread pinning as a
+        modern reason to prefer `ReentrantLock` in Java 21+
+        services. JEP 491 in Java 24 addresses this for
+        `synchronized` but isn't ubiquitous yet.
+
+        Microbenchmark warning: any benchmark comparing locks
+        needs JMH; naive `System.nanoTime()` loops lie because
+        of JIT optimization phases.
+      common_mistakes: |
+        Weak answers:
+
+        - "ReentrantLock is always faster" - 2000s-era received
+          wisdom, no longer reliable.
+        - Not knowing biased locking exists.
+        - Confusing "more flexible" (true) with "faster" (depends).
+        - Not knowing about virtual thread pinning.
+      real_world_examples: |
+        Strong answer pattern:
+
+        "On older JVMs (Java 6-8) biased locking made
+        `synchronized` nearly free for uncontested paths -
+        single-CAS or zero-CAS, depending on bias state.
+        `ReentrantLock` always pays AQS overhead. With modern
+        JVMs biased locking is mostly gone, but lock coarsening
+        and elision still apply only to `synchronized`. The
+        more interesting question today is virtual threads:
+        in Java 21 a `synchronized` block pins the carrier
+        thread, which can starve the platform-thread pool.
+        For virtual-thread services I'd use `ReentrantLock`."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you know JVM internals at the lock level?
+        - Are you up to date on virtual thread implications?
+        - Do you avoid received wisdom and reason from
+          mechanism?
+      related_concepts: [biased-locking, lock-elision, lock-coarsening, aqs, virtual-threads, jit]
+    follow_ups:
+      - Why was biased locking deprecated?
+      - How does lock coarsening work?
+      - What's virtual thread pinning?
+      - When would you reach for `StampedLock` over both?
+
+  - slug: cpu-bound-but-not-faster-with-more-threads
+    title: Your CPU-bound code doesn't get faster when you add more threads. What's going on?
+    difficulty: medium
+    frequency: medium
+    tags: [java, concurrency, threading, amdahl]
+    companies: [oracle, amazon, hft]
+    body: |
+      You parallelized a CPU-bound computation across 8 threads on
+      an 8-core machine. Expected: ~8x speedup. Actual: 2.5x.
+      Where are the missing 5.5x?
+    answer:
+      hint: Coordination overhead, false sharing, GC, hyperthreading, or your parallelization isn't as parallel as you think.
+      brief: |
+        Candidates ranked by likelihood:
+
+        1. **Amdahl's Law** - your "parallel" computation has a
+           serial fraction. If 30% of the work is serial, max
+           speedup at 8 threads is ~2.6x. Almost always the
+           dominant factor.
+
+        2. **Coordination overhead** - shared atomic counter, lock
+           on a result list, contention on a common data
+           structure. Each thread waits on others.
+
+        3. **False sharing** - threads writing to different fields
+           that happen to share a cache line. Each write
+           invalidates the line on other cores. Painful.
+
+        4. **GC pressure** - parallel allocation increases
+           collection frequency; GC pause time scales sub-linearly
+           with thread count.
+
+        5. **Hyperthreading** - 8 logical "cores" might be 4
+           physical cores with SMT. SMT gives ~30% speedup, not
+           2x, for compute-bound work.
+
+        6. **Memory bandwidth saturation** - the cores can compute
+           but the memory bus is the bottleneck.
+
+        7. **Thread-pool overhead** - if you're using
+          `parallelStream()` on tiny work units, the overhead of
+          splitting and joining dominates.
+      deep: |
+        **Amdahl's Law math**:
+
+        `speedup(N) = 1 / (s + (1 - s) / N)`
+
+        where `s` is the serial fraction. With N=8:
+        - s=0 (perfectly parallel): 8x.
+        - s=0.1: ~4.7x.
+        - s=0.3: ~2.6x.
+        - s=0.5: ~1.78x.
+
+        Most "parallelize this" attempts have s in the 0.1-0.3
+        range from setup, result-merging, and shared bookkeeping.
+
+        **Detecting which factor**:
+
+        - Profile with `async-profiler` in CPU mode. If most
+          time is in your real compute, parallelization is OK -
+          you're hitting Amdahl or hardware ceilings. If much
+          time is in synchronization primitives, you have
+          contention.
+
+        - Check `perf c2c` for cache-line contention (false
+          sharing).
+
+        - Compare wall-clock with 1, 2, 4, 8 threads. If you get
+          diminishing returns from 2 -> 4 but plateau at 4 -> 8,
+          you might be hitting physical-core count and SMT isn't
+          helping.
+
+        **Cures by cause**:
+
+        - Serial fraction: rethink the algorithm to reduce
+          coordination, e.g., per-thread accumulators that
+          merge once at the end (`LongAdder` pattern).
+        - False sharing: pad shared fields, use
+          `@Contended`, or use thread-local accumulators.
+        - GC: tune the allocator, reduce allocations, use
+          arrays of primitives instead of `Integer[]`.
+        - Memory bandwidth: optimize data layout (struct-of-
+          arrays vs. array-of-structs), improve cache locality.
+
+        Senior signal: you talk about the algorithm
+        decomposition. Embarrassingly parallel problems
+        (Monte Carlo, image filtering) hit close to linear;
+        problems with shared state need careful design.
+      common_mistakes: |
+        Weak answers:
+
+        - "Just add more threads" - won't help once you're at
+          core count.
+        - "It's the GC" - might be true, might not, you don't
+          know.
+        - Not knowing Amdahl's Law.
+        - Confusing hyperthreading with physical cores.
+        - Profiling on a different machine than the prod one
+          (cache sizes, NUMA topology vary).
+      real_world_examples: |
+        Strong answer pattern:
+
+        "Amdahl's Law is usually the dominant factor - 2.5x
+        out of 8 implies about 30% serial. I'd profile to
+        confirm: if most time is in real compute, we're
+        hitting Amdahl; if time is in `AtomicLong.increment`,
+        we have contention; if it's in `LongCAS` retries,
+        it's specifically lock-free contention that
+        `LongAdder` would fix. Hyperthreading and memory
+        bandwidth are usually secondary."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you know Amdahl's Law without prompting?
+        - Can you reason about the difference between
+          contention, GC, and hardware limits?
+        - Do you measure before tuning?
+      related_concepts: [amdahl, false-sharing, long-adder, gc-pressure, memory-bandwidth, smt]
+    follow_ups:
+      - How does false sharing produce this pattern?
+      - When does `parallelStream()` make things worse?
+      - What's the difference between physical and logical cores?
+      - How does NUMA affect this on multi-socket machines?
+
+  - slug: full-gc-investigation
+    title: Your JVM is doing Full GC every 30 seconds in production. Find the cause.
+    difficulty: hard
+    frequency: medium
+    tags: [jvm, full-gc, debugging, heap]
+    companies: [oracle, amazon, datadog]
+    body: |
+      Your production service used to do Full GC every 4 hours.
+      Yesterday it started doing them every 30 seconds with no
+      deploy. Latency is terrible. What's wrong and how do you
+      diagnose?
+    answer:
+      hint: Full GC every 30 seconds = old gen filling up rapidly. Either an allocation pattern change or something is being retained.
+      brief: |
+        Likely causes (no deploy => state or input change):
+
+        1. **A cache or in-memory data structure is growing
+           unboundedly** - new data type, new tenant, etc.
+        2. **Promotion failures** - young gen is too small, so
+           objects promote to old before dying. Old gen fills.
+        3. **Humongous allocations** in G1 - if your workload
+           started getting large blobs (file uploads, image
+           processing), they go straight to old.
+        4. **CMS/G1 concurrent failure** - concurrent collector
+           couldn't keep up, fell back to a Full GC. Repeats
+           if the underlying issue persists.
+        5. **Metaspace exhaustion** - class loading leak (dynamic
+           class generation, ASM, Groovy scripts).
+
+        Diagnose:
+        - **GC logs** - look at heap occupancy before/after each
+          Full GC. If Full GC doesn't reclaim much, you have a
+          leak. If it reclaims a lot, you have a high allocation
+          rate problem.
+        - **Heap dump on next Full GC**:
+          `-XX:+HeapDumpBeforeFullGC -XX:+HeapDumpAfterFullGC`.
+          Diff in MAT.
+        - **Allocation profiling** - `async-profiler -e alloc`
+          shows which methods are allocating the most.
+        - **Check input volume** - traffic spike? Bigger payloads
+          per request?
+      deep: |
+        Full GC happens when:
+        - Old gen is too full for promotion (failed allocation).
+        - Concurrent collector falls behind (G1 concurrent
+          failure, CMS concurrent mode failure).
+        - `System.gc()` is called explicitly (DISABLE with
+          `-XX:+DisableExplicitGC`).
+        - Metaspace fills up.
+        - RMI (`-XX:+ExplicitGCInvokesConcurrent` for RMI).
+
+        Distinguishing "high alloc rate" vs "leak":
+        - Full GC reclaims ~50%+: high churn, not a leak.
+        - Full GC reclaims ~5%: leak. Heap is mostly retained
+          live data.
+
+        For "no deploy" Full-GC-spike:
+        - Did the input characteristics change? More tenants,
+          bigger requests, new feature being heavily used?
+        - Did upstream traffic increase?
+        - Did a downstream slowdown cause queue depth to grow,
+          retaining more objects in memory?
+        - Did metaspace fill from accumulated dynamic classes?
+
+        Quick wins to investigate without changing prod:
+        - Take a heap histogram: `jmap -histo:live <pid>`.
+          Top by count and size. Anything surprising at the top?
+        - Take a heap dump from one host, analyze in MAT, look
+          at "Leak Suspects" report.
+
+        Senior signal: you ask about input changes, not just
+        code changes. "No deploy" doesn't mean "nothing changed".
+      common_mistakes: |
+        Weak answers:
+
+        - "Increase the heap" without diagnosing - if it's a leak,
+          you're just buying time.
+        - "Switch GCs" - the issue is more likely allocation,
+          not collector.
+        - Restarting on a schedule - hides the problem.
+        - Not getting a heap dump.
+      real_world_examples: |
+        Strong answer pattern:
+
+        "Full GC every 30 seconds means old gen is filling
+        rapidly. First question: is it a leak or high churn?
+        Check GC log for occupancy after each Full GC. If we
+        reclaim most of the heap, allocation rate is the
+        issue - find the hot allocator. If we don't reclaim,
+        it's a leak - heap dump and MAT. Since there's no
+        deploy, I'd also check whether input changed: traffic
+        spike, larger payloads, a new feature suddenly
+        popular. Sometimes 'no deploy' just means we shipped
+        a config change that made an existing code path much
+        hotter."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you distinguish allocation rate from retention?
+        - Do you go to data (GC logs, heap dump) before
+          theorizing?
+        - Do you think beyond "the code changed"?
+      related_concepts: [full-gc, gc-logs, heap-dump, metaspace, allocation-rate, concurrent-mode-failure]
+    follow_ups:
+      - How do you tell a leak from high churn from GC logs alone?
+      - What's `System.gc()` and when should it be disabled?
+      - How does metaspace exhaustion happen?
+
+  - slug: hashmap-resize-pause
+    title: Your latency p99 spikes correlate with HashMap put operations. What's happening and how do you fix it?
+    difficulty: medium
+    frequency: medium
+    tags: [java, hashmap, latency, tail-latency]
+    companies: [hft, oracle, datadog]
+    body: |
+      Profiling shows that during latency spikes, threads are
+      stuck inside `HashMap.put()` for tens of milliseconds. The
+      maps in question grow over the request lifetime to a few
+      hundred thousand entries. What's the cost and how do you
+      eliminate it?
+    answer:
+      hint: HashMap resize copies every entry to a new array, doubling capacity. With 100k+ entries this isn't free.
+      brief: |
+        Cause: `HashMap` resizes when `size > capacity *
+        loadFactor` (default 0.75). Resize allocates a new
+        array of 2x capacity and re-hashes EVERY entry.
+        With 200k entries that's 200k operations under your
+        thread, often blocking allocation due to the large
+        contiguous array.
+
+        Fixes:
+        1. **Pre-size the map** -
+           `new HashMap<>(expectedSize / 0.75 + 1)`. If you
+           know the final size, this is free.
+        2. **Use a different map** - `IntIntHashMap` /
+           `Object2ObjectOpenHashMap` from Eclipse Collections
+           or fastutil are faster and have lower memory.
+        3. **Bound the map** - if it's a cache, use Caffeine
+           with a size limit and eviction.
+        4. **Split the workload** - if you don't need a single
+           map, partition into smaller maps per shard / per
+           thread.
+      deep: |
+        The resize cost is O(n) - linear in current size. With
+        100k entries and ~10ns per re-hash, that's ~1ms. Add
+        GC pressure from allocating the new array and 1ms
+        becomes 10ms easily.
+
+        Why you might not have noticed before: with default
+        capacity 16, you resize at 12 -> 24 -> 48 -> 96... The
+        FIRST resizes are cheap. The LAST resize before reaching
+        your target size is the expensive one. If your average
+        map size is 100k, every full lifecycle includes one ~1ms
+        resize.
+
+        **HashMap memory cost in Java 17**:
+        Each entry ~48 bytes (key ref + value ref + hash int +
+        next pointer + Node header). Plus the bucket array.
+        100k entries ~5MB heap. Resize allocates another 5MB
+        temporarily.
+
+        **Why Caffeine / Guava cache helps**:
+        - Bounded by entry count or weight - no unbounded
+          growth.
+        - Eviction is amortized, not lumpy resize.
+        - Single-flight loading prevents thundering herd.
+
+        **Eclipse Collections / fastutil benefits**:
+        - Open-addressing instead of chaining - one array of
+          (key, value), no Node allocation.
+        - Primitive specializations (`IntIntHashMap`) -
+          ~10x lower memory than boxed `HashMap<Integer,
+          Integer>`.
+        - Different resize strategy - some grow in increments
+          rather than doubling.
+
+        Senior signal: you ask about distribution of map sizes,
+        not just average. Tail allocations matter more than
+        average.
+
+        For VERY large maps (millions of entries), consider:
+        - Off-heap maps (`OHC`, Chronicle Map) - bypass GC
+          entirely.
+        - Specialized data structures (B+ tree, LSM, trie) -
+          the right structure for >10M entries is rarely
+          HashMap.
+      common_mistakes: |
+        Weak answers:
+
+        - "Use ConcurrentHashMap" - doesn't fix the resize cost,
+          and adds CAS overhead.
+        - "Increase initial capacity" without specifying how
+          much - "1000" doesn't help if final size is 200k.
+        - Not knowing default load factor or resize semantics.
+        - Suggesting LinkedHashMap (slower, same resize problem).
+      real_world_examples: |
+        Strong answer pattern:
+
+        "HashMap resize is O(n) at the moment of resize - 100k
+        entries means ~1ms of pure copy plus a large array
+        allocation. The cheapest fix: pre-size with
+        `new HashMap<>(expectedSize * 4/3 + 1)`. If we don't
+        know the size, we have a few options - use Caffeine
+        bounded cache if it's actually a cache, or switch to
+        a primitive-specialized map from Eclipse Collections
+        if memory is also a concern."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you know the cost of HashMap operations beyond
+          O(1) average?
+        - Do you know when to reach for specialized
+          collections?
+        - Can you reason about tail latency specifically?
+      related_concepts: [hashmap, resize, caffeine, eclipse-collections, fastutil, off-heap]
+    follow_ups:
+      - How does HashMap's resize differ from ConcurrentHashMap's?
+      - When would you use a primitive-specialized map?
+      - What's the cost of high hash collisions in HashMap?
+
+  - slug: connection-pool-sizing
+    title: How would you size a connection pool for a database under load?
+    difficulty: medium
+    frequency: high
+    tags: [java, connection-pool, hikari, database]
+    companies: [stripe, amazon, datadog]
+    body: |
+      A teammate set the HikariCP pool size to 50 because "more is
+      better". The DB has 100 max connections and serves 4 services.
+      Under load, latency is terrible and connections often time
+      out waiting to be acquired. What's wrong and how would you
+      size it correctly?
+    answer:
+      hint: Little's Law plus an actual model of what the DB can handle. "More" is not the answer.
+      brief: |
+        Wrong because:
+        1. Pool size > what the DB can actually handle in
+           parallel = queue inside the DB instead of in your
+           app, with worse error messages and harder debugging.
+        2. 50 pool * 4 services = 200 connections trying to
+           share a 100-connection DB. Contention.
+        3. Each connection has overhead (memory, work, lock
+           contention on the DB) - the DB performs WORSE with
+           more connections beyond its sweet spot.
+
+        Correct sizing approach:
+        - Start from **DB capacity**: how many concurrent
+          queries can the DB handle without thrashing? Postgres
+          rule of thumb: ~2x cores + spindle count for OLTP.
+        - Divide across services: if 4 services share, each
+          gets a quarter.
+        - From the app side, apply **Little's Law**:
+          `concurrency = throughput * latency`.
+          1000 QPS at 5ms latency = 5 concurrent connections
+          needed.
+        - The pool size should be the SMALLER of "what the DB
+          can give you" and "what your app needs".
+
+        Practical: HikariCP recommends ~10 connections per
+        service for most workloads. More is usually wrong.
+      deep: |
+        **Why more connections hurts the DB**:
+        Postgres maintains state per connection (~10MB).
+        Connections also contend for shared structures
+        (buffer cache, WAL, locks). Beyond a point - usually
+        2-4x CPU cores - throughput PLATEAUS or DROPS.
+
+        **PgBouncer / RDS Proxy** as the middle layer: external
+        connection pool with hundreds of "client connections"
+        multiplexed onto dozens of "server connections" to the
+        DB. Lets you have many small services without DB
+        connection exhaustion.
+
+        **Little's Law applied to pools**:
+        - Throughput: 1000 queries/sec.
+        - Latency: 5ms each (so each query holds a connection
+          for 5ms).
+        - Concurrent demand: 1000 * 0.005 = 5 connections in
+          steady state.
+        - Pool size = peak demand + headroom. For 5 avg, set
+          pool to 10-15 (handles 2-3x bursts).
+
+        **What goes wrong with too-small pool**:
+        - Requests queue waiting for a connection.
+        - Queue wait time + DB query time > timeout.
+        - Cascading timeouts even though the DB is idle!
+
+        **What goes wrong with too-large pool**:
+        - DB context-switches between many connections.
+        - Per-connection lock contention.
+        - Connection-acquire time becomes a queue inside the DB.
+        - One slow query blocks others (because the DB has too
+          many active queries fighting for CPU).
+
+        **HikariCP-specific tuning**:
+        - `maximumPoolSize`: don't oversize.
+        - `connectionTimeout`: when to give up waiting for a
+          connection (default 30s, often too high).
+        - `idleTimeout`, `maxLifetime`: recycle connections
+          periodically to handle DB-side connection killing,
+          firewall idle timeouts.
+        - `validationTimeout`: how long to test "is this
+          connection healthy" - keep small.
+
+        Senior signal: you talk about cross-service connection
+        budgets, not just your service in isolation.
+      common_mistakes: |
+        Weak answers:
+
+        - "More connections is faster" - usually false.
+        - Ignoring the DB-side limit and per-service share.
+        - Not knowing Little's Law applies here.
+        - Setting `connectionTimeout` very high to "fix" pool
+          exhaustion - just delays the user-facing failure.
+      real_world_examples: |
+        Strong answer pattern:
+
+        "More connections doesn't mean faster - DBs have a
+        throughput plateau around 2-4x CPU cores. With 4
+        services sharing a 100-connection DB, each gets ~25
+        max, but you actually want LESS than that to leave
+        headroom. By Little's Law, a service doing 500 QPS
+        with 10ms per query needs only 5 active connections
+        on average. I'd start the pool at 10, monitor for
+        connection-wait time, and adjust. If multiple services
+        outgrow the DB, the right fix is PgBouncer in the
+        middle, not bigger pools."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you know Little's Law?
+        - Do you reason about DB capacity, not just app demand?
+        - Do you know PgBouncer / connection multiplexers exist?
+      related_concepts: [hikaricp, pgbouncer, little-law, connection-pool, database-tuning]
+    follow_ups:
+      - When would you put PgBouncer in front of Postgres?
+      - What's `connectionTimeout` vs `validationTimeout`?
+      - Why does Postgres performance degrade beyond 2-4x cores worth of connections?
+      - How would you debug "pool exhausted" errors?
+
+  - slug: virtual-threads-pitfalls
+    title: When would virtual threads HURT you instead of help?
+    difficulty: hard
+    frequency: medium
+    tags: [java, virtual-threads, jvm, project-loom]
+    companies: [oracle, datadog, stripe]
+    body: |
+      Java 21 ships virtual threads. The marketing says "millions
+      of cheap threads, scale your blocking IO services for free".
+      When would adopting virtual threads be the wrong call, or
+      degrade performance?
+    answer:
+      hint: Three big traps - synchronized pinning, CPU-bound work, and ThreadLocal abuse.
+      brief: |
+        Where virtual threads HURT or don't help:
+
+        1. **CPU-bound work** - virtual threads don't help.
+           A million virtual threads doing math will saturate
+           the carrier-thread pool (which is bounded by CPU
+           count). Use platform threads or `parallelStream`.
+
+        2. **`synchronized` pinning** (pre-Java 24): when a
+           virtual thread enters a `synchronized` block and
+           blocks, the underlying carrier thread is PINNED -
+           it can't run other virtual threads. If your code
+           has hot `synchronized` paths with blocking inside,
+           you can pin most carriers.
+
+        3. **`ThreadLocal` abuse** - virtual threads have
+           per-virtual-thread ThreadLocals, which means
+           ThreadLocals no longer "cache" across pooled work -
+           every virtual thread gets a fresh ThreadLocal. For
+           ThreadLocal-heavy frameworks this is a memory
+           regression. Use `ScopedValue` instead.
+
+        4. **Long-lived state in pooled-thread frameworks** -
+           code that assumed "I run on a long-lived pool thread"
+           may break.
+
+        5. **JNI / native methods** that don't yield - they pin
+           the carrier.
+
+        6. **Underestimating debugging cost** - threads are no
+           longer "rare and named", they're ephemeral and
+           millions of them exist. Jstacks become harder to
+           reason about.
+      deep: |
+        **Why CPU-bound work doesn't help**:
+
+        Virtual threads multiplex onto platform "carrier"
+        threads. The carrier pool is sized to CPU count by
+        default. A CPU-bound virtual thread takes its carrier
+        for as long as it runs - no yield point unless it
+        blocks. So 100 CPU-bound virtual threads on 8 cores
+        give you the same throughput as 8 platform threads.
+
+        Use virtual threads for **blocking I/O** specifically:
+        a thread waiting on HTTP, DB, file I/O yields its
+        carrier while waiting, and the carrier can run other
+        virtual threads.
+
+        **Pinning details**:
+
+        ```java
+        synchronized (lock) {
+          // virtual thread blocks here -> carrier pinned
+          someBlockingCall();
+        }
+        ```
+
+        With `ReentrantLock` instead, the virtual thread can
+        unmount from the carrier while blocked. JEP 491 in
+        Java 24 fixes pinning for `synchronized` but isn't
+        ubiquitous yet, so for Java 21 services, prefer
+        `ReentrantLock` if you might run inside a `synchronized`
+        + blocking pattern.
+
+        **ThreadLocal regression**:
+
+        Many frameworks (Spring, JDBC, MDC for logging) use
+        ThreadLocal to pass per-request context. On a platform
+        thread pool, ThreadLocals are CHEAP - the same thread
+        is reused, so the value sits in place. On virtual
+        threads, each request gets a NEW virtual thread, so
+        ThreadLocal storage is per-virtual-thread - memory
+        explodes.
+
+        `ScopedValue` (preview in Java 21+) solves this
+        immutable, structured-concurrency-aware way.
+
+        **Where virtual threads SHINE**:
+        - Servlet / RPC servers doing one blocking call per
+          request - replace your platform thread pool with
+          a virtual-thread executor; suddenly your "max
+          concurrent requests" is bounded by memory, not
+          threads.
+        - Code that wants to use blocking APIs naturally
+          instead of async/reactive callbacks.
+
+        Senior signal: you NAME `ScopedValue`, `JEP 491`, and
+        explain WHY pinning is a problem (carrier starvation).
+      common_mistakes: |
+        Weak answers:
+
+        - "Virtual threads make everything faster" - no.
+        - "Use them everywhere" - no.
+        - Not knowing about pinning.
+        - Not knowing ThreadLocal is now per-virtual-thread.
+        - Confusing reactive (CompletableFuture, Project
+          Reactor) with virtual threads - they're different
+          approaches to the same problem.
+      real_world_examples: |
+        Strong answer pattern:
+
+        "Virtual threads help blocking-I/O servers but don't
+        help CPU-bound work - the carrier pool is still
+        bounded by cores. Three traps: `synchronized` blocks
+        with blocking inside PIN the carrier (Java 21);
+        ThreadLocals are now per-virtual-thread so heavy
+        ThreadLocal use can blow up memory; and CPU-bound
+        loops don't yield, defeating the multiplexing. For
+        a typical Spring web service doing one DB call per
+        request, virtual threads are a huge win. For a math
+        compute service, they're neutral."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you know how virtual threads actually work, or
+          just the marketing?
+        - Do you know specific traps like pinning and
+          ThreadLocal?
+        - Are you up to date on JEP 491 / ScopedValue?
+      related_concepts: [virtual-threads, project-loom, scoped-value, pinning, jep-491]
+    follow_ups:
+      - What's the difference between virtual threads and Reactor?
+      - How does ScopedValue improve over ThreadLocal?
+      - What's structured concurrency and why does it pair with virtual threads?
+
+  - slug: backpressure-and-blocking-queues
+    title: A producer is overwhelming your consumer threads. How do you slow the producer down without dropping work?
+    difficulty: medium
+    frequency: medium
+    tags: [java, backpressure, blocking-queue, concurrency]
+    companies: [datadog, uber, netflix]
+    body: |
+      You have a producer that generates events and a thread pool
+      that processes them. The producer is faster than the
+      consumers. Memory is climbing because events are buffered.
+      What patterns prevent this?
+    answer:
+      hint: Bounded queue with blocking behavior. Backpressure flows naturally upstream.
+      brief: |
+        Use a **bounded `BlockingQueue`** between producer and
+        consumer pool:
+
+        - `ArrayBlockingQueue(capacity)` - producer's `put()`
+          BLOCKS when the queue is full. This is backpressure -
+          the producer naturally slows down because it's
+          waiting.
+        - Or `LinkedBlockingQueue(capacity)` - same idea, linked
+          implementation.
+
+        Don't use:
+        - `LinkedBlockingQueue()` without capacity - unbounded;
+          OOM.
+        - `ConcurrentLinkedQueue` - non-blocking, unbounded.
+
+        Variants depending on what to do when full:
+        - **Block producer** (default) - back-pressure.
+        - **Drop new events** - `offer(timeout)` returns false.
+        - **Drop oldest** (custom).
+        - **Reject** - throw and let the caller decide.
+
+        `ThreadPoolExecutor` lets you configure both the queue
+        size and the rejection policy
+        (`AbortPolicy`, `CallerRunsPolicy`, `DiscardPolicy`).
+      deep: |
+        **What CallerRunsPolicy does**:
+
+        When the queue is full and a task is submitted, the
+        SUBMITTING thread runs the task itself. This is a clever
+        form of backpressure - the producer thread is now
+        doing the work, so it can't produce more. Throughput
+        drops, but you don't drop events or OOM.
+
+        Tradeoff: the producer is now occasionally a consumer,
+        which is unexpected from the calling code's perspective.
+        Use only when the producer is OK doing work.
+
+        **Reactive frameworks** (Reactor, RxJava): backpressure
+        is first-class. Operators like `onBackpressureBuffer`,
+        `onBackpressureDrop`, `onBackpressureLatest` let you
+        choose behavior. The whole chain communicates demand
+        upstream.
+
+        **What goes wrong without backpressure**:
+
+        - Memory grows unbounded -> OOM.
+        - GC pauses get longer as queue depth grows.
+        - Latency from production to consumption is bounded by
+          queue depth (Little's Law).
+        - Crashes lose all buffered work.
+
+        **Picking queue size**:
+
+        - Too small: producer blocks often, throughput drops
+          (no buffer to absorb bursts).
+        - Too large: memory pressure, longer end-to-end latency,
+          loss-on-crash risk.
+        - Sweet spot: enough to absorb typical burst (e.g.,
+          1-2 seconds of arrival rate) but small enough that
+          waiting time stays reasonable.
+
+        **Beyond JVM**: in a distributed system the same idea
+        applies cross-process:
+        - Kafka with bounded partition retention.
+        - HTTP 429 / 503 to signal backpressure to clients.
+        - gRPC streaming has flow control built in.
+
+        Senior signal: you talk about backpressure as a
+        SYSTEM property, not a queue trick. The bounded queue
+        is one tool.
+      common_mistakes: |
+        Weak answers:
+
+        - "Use ConcurrentLinkedQueue" - unbounded; OOM.
+        - "Use a bigger heap" - delays OOM, doesn't fix it.
+        - "Drop events" without thinking about whether that's
+          acceptable for the use case.
+        - Not knowing about `CallerRunsPolicy`.
+      real_world_examples: |
+        Strong answer pattern:
+
+        "Bounded `BlockingQueue` between producer and consumer
+        is the standard answer - `put()` blocks when full,
+        which naturally backpressures the producer. For a
+        `ThreadPoolExecutor`, set a bounded queue plus
+        `CallerRunsPolicy` so when even the queue is full,
+        the producer runs the task itself - it can't keep
+        producing while it's doing work. The right queue
+        size is enough to absorb a 1-2 second burst but small
+        enough that memory and latency stay reasonable."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you know bounded vs unbounded queues by name?
+        - Do you know `CallerRunsPolicy`?
+        - Do you talk about backpressure as a concept, not
+          just "block the producer"?
+      related_concepts: [backpressure, blocking-queue, caller-runs-policy, little-law, reactive-streams]
+    follow_ups:
+      - Why is `CallerRunsPolicy` sometimes called "the surprise" policy?
+      - How does Reactor's backpressure differ from a bounded queue?
+      - When would you drop events instead of blocking?
+
+  - slug: jit-warmup-and-c2
+    title: Your JVM service is fast in steady state but the first few thousand requests are slow. Why and what can you do?
+    difficulty: medium
+    frequency: medium
+    tags: [jvm, jit, warmup, c2, latency]
+    companies: [hft, jane-street, oracle, datadog]
+    body: |
+      Right after deploying, your service's p99 is much worse than
+      it will be in 5 minutes. The slow window costs you SLA. Why
+      does this happen and what mitigations exist?
+    answer:
+      hint: JIT compilation goes in tiers - interpreted, C1, C2. The hottest code only gets C2-compiled after thousands of executions.
+      brief: |
+        Cause: HotSpot starts in INTERPRETED mode (slow). After
+        ~10k executions of a method, it gets C1-compiled (light
+        optimization). After ~100k more, it gets C2-compiled
+        (heavy optimization, ~5-10x faster than interpreted).
+
+        During warmup, frequently-called methods are still in
+        the slower tiers. Cold start can be 5-50x slower than
+        steady state depending on workload.
+
+        Mitigations:
+
+        1. **AOT compilation** - GraalVM Native Image compiles
+           ahead of time. No JIT, no warmup. Trade-off: lower
+           peak throughput than fully-warm JIT.
+        2. **CDS / AppCDS** - shares class metadata across JVMs;
+           reduces startup by ~50%.
+        3. **Tiered compilation tuning** -
+           `-XX:TieredStopAtLevel=1` to skip C2 (faster warmup,
+           lower peak).
+        4. **Replay-driven warmup** - send a few thousand
+           synthetic requests at startup before serving real
+           traffic.
+        5. **JIT compilation logs** - save compiled methods
+           and reload (not standard, some experimental tools).
+        6. **JVM checkpoint/restore** (CRaC, Java 17+) -
+           start, warm up, save checkpoint, start subsequent
+           instances from the checkpoint.
+      deep: |
+        **HotSpot tiered compilation** (default on modern JVMs):
+
+        - Tier 0: interpreter.
+        - Tier 1, 2, 3: C1 with varying profiling.
+        - Tier 4: C2 (full optimization).
+
+        Methods migrate up tiers as they become hot. You can
+        see this with `-XX:+PrintCompilation`. Each migration
+        triggers a recompile, and during recompile the method
+        runs in the previous tier.
+
+        **Why C2 is so much faster**:
+        - Aggressive inlining (depth ~9 by default).
+        - Escape analysis -> stack allocation, lock elision.
+        - Loop unrolling.
+        - SIMD vectorization.
+        - Speculative optimizations with deoptimization
+          fallback.
+
+        **Cold-start vs warmup distinction**:
+        - **Cold start** = JVM startup, class loading,
+          framework initialization. ~seconds.
+        - **Warmup** = JIT recompilations. Continues for
+          minutes after cold start.
+
+        For latency-sensitive services:
+        - Pre-warm with synthetic load before routing real
+          traffic (Kubernetes readiness probes).
+        - Consider GraalVM Native Image - 50-100ms startup,
+          predictable latency from request 1. Pay with ~10%
+          lower steady-state throughput and longer build times.
+        - For absolute low-latency (HFT), consider Azul's
+          ReadyNow / Falcon JIT, which compiles aggressively
+          at startup.
+
+        Senior signal: you mention deoptimization. C2 makes
+        speculative assumptions (e.g., "this branch is never
+        taken"); if proven wrong, the method DEOPTIMIZES back
+        to interpreter and recompiles. This causes occasional
+        latency hiccups long after initial warmup.
+      common_mistakes: |
+        Weak answers:
+
+        - "Just wait" - sometimes the right answer; usually
+          isn't.
+        - "Add more capacity" - doesn't fix per-instance
+          cold-start.
+        - Not knowing about tiered compilation.
+        - Not knowing GraalVM Native Image exists.
+      real_world_examples: |
+        Strong answer pattern:
+
+        "HotSpot starts interpreted and migrates code through
+        C1 to C2 as it hots. C2 is 5-10x faster than
+        interpreted, so the first few thousand requests hit
+        the slow tiers. Three real fixes: pre-warm at startup
+        with synthetic traffic before joining the LB pool;
+        for serverless or scale-to-zero, switch to GraalVM
+        Native Image which is AOT-compiled; or use CRaC to
+        snapshot a warmed-up JVM and restore from it. For my
+        typical web service the pre-warm approach is the
+        cheapest win."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you know how the JIT works?
+        - Do you know practical mitigations?
+        - Have you heard of GraalVM Native, CRaC, AppCDS?
+      related_concepts: [jit, c1, c2, tiered-compilation, graalvm-native, crac, appcds, deoptimization]
+    follow_ups:
+      - How does GraalVM Native Image differ from HotSpot AOT?
+      - What's deoptimization and when does it happen?
+      - What's CRaC and what are its limitations?
+      - When would you set `-XX:TieredStopAtLevel=1`?
+
+  - slug: latency-vs-throughput-tradeoff
+    title: Your manager asks you to "make the service faster". What questions do you ask?
+    difficulty: medium
+    frequency: medium
+    tags: [performance, judgment, latency, throughput]
+    companies: [stripe, datadog, amazon]
+    body: |
+      A non-engineering manager says "users complain the service
+      is slow - can you make it faster?". What clarifying
+      questions do you ask before doing any work, and why?
+    answer:
+      hint: '"Faster" is ambiguous - latency, throughput, perceived latency, cold-start, tail latency all have different fixes.'
+      brief: |
+        Clarifying questions:
+
+        1. **What does "slow" mean to the user?** Time to first
+           byte? Total page load? Spinner duration? A specific
+           action?
+        2. **Where in the journey?** Search? Checkout? One
+           endpoint? Everything?
+        3. **Which percentile?** p50 (typical), p99 (tail), p999
+           (worst). They have wildly different fixes.
+        4. **When?** Always slow, or under load, or after deploy,
+           or in one region?
+        5. **Compared to what?** Was it ever fast? Competitor
+           comparison? An SLA?
+        6. **What's the budget?** "Make it 2x faster" vs "make
+           it acceptable" demand different effort.
+
+        Why these matter: "make it faster" without targets means
+        you'll optimize the wrong thing. p50 fixes (caching) and
+        p99 fixes (timeouts, GC tuning) are mostly disjoint.
+      deep: |
+        Common optimization targets and their fixes:
+
+        - **p50 latency** - typical user experience. Fixes: data
+          model, query plans, network round-trips, payload
+          size.
+        - **p99 latency** - tail; what the unlucky users see.
+          Fixes: GC pauses, lock contention, cold-cache misses,
+          slow downstreams.
+        - **Throughput** - QPS the system handles. Fixes:
+          parallelism, async I/O, capacity, scaling.
+        - **Perceived latency** - feels fast even when slow.
+          Fixes: skeleton screens, optimistic UI, progressive
+          rendering. (Often the cheapest win.)
+        - **Cold start** - first request after idle. Fixes:
+          pre-warming, AOT compilation, keep-alive pings.
+        - **Time to interactive** (web) - end-to-end including
+          JS hydration. Fixes: less JS, SSR, code splitting.
+
+        **The "make it fast" trap**:
+
+        - Engineer optimizes p50 (chooses easy work).
+        - Real complaint was p99 from GC pauses.
+        - Months of work, user satisfaction unchanged.
+
+        OR:
+
+        - Engineer adds caching to "make it faster".
+        - Cache hit rate is high; latency drops.
+        - But the complaint was about CONSISTENCY (occasional
+          stale reads now slower to converge). User experience
+          gets worse.
+
+        **Define the metric BEFORE the work**:
+        - Pick a specific percentile of a specific endpoint.
+        - Agree on a target.
+        - Define how you'll measure.
+        - Then work.
+
+        Senior signal: you understand that perf work without a
+        target is open-ended and often wasted. You also understand
+        that the manager probably can't articulate the target -
+        part of your job is to draw it out.
+      common_mistakes: |
+        Weak answers:
+
+        - "I'll start profiling" without knowing what to optimize.
+        - Optimizing p50 when the complaint is p99.
+        - Optimizing the wrong endpoint.
+        - Building a complex caching layer when the issue was
+          GC pauses.
+        - Not setting a target, so the work is "done" arbitrarily.
+      real_world_examples: |
+        Strong answer pattern:
+
+        "First I'd ask what 'slow' means to the user - time to
+        first byte, total load, a specific action, or just
+        general feel? Then which percentile - p50 fixes are
+        very different from p99 fixes. And what's the target -
+        'noticeably faster' is different from '<200ms p95'.
+        Without these, I'd probably optimize the wrong thing.
+        Once I have a target, I can prioritize - sometimes the
+        biggest win is a UX change (skeleton screen) rather
+        than backend work."
+      tradeoffs: |
+        What the interviewer is testing:
+        - Do you push back on vague asks?
+        - Do you distinguish between metrics that have
+          different fixes?
+        - Do you think about user perception, not just numbers?
+      related_concepts: [latency-percentiles, throughput, perceived-latency, performance-engineering, slo]
+    follow_ups:
+      - What's the difference between p50, p99, and p999 in terms of what fixes them?
+      - When is "make it feel fast" more valuable than "make it fast"?
+      - How would you set up monitoring to know whether your optimization worked?

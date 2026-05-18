@@ -1,0 +1,318 @@
+section: system-design
+topic:
+  slug: sql-vs-nosql
+  name: SQL vs NoSQL
+  description: Choosing between relational, document, key-value, wide-column, and graph stores.
+  sort_order: 135
+
+resources:
+  - title: "System Design Primer - SQL or NoSQL"
+    url: https://github.com/donnemartin/system-design-primer
+    description: Donne Martin's canonical primer covering relational vs NoSQL tradeoffs, ACID vs BASE, and scaling techniques.
+  - title: "NoSQL (Wikipedia)"
+    url: https://en.wikipedia.org/wiki/NoSQL
+    description: General overview of NoSQL families, history, BASE semantics, and limitations.
+  - title: "MongoDB - NoSQL Explained"
+    url: https://www.mongodb.com/nosql-explained
+    description: Vendor primer on the four NoSQL families and their advantages.
+
+questions:
+  - slug: sql-vs-nosql-core-difference
+    title: What is the fundamental difference between SQL (relational) and NoSQL databases?
+    difficulty: easy
+    frequency: high
+    tags: [sql, nosql, fundamentals]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "SQL or NoSQL"
+    body: |
+      An interviewer opens with the most basic question: what makes SQL different from NoSQL?
+      You need to explain the model differences (tables vs alternative structures) and the
+      typical guarantees that follow from each.
+    answer:
+      hint: Tables and ACID on one side; flexible schemas and BASE on the other.
+      brief: |
+        Relational (SQL) systems organize data into rows and columns inside fixed-schema
+        tables and enforce ACID transactions across them. The schema is declared up front
+        and the engine guarantees that each transaction is atomic, consistent, isolated,
+        and durable.
+
+        NoSQL is an umbrella for stores that use a different data model - key-value,
+        document, wide-column, or graph - and typically relax some ACID guarantees in
+        favour of horizontal scalability and schema flexibility. Most NoSQL systems follow
+        BASE semantics (Basically Available, Soft state, Eventual consistency), although
+        some modern engines such as MongoDB now support full ACID transactions.
+      deep: |
+        The split is less about query language and more about constraints. Relational
+        engines pay a coordination cost (locks, write-ahead log, two-phase commit across
+        partitions) so that the developer never sees partial state. That cost is fine when
+        the working set fits a single primary and your access patterns require joins,
+        foreign keys, and serializable reads.
+
+        NoSQL engines drop one or more of those guarantees so the system can be scaled by
+        adding nodes. A Dynamo-style key-value store, for instance, partitions data with
+        consistent hashing and replicates with quorum reads - no global transaction
+        manager. Document stores trade joins for embedded documents that match a single
+        access pattern. Wide-column stores trade flexible queries for a sorted, sparse
+        column layout tuned for huge datasets.
+
+        In practice every modern stack mixes both: Postgres or MySQL for the core
+        transactional model, Redis or Memcached for caching, and a wide-column or document
+        store for high-throughput logs or feed data. The interesting interview answer
+        recognises this rather than picking a side.
+      common_mistakes: |
+        Saying "NoSQL is schemaless." Schemas still exist - they live in application code
+        instead of the engine, which often makes evolution harder, not easier.
+      tradeoffs: |
+        ACID and join expressiveness vs horizontal scalability and schema flexibility.
+      related_concepts: [acid, base, cap-theorem, sharding]
+    follow_ups:
+      - When would you pick PostgreSQL over MongoDB even if the schema is fluid?
+      - How do modern NoSQL stores (Cosmos, MongoDB 4+) regain some ACID guarantees?
+
+  - slug: nosql-four-families
+    title: What are the four main families of NoSQL databases?
+    difficulty: easy
+    frequency: high
+    tags: [nosql, key-value, document, wide-column, graph]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/NoSQL
+    source_section: "Types"
+    body: |
+      A candidate often says "NoSQL" as if it were one product. Walk through the four
+      common families and name a representative engine for each.
+    answer:
+      hint: Key-value, document, wide-column, graph.
+      brief: |
+        Key-value stores expose a simple associative array - Redis, DynamoDB, Memcached.
+        Document stores keep semi-structured JSON/BSON/XML documents - MongoDB, CouchDB.
+        Wide-column stores organize data as a sparse, sorted map of column families -
+        Cassandra, HBase, Bigtable. Graph stores model nodes and edges directly - Neo4j,
+        AllegroGraph.
+
+        Each family is optimized for a different access pattern. Key-value gives you O(1)
+        lookups; documents let you fetch a full aggregate in one read; wide-column scales
+        to petabytes of time-series or event data; graph databases traverse many-to-many
+        relationships cheaply.
+      tradeoffs: |
+        Each family wins at one access pattern and loses at the others. Picking the wrong
+        family is more painful than picking the wrong relational engine.
+      related_concepts: [data-modeling, access-patterns]
+    follow_ups:
+      - Which NoSQL family fits a real-time leaderboard, and why?
+      - When would a graph database beat a relational schema with join tables?
+
+  - slug: acid-vs-base
+    title: Compare ACID and BASE.
+    difficulty: medium
+    frequency: high
+    tags: [acid, base, consistency, transactions]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "SQL or NoSQL - ACID vs BASE"
+    body: |
+      Two acronyms that summarize the philosophy of relational and many NoSQL systems.
+      Explain what each letter means and what kind of system each describes.
+    answer:
+      hint: Strong vs eventual; clean vs available.
+      brief: |
+        ACID stands for Atomicity, Consistency, Isolation, Durability. A transaction either
+        commits in full or rolls back, leaves the database in a valid state, behaves as if
+        no other transactions are running, and survives crashes. Relational databases were
+        built around this contract.
+
+        BASE stands for Basically Available, Soft state, Eventual consistency. The system
+        accepts that during partitions or under load some replicas may see stale data, but
+        guarantees the cluster will converge. It is the philosophy of Dynamo-style stores
+        and many wide-column engines that need to stay online across many nodes.
+      deep: |
+        ACID is a property of a transaction; BASE is a property of a system. You can run
+        a BASE-style cluster of Postgres replicas, and you can run an ACID transaction
+        inside MongoDB. The acronyms describe the default posture more than a hard rule.
+
+        The choice usually maps to CAP: when you must stay available during a network
+        partition you cannot also offer linearizable reads, so you pick BASE. When losing
+        a write is unacceptable (payments, inventory) you pay the coordination cost and
+        get ACID.
+      related_concepts: [cap-theorem, consistency-models, transactions]
+    follow_ups:
+      - Can a system be both ACID and AP? Why or why not?
+      - How does PACELC refine the CAP/BASE story?
+
+  - slug: when-to-use-document-store
+    title: When does a document store beat a relational database?
+    difficulty: medium
+    frequency: medium
+    tags: [document-store, mongodb, schema]
+    source_repo: mongodb
+    source_url: https://www.mongodb.com/nosql-explained
+    source_section: "Document Databases"
+    body: |
+      You are designing a CMS where each piece of content has different fields - articles,
+      videos, podcasts - and the editorial team frequently adds new content types. Argue
+      for or against a document store.
+    answer:
+      hint: One aggregate per read, no joins, schema can evolve per document.
+      brief: |
+        A document store fits well when the natural unit of work is a whole aggregate that
+        you read and write together, and when different items legitimately have different
+        fields. You avoid joins because the embedded structure already contains everything
+        the view needs, and you can add fields without an offline migration.
+
+        For the CMS, each content piece can be one document with its own shape, and the
+        editorial workflow doesn't pay for cross-table joins on every read. The cost is
+        weak support for ad-hoc analytics across documents and the risk that data
+        duplicated across documents drifts out of sync.
+      tradeoffs: |
+        Read-time simplicity and schema flexibility vs join expressiveness and the burden
+        of keeping denormalized copies consistent.
+      related_concepts: [aggregate-design, schema-evolution]
+    follow_ups:
+      - How do you handle a field that needs to change across millions of documents?
+      - Why might a relational store with a JSONB column be a better compromise?
+
+  - slug: when-to-use-wide-column
+    title: When does a wide-column store like Cassandra make sense?
+    difficulty: medium
+    frequency: medium
+    tags: [wide-column, cassandra, scalability]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "NoSQL - Wide column store"
+    body: |
+      You are storing IoT telemetry: billions of rows per day, keyed by device and time,
+      almost always queried as "last N hours for device X". Why might Cassandra or
+      Bigtable fit better than Postgres?
+    answer:
+      hint: Massive write throughput, sorted by partition key, no joins needed.
+      brief: |
+        Wide-column stores model data as ColumnFamily<RowKey, Columns<ColKey, Value,
+        Timestamp>> and keep columns sorted by key within a partition. That layout is
+        ideal for time-series workloads: writes are sequential, reads of a contiguous
+        time range hit one partition, and the cluster scales linearly by adding nodes.
+
+        The price is rigid access patterns. Queries that don't match the partition and
+        clustering keys are slow or unsupported, and there are no joins. You design the
+        table per query, not per entity.
+      deep: |
+        Cassandra in particular gives tunable consistency (ONE, QUORUM, ALL) and a
+        masterless ring, so a node failure does not stop writes. For IoT, that means a
+        rolling restart or a dead replica never causes the ingest pipeline to back up.
+
+        The interview red flag is using Cassandra as a general-purpose database. If your
+        queries are exploratory or relational, you will fight the engine on every page.
+      common_mistakes: |
+        Choosing Cassandra because it is "web scale" without mapping every query to a
+        partition + clustering key combination.
+      related_concepts: [partitioning, time-series, denormalization]
+    follow_ups:
+      - How would you model "all alerts in the last 24 hours across all devices" in Cassandra?
+      - Why are joins discouraged in wide-column stores?
+
+  - slug: graph-database-fit
+    title: What problems are graph databases designed to solve?
+    difficulty: medium
+    frequency: medium
+    tags: [graph, neo4j, relationships]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "NoSQL - Graph database"
+    body: |
+      Your product needs to compute "friends of friends who liked the same restaurant",
+      and a join-heavy SQL query takes 30 seconds. Would a graph database help?
+    answer:
+      hint: Traversals are O(degree) not O(table-size).
+      brief: |
+        Graph databases store nodes and edges as first-class entities, with pointers
+        between them. A traversal hops along edges in roughly constant time per hop,
+        regardless of how big the rest of the graph is. The system design primer notes
+        they are well-suited for complex relationships with many foreign keys or
+        many-to-many connections.
+
+        In SQL, the same query becomes a multi-way self-join on a friendship table; the
+        planner materializes huge intermediate sets that get filtered down. For
+        social-graph or recommendation workloads with deep traversals, a graph engine
+        like Neo4j is often orders of magnitude faster.
+      tradeoffs: |
+        Wins on traversals, loses on bulk analytic queries and on operational tooling
+        (backup, replication) which is still less mature than relational.
+      related_concepts: [recommendation-systems, social-graph]
+    follow_ups:
+      - When would a relational schema with a recursive CTE be good enough?
+      - What is the difference between a property graph and an RDF triple store?
+
+  - slug: schema-flexibility-tradeoff
+    title: Is "schemaless" really an advantage of NoSQL?
+    difficulty: hard
+    frequency: medium
+    tags: [schema, migration, governance]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/NoSQL
+    source_section: "Schema-free"
+    body: |
+      A junior engineer argues your team should move to MongoDB because they "won't have
+      to write migrations anymore." Push back with a balanced view.
+    answer:
+      hint: Schema doesn't disappear; it just moves to your application code.
+      brief: |
+        NoSQL engines accept documents with different fields, but your application still
+        needs to know what fields exist and what they mean. The schema moves out of the
+        database (where the engine enforces it) and into application code (where every
+        reader has to handle every historical shape). Old documents don't auto-upgrade;
+        you either rewrite them lazily on read or run a backfill - which is just a
+        migration with extra steps.
+
+        The real win is that a single deployment can read both old and new shapes during
+        a rollout, which is genuinely useful for fast-moving product teams. The real cost
+        is silent data drift: nothing stops a buggy service from writing the wrong type
+        into a field, and you find out months later in a report.
+      common_mistakes: |
+        Treating "no migrations" as free. You still pay - in tests, defensive code, and
+        runtime branches.
+      tradeoffs: |
+        Deployment agility vs long-term data quality and discoverability.
+      related_concepts: [schema-evolution, data-quality, migrations]
+    follow_ups:
+      - How do tools like JSON Schema or Avro bring some discipline back?
+      - What is the "expand/contract" migration pattern and where does it apply?
+
+  - slug: scaling-sql-vs-nosql
+    title: How do SQL and NoSQL systems differ in how they scale out?
+    difficulty: hard
+    frequency: high
+    tags: [scaling, sharding, replication]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "SQL - Scaling techniques"
+    body: |
+      Describe the standard scaling story for a relational database versus a typical
+      Dynamo-style NoSQL store.
+    answer:
+      hint: SQL scales by replicating and federating; NoSQL scales by partitioning natively.
+      brief: |
+        Relational engines scale primarily through replication (read replicas,
+        master-master), federation (splitting by domain into separate databases), and
+        eventually sharding the largest tables. Each step adds operational complexity:
+        someone has to manage failover, decide on replication topology, and route
+        application reads.
+
+        Many NoSQL stores were built around partitioning from day one. Cassandra and
+        DynamoDB use consistent hashing to spread keys across nodes; adding a node
+        triggers automatic rebalancing. The application sees a single endpoint and the
+        cluster handles placement. The tradeoff is that this only works because the
+        engine restricts your queries to what the partitioning scheme supports.
+      deep: |
+        Relational sharding bolted on after the fact (manual, Vitess, Citus) can match
+        NoSQL throughput, but you usually inherit the same query restrictions - no
+        cross-shard joins, no global transactions, careful shard key selection - so by
+        that point you are paying NoSQL costs while keeping SQL operational complexity.
+        That is why teams often introduce a purpose-built NoSQL store for the workload
+        that doesn't fit, rather than shard the central Postgres.
+
+        The deeper point is that both axes - read scaling via replicas and write scaling
+        via partitioning - apply to both worlds. The difference is what the engine
+        automates for you and what stays in your operations runbook.
+      related_concepts: [sharding, replication, federation, consistent-hashing]
+    follow_ups:
+      - What is the difference between federation and sharding?
+      - Why does adding a read replica not help write throughput?

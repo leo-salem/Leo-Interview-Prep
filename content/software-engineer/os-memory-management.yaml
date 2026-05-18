@@ -1,0 +1,455 @@
+section: software-engineer
+topic:
+  slug: os-memory-management
+  name: OS - Memory Management
+  description: Virtual memory, paging, page tables, TLB, page faults, page replacement (LRU/FIFO/Clock), thrashing, demand paging, segmentation, mmap.
+  sort_order: 30
+
+resources:
+  - title: "Virtual memory - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Virtual_memory
+    description: Address spaces, MMU, page tables, paged vs segmented virtual memory.
+  - title: "Page replacement algorithm - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Page_replacement_algorithm
+    description: Optimal, FIFO, LRU, Clock, NRU, working set.
+  - title: "Memory paging - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Memory_paging
+    description: Paging mechanics, demand paging, page faults, swap, swappiness.
+
+questions:
+  - slug: virtual-vs-physical-memory
+    title: What is the difference between virtual and physical memory?
+    difficulty: easy
+    frequency: high
+    tags: [memory, virtual-memory, mmu]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Virtual_memory
+    source_section: "Overview"
+    body: |
+      Your process sees address 0x7ffd1234abcd; the RAM module on the
+      motherboard has bytes at physical addresses 0..16GB. What sits
+      between them and how does it work?
+    answer:
+      hint: MMU + page tables translate virtual to physical on every memory access.
+      brief: |
+        Virtual memory is an abstraction that gives each process its
+        own large, contiguous-looking address space. Wikipedia
+        describes it as "an idealized abstraction of the storage
+        resources that are actually available." Physical memory is
+        the literal DRAM on the motherboard.
+
+        The translation between the two is done by the Memory
+        Management Unit (MMU) - "address translation hardware in the
+        CPU" - using per-process page tables. Every memory access by
+        the program produces a virtual address; the MMU walks the page
+        table (cached in the TLB) and converts it to a physical
+        address, which is then sent to the memory bus.
+      deep: |
+        Benefits the indirection enables:
+
+        - Isolation: process A's address 0x1000 maps to a completely
+          different physical page than process B's 0x1000.
+        - Larger-than-RAM working sets: cold pages can live on disk
+          (swap) and be paged in on demand.
+        - Sparse address spaces: a 64-bit process can have huge
+          gaps between regions (heap, mmap, stack) without wasting
+          physical memory.
+        - Sharing: shared libraries, shared memory, COW after fork
+          all reuse physical pages while presenting different virtual
+          mappings.
+        - Position-independent code: relocation happens at the page-
+          table level, not in the binary.
+      related_concepts: [mmu, page-table, tlb, paging]
+
+  - slug: page-table-mechanics
+    title: How does a page table translate a virtual address?
+    difficulty: medium
+    frequency: medium
+    tags: [memory, page-table, mmu]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Virtual_memory
+    source_section: "Paged virtual memory"
+    body: |
+      Walk through what happens when the CPU sees a virtual address
+      0x00007fff_a1b2_c3d4 - how does it become a physical address?
+    answer:
+      hint: Split the address into page number + offset; walk a multi-level tree.
+      brief: |
+        The virtual address is split into a page number and an in-page
+        offset. The MMU looks up the page number in the page table to
+        find the corresponding physical frame number, then concatenates
+        the frame number with the offset to form the physical address.
+
+        On modern 64-bit x86, the page table is a 4-level (or 5-level)
+        tree of 4 KB pages. Each level uses 9 bits of the virtual
+        address as an index. The top register (CR3 on x86) points to
+        the root of the current process's tree. Every memory access
+        without a TLB hit walks 4 levels of pointers - 4 extra DRAM
+        reads.
+      deep: |
+        Why a tree instead of a flat array? A flat 4-level page table
+        for a 48-bit address space with 4 KB pages would need 2^36
+        entries x 8 bytes = 512 GB just for the table. A tree only
+        allocates sub-tables for the parts of the address space that
+        are actually mapped, so a typical process uses kilobytes of
+        page tables for its actual mappings.
+
+        Each page table entry carries flags: present, writable, user/
+        kernel, accessed, dirty, NX (no-execute), and a physical frame
+        number. The "accessed" and "dirty" bits are what page
+        replacement algorithms read (Clock uses accessed; writeback
+        uses dirty).
+      related_concepts: [tlb, mmu, page-fault, huge-pages]
+    follow_ups:
+      - What flags live in a page table entry?
+      - Why a multi-level tree instead of a flat array?
+
+  - slug: tlb-purpose
+    title: What is the TLB and what does a TLB miss cost?
+    difficulty: medium
+    frequency: high
+    tags: [memory, tlb, performance]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Virtual_memory
+    source_section: "Address translation"
+    body: |
+      Why does a CPU have a TLB, and what is the performance gap between
+      a TLB hit and a TLB miss?
+    answer:
+      hint: TLB caches recent translations; a miss walks the page table from memory.
+      brief: |
+        The Translation Lookaside Buffer (TLB) is a tiny CPU cache
+        (typically 64-1024 entries) holding recent virtual-to-physical
+        translations. Without it, every memory access would walk the
+        4-level page table - an extra 4 DRAM reads per access, killing
+        performance.
+
+        A TLB hit costs ~1 cycle (overlapped with the cache lookup).
+        A TLB miss on x86 walks up to 4 levels of the page table from
+        memory - 50-200 cycles in the bad case. Programs with huge,
+        random-access working sets pay this on every load.
+      deep: |
+        Mitigations:
+
+        - Huge pages (2 MB or 1 GB on x86) - one TLB entry covers far
+          more memory, dramatically reducing miss rate for big working
+          sets. Databases and JVMs gain measurably.
+        - PCID/ASID tagging - tag TLB entries with the process ID so
+          context switches don't have to flush the entire TLB.
+        - Programmer-side: keep hot working set in fewer pages
+          (locality), avoid pointer-chasing through huge sparse
+          structures.
+
+        Spectre/Meltdown mitigations (KPTI) split the kernel and user
+        page tables, doubling the effective TLB pressure for syscall-
+        heavy workloads - the famous 5-30% syscall slowdown.
+      related_concepts: [page-table, huge-pages, context-switch, pcid]
+    follow_ups:
+      - How do huge pages reduce TLB pressure?
+      - What is TLB shootdown?
+
+  - slug: page-fault-handling
+    title: What happens when a page fault occurs?
+    difficulty: medium
+    frequency: high
+    tags: [memory, page-fault, kernel]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Memory_paging
+    source_section: "Page fault handling"
+    body: |
+      Your program accesses memory and the page isn't in RAM. Walk
+      through what happens, step by step.
+    answer:
+      hint: Trap to kernel; find/allocate frame; load data; update page table; retry instruction.
+      brief: |
+        A page fault is a CPU exception raised by the MMU when the
+        virtual page being accessed isn't in physical memory (or has
+        no mapping at all). The kernel takes over:
+
+        1. Determine if the access is valid (legal mapping, right
+           permissions). If not, send SIGSEGV.
+        2. Find or evict a physical frame.
+        3. If the page exists somewhere else (swap, file, zero-fill),
+           load it into the frame.
+        4. Update the page table entry to point to the frame and
+           mark it present.
+        5. "Return control to the program, transparently retrying
+           the instruction."
+
+        From the program's perspective, the load just took a long time.
+      deep: |
+        Categories of page fault:
+
+        - Minor (soft) fault: the page is in RAM (e.g. in the page
+          cache, or shared with another process) but not mapped in
+          this process's page table. Cheap - just fix up the PTE.
+        - Major (hard) fault: the page must be read from disk (swap
+          or file). Expensive - milliseconds.
+        - Invalid fault: no legal mapping. Becomes SIGSEGV.
+        - Protection fault: legal mapping but wrong permission (e.g.
+          writing to a read-only page - including a COW page, where
+          the fault triggers the copy).
+
+        High major-fault rate is a thrashing signal. Watch
+        `/proc/$pid/stat` field 12 (majflt) or `ps -o maj_flt`.
+      related_concepts: [paging, thrashing, copy-on-write, segfault]
+
+  - slug: demand-paging
+    title: What is demand paging?
+    difficulty: easy
+    frequency: medium
+    tags: [memory, paging, virtual-memory]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Memory_paging
+    source_section: "Demand paging"
+    body: |
+      Your 500MB binary starts and is immediately usable. How does the
+      OS avoid loading all 500MB at startup?
+    answer:
+      hint: Pages are loaded only when first referenced.
+      brief: |
+        Demand paging defers loading a page from disk until the program
+        actually references it. As Wikipedia puts it, "when pure demand
+        paging is used, pages are loaded only when they are referenced."
+        Program startup creates page table entries marked not-present;
+        the first access to each page triggers a page fault that pulls
+        the page from the executable or library file.
+
+        Wins: fast startup (no need to preload), low memory footprint
+        (unused functions and data never come in).
+
+        Cost: the first access to each cold page is a major page fault,
+        so initial workload may be slow. Prepaging or `madvise
+        (MADV_WILLNEED)` can warm things up.
+      related_concepts: [page-fault, mmap, working-set]
+
+  - slug: page-replacement-comparison
+    title: Compare FIFO, LRU, and Clock page replacement.
+    difficulty: hard
+    frequency: high
+    tags: [memory, page-replacement, lru, clock]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Page_replacement_algorithm
+    source_section: "Local page replacement"
+    body: |
+      When RAM is full and the kernel needs to evict a page to make room
+      for a new one, which page does it pick? Compare the three classical
+      answers.
+    answer:
+      hint: FIFO is simple but bad. LRU is best but expensive. Clock approximates LRU cheaply.
+      brief: |
+        - FIFO: "the page at the front of the queue (the oldest page)
+          is selected." Cheap, but ignores access patterns - a hot
+          page that was loaded long ago is still evicted. Also suffers
+          Belady's anomaly (more frames can mean MORE faults).
+        - LRU (Least Recently Used): evict the page accessed longest
+          ago. Works because "pages that have been most heavily used
+          in the past few instructions are most likely to be used
+          heavily in the next few." Near-optimal hit rate, but exact
+          tracking is expensive (per-access timestamps or a doubly-
+          linked list updated on every access).
+        - Clock (Second-chance): circular list of pages each with a
+          reference bit set on access. A "hand" sweeps around; if the
+          bit is set, clear it and skip; if clear, evict. Cheap
+          approximation of LRU - typically within a few % of LRU's
+          hit rate at a fraction of the cost.
+
+        Real OS kernels all use Clock variants (Linux's two-list
+        active/inactive LRU, FreeBSD's clock-pro).
+      deep: |
+        Belady's optimal algorithm (evict the page whose next use is
+        farthest in the future) is the theoretical ceiling. It needs
+        an oracle to predict the future, so it's only used as a
+        benchmark against which real algorithms are measured.
+
+        LFU (Least Frequently Used) tracks access counts and evicts
+        the least-frequent. Bad without aging: a page hot yesterday
+        but cold now lingers because its historical count is huge.
+        Modern caches use aged LFU or TinyLFU (counted via approximate
+        counters).
+      common_mistakes: |
+        - Treating FIFO and LRU as equivalent - they're not; FIFO
+          ignores access patterns entirely.
+        - Forgetting Belady's anomaly only applies to non-stack
+          algorithms (FIFO yes, LRU no).
+      related_concepts: [working-set, belady-anomaly, tlb, cache-eviction]
+    follow_ups:
+      - What is Belady's anomaly?
+      - How does Linux's active/inactive LRU actually work?
+
+  - slug: thrashing
+    title: What is thrashing and how do you detect/fix it?
+    difficulty: medium
+    frequency: medium
+    tags: [memory, thrashing, paging, performance]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Memory_paging
+    source_section: "Thrashing"
+    body: |
+      Your server's CPU is at 5% but it's completely unresponsive. iostat
+      shows the disk pinned at 100%. What's likely happening?
+    answer:
+      hint: Working set exceeds RAM; pages are constantly swapped in/out.
+      brief: |
+        Thrashing is when the active working set across all processes
+        exceeds physical RAM, so the OS spends most of its time paging
+        pages between RAM and swap rather than doing useful work. CPU
+        sits idle waiting for disk; disk is saturated; throughput
+        collapses.
+
+        Detection: high major page fault rate
+        (`vmstat`: high `si`/`so` swap-in/swap-out), low CPU
+        utilization, high I/O wait, slow response.
+
+        Fixes:
+        - Add RAM (the only real fix).
+        - Reduce the working set (cap caches, fewer concurrent processes).
+        - Tune swappiness (lower means prefer evicting page cache
+          over anon pages).
+        - Use cgroups to bound per-container memory and let the OOM
+          killer kill one offender rather than thrash everyone.
+      related_concepts: [working-set, swappiness, oom-killer, page-fault]
+
+  - slug: working-set
+    title: What is the working set, and why does it matter for paging?
+    difficulty: medium
+    frequency: medium
+    tags: [memory, working-set, paging]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Page_replacement_algorithm
+    source_section: "Working set"
+    body: |
+      Denning's working set model is the theoretical foundation for
+      reasoning about thrashing. What is the working set, formally?
+    answer:
+      hint: The set of pages a process has touched in the last T units of time.
+      brief: |
+        The working set W(t, T) is the set of pages a process has
+        referenced in the last T units of (virtual) time. It's an
+        approximation of the pages the process is currently "actively
+        using."
+
+        Operating-system relevance: if the sum of all processes'
+        working sets fits in RAM, paging is rare and the system runs
+        smoothly. If it exceeds RAM, you thrash. Many page replacement
+        policies (including Clock-PRO and TinyLFU) are designed to
+        keep the working set resident and evict everything else.
+      related_concepts: [thrashing, page-replacement, locality]
+
+  - slug: segmentation-vs-paging
+    title: How do paging and segmentation differ?
+    difficulty: medium
+    frequency: medium
+    tags: [memory, paging, segmentation]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Virtual_memory
+    source_section: "Paged vs. segmented virtual memory"
+    body: |
+      Both paging and segmentation divide memory, but they're not the
+      same. What's the difference, and which won?
+    answer:
+      hint: Fixed-size pages vs variable-size logical segments.
+      brief: |
+        Paging chops memory into fixed-size blocks (typically 4 KB).
+        Translation is purely numeric: virtual page number maps to
+        physical frame number. Simple, hardware-friendly, but creates
+        internal fragmentation (the last page of an allocation is
+        usually partly empty).
+
+        Segmentation uses variable-size logical segments matching the
+        program's structure (code, data, stack, individual modules).
+        Each segment has a base + limit. Matches programmer semantics
+        but causes external fragmentation (free memory exists but
+        isn't contiguous enough for the next segment).
+
+        Paging won. x86 still has segmentation in legacy mode, but
+        64-bit mode flattens segments out (most segment descriptors
+        cover the entire address space) and paging does all the real
+        work.
+      tradeoffs: |
+        Paging: simple, no external fragmentation, hardware-friendly,
+        TLB-cacheable; internal fragmentation. Segmentation: matches
+        program logic, easy sharing of segments; external fragmentation,
+        complex hardware.
+      related_concepts: [paging, x86, internal-fragmentation]
+
+  - slug: swap-and-swappiness
+    title: What is swap, and what does Linux's swappiness control?
+    difficulty: medium
+    frequency: medium
+    tags: [memory, swap, linux, swappiness]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Memory_paging
+    source_section: "Swappiness"
+    body: |
+      On a database server, the sysadmin says "set vm.swappiness=10."
+      What is swap, and what does that knob actually do?
+    answer:
+      hint: Swap = disk-backed virtual memory; swappiness biases evicting anon pages vs page cache.
+      brief: |
+        Swap is disk space the kernel uses to back virtual memory when
+        RAM is full - pages can be evicted to swap and paged back in
+        on demand. This lets "the aggregate size of the address spaces
+        to exceed the physical memory."
+
+        Linux swappiness is a kernel parameter (0-200) that "controls
+        the relative weight given to swapping out of runtime memory,
+        as opposed to dropping pages from the system page cache." A
+        low value (10) tells the kernel to prefer dropping clean page
+        cache (re-readable from disk) before swapping out anonymous
+        program memory. A high value (default 60, max 200) makes
+        swapping more aggressive.
+
+        Database servers usually set swappiness low because their
+        anon memory (buffer pools) is hotter than the OS page cache.
+      common_mistakes: |
+        - Setting swappiness=0 hoping to disable swap. It only
+          minimizes swap; swap is still used when RAM is critical.
+          Disable with `swapoff -a` (and turn off swap in fstab).
+        - Disabling swap on systems with bursty workloads - then OOM
+          killer fires instead of degrading gracefully.
+      related_concepts: [paging, page-cache, anonymous-memory, oom-killer]
+
+  - slug: mmap-when-to-use
+    title: When would you use mmap instead of read/write?
+    difficulty: medium
+    frequency: high
+    tags: [memory, mmap, io]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Memory_paging
+    source_section: "Memory-mapped files"
+    body: |
+      `mmap()` lets you treat a file as memory. When is that the right
+      choice over plain `read()`/`write()`, and what are the gotchas?
+    answer:
+      hint: Random access, zero-copy, shared memory between processes.
+      brief: |
+        `mmap()` maps a file (or anonymous memory) into the process's
+        virtual address space. Accesses to that memory transparently
+        page file blocks in/out via the page cache. Wikipedia notes
+        that memory-mapped files let "programs share pages in memory,
+        and then write and read to exchange data."
+
+        Use mmap when:
+        - You need random access to a large file (DBs, search indexes).
+        - You want zero-copy: read directly from the page cache, no
+          extra buffer copy.
+        - You want IPC via shared memory - two processes mmap the
+          same file and see each other's writes.
+        - You want to load a binary or shared library (the dynamic
+          linker uses mmap).
+      tradeoffs: |
+        Wins: zero-copy, random access, can be shared between processes.
+
+        Costs: page faults block the thread; write durability needs
+        `msync()`; harder to do backpressure/cancellation; mmap on
+        network filesystems is fragile; can blow up your address space
+        on 32-bit.
+
+        For pure streaming sequential reads, plain `read()` with a
+        userspace buffer or `sendfile()` is often simpler and just as
+        fast.
+      related_concepts: [page-cache, sendfile, zero-copy, msync]
+    follow_ups:
+      - Why is mmap a poor fit for NFS?
+      - How do databases like SQLite and LMDB use mmap?

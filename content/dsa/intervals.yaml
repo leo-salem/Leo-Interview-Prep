@@ -1,0 +1,476 @@
+section: dsa
+topic:
+  slug: intervals
+  name: Intervals
+  description: Insert, merge, intersect, schedule - sweep-line and sort-by-edge patterns.
+  sort_order: 85
+
+resources: []
+
+questions:
+  - slug: insert-interval
+    title: Insert Interval into a sorted non-overlapping list.
+    difficulty: medium
+    frequency: high
+    tags: [intervals, arrays]
+    companies: [amazon, google, meta, linkedin]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/insert-interval/
+    source_section: "Insert Interval"
+    body: |
+      Given a sorted list of non-overlapping intervals (sorted by start)
+      and a new `newInterval`, insert it and merge if necessary so the
+      result remains sorted and non-overlapping. Return the merged list.
+    answer:
+      hint: Three phases - left of new, overlapping with new, right of new.
+      brief: |
+        Walk the input intervals once:
+        1. Copy intervals that end before `newInterval.start`.
+        2. While the current interval overlaps `newInterval`, merge
+           into `newInterval` (extend its start/end by `min`/`max`).
+        3. Push the merged `newInterval`, then copy the rest.
+
+        Time: O(n). Space: O(n) for output.
+      deep: |
+        Because the input is already sorted and non-overlapping, no
+        full re-sort is required — a single linear pass with three
+        clear phases gets it done.
+
+        Binary-search variant: locate the insertion start with binary
+        search, then do a short linear merge. Same asymptotic O(n)
+        worst case (the merge can be linear), but tighter when the
+        new interval overlaps only a few existing ones.
+      common_mistakes: |
+        - Sorting the entire list after insertion — O(n log n) when
+          O(n) suffices.
+        - Using `<` instead of `<=` for the overlap test — adjacent
+          intervals `[1, 3]` and `[3, 5]` should merge by convention.
+        - Forgetting to push `newInterval` between phases 2 and 3.
+      related_concepts: [intervals, merge-intervals, sorted-list]
+      code_snippets:
+        - language: java
+          caption: Three-phase linear merge
+          code: |
+            public int[][] insert(int[][] intervals, int[] newInterval) {
+              List<int[]> out = new ArrayList<>();
+              int i = 0, n = intervals.length;
+              while (i < n && intervals[i][1] < newInterval[0]) out.add(intervals[i++]);
+              while (i < n && intervals[i][0] <= newInterval[1]) {
+                newInterval[0] = Math.min(newInterval[0], intervals[i][0]);
+                newInterval[1] = Math.max(newInterval[1], intervals[i][1]);
+                i++;
+              }
+              out.add(newInterval);
+              while (i < n) out.add(intervals[i++]);
+              return out.toArray(new int[0][]);
+            }
+    follow_ups:
+      - Insert multiple new intervals at once.
+      - In-place insertion into an ArrayList.
+
+  - slug: non-overlapping-intervals
+    title: Non-overlapping Intervals - minimum removals.
+    difficulty: medium
+    frequency: high
+    tags: [intervals, greedy, sorting]
+    companies: [amazon, google, meta]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/non-overlapping-intervals/
+    source_section: "Non-overlapping Intervals"
+    body: |
+      Given an array of intervals `[start, end)`, find the minimum
+      number of intervals you need to remove so the remaining ones do
+      not overlap.
+    answer:
+      hint: Sort by END; greedily keep the earliest-ending compatible interval.
+      brief: |
+        Sort by `end` ascending. Maintain `lastEnd = -infinity` and a
+        `kept` counter. For each interval, if its start is `>= lastEnd`,
+        keep it and update `lastEnd = interval.end`; otherwise drop it.
+        Answer: `n - kept`.
+
+        Time: O(n log n). Space: O(1).
+      deep: |
+        Sorting by `end` (not by `start`) is the key to the greedy
+        argument: among compatible intervals, the one that ends
+        earliest leaves the most "future runway" for subsequent
+        intervals — a classic exchange argument from activity
+        selection.
+
+        Equivalent framing: this IS the activity-selection problem;
+        we're counting "max non-overlapping" and subtracting from
+        `n`.
+      common_mistakes: |
+        - Sorting by start — fails on inputs like `[1, 100], [2, 3]`
+          where the early-ending second interval should be preferred.
+        - Using `>` instead of `>=` for the compatibility check (semi-
+          open `[start, end)` convention treats touching intervals as
+          non-overlapping).
+      related_concepts: [greedy, activity-selection, intervals]
+      code_snippets:
+        - language: java
+          caption: Sort by end + greedy keep
+          code: |
+            public int eraseOverlapIntervals(int[][] intervals) {
+              Arrays.sort(intervals, (a, b) -> Integer.compare(a[1], b[1]));
+              int kept = 0, lastEnd = Integer.MIN_VALUE;
+              for (int[] iv : intervals) {
+                if (iv[0] >= lastEnd) { kept++; lastEnd = iv[1]; }
+              }
+              return intervals.length - kept;
+            }
+    follow_ups:
+      - Maximum number of non-overlapping intervals (return kept count).
+      - Variant where each interval has a value (weighted interval scheduling - DP).
+
+  - slug: meeting-rooms
+    title: Meeting Rooms - can one room host all meetings?
+    difficulty: easy
+    frequency: medium
+    tags: [intervals, sorting]
+    companies: [amazon, meta, google]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/meeting-rooms/
+    source_section: "Meeting Rooms"
+    body: |
+      Given an array of meeting time intervals `[start, end)`, determine
+      if a person could attend all meetings (i.e., no two intervals
+      overlap).
+    answer:
+      hint: Sort by start and check that each meeting begins no earlier than the previous one ends.
+      brief: |
+        Sort intervals by `start`. Walk pairs of consecutive intervals;
+        if any `intervals[i].start < intervals[i-1].end`, return false.
+        Otherwise return true.
+
+        Time: O(n log n). Space: O(1).
+      deep: |
+        Under half-open `[start, end)` semantics, two intervals
+        sharing an endpoint (e.g. `[1, 5]` and `[5, 9]`) do NOT
+        overlap. Use the strict `<` check to honour that convention.
+        Use `<=` for closed-interval problems.
+
+        This is the boolean precursor to "Meeting Rooms II", which
+        asks for the minimum number of rooms.
+      common_mistakes: |
+        - Using `<=` in half-open conventions and rejecting
+          consecutive-but-non-overlapping meetings.
+        - Sorting by end and missing some overlaps.
+      related_concepts: [intervals, sorting, meeting-rooms-ii]
+      code_snippets:
+        - language: java
+          caption: Sort and check pairs
+          code: |
+            public boolean canAttendMeetings(int[][] intervals) {
+              Arrays.sort(intervals, (a, b) -> Integer.compare(a[0], b[0]));
+              for (int i = 1; i < intervals.length; i++) {
+                if (intervals[i][0] < intervals[i - 1][1]) return false;
+              }
+              return true;
+            }
+    follow_ups:
+      - Minimum number of rooms required (Meeting Rooms II).
+      - Detect overlap among unsorted intervals.
+
+  - slug: min-arrows-to-burst-balloons
+    title: Minimum Number of Arrows to Burst Balloons.
+    difficulty: medium
+    frequency: medium
+    tags: [intervals, greedy, sorting]
+    companies: [amazon, google]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/minimum-number-of-arrows-to-burst-balloons/
+    source_section: "Minimum Number of Arrows to Burst Balloons"
+    body: |
+      `points[i] = [x_start, x_end]` represents a horizontal balloon.
+      Arrows are shot upward at integer-or-floating x coordinates and
+      burst every balloon whose interval covers the arrow's x. Return
+      the minimum number of arrows required to burst all balloons.
+    answer:
+      hint: Sort by end; greedily shoot at the smallest current end-position.
+      brief: |
+        Sort balloons by `end`. Place an arrow at the first balloon's
+        end. Walk the rest: if a balloon's start is `> arrow`, you need
+        a new arrow placed at that balloon's end.
+
+        Time: O(n log n). Space: O(1).
+      deep: |
+        Identical greedy template as "Non-overlapping Intervals": sort
+        by end, sweep, keep a running "boundary" (the arrow position),
+        and consume compatible intervals.
+
+        Watch out for integer overflow when comparing `end` values
+        that can equal `Integer.MAX_VALUE`. Use
+        `Integer.compare(a[1], b[1])` rather than `a[1] - b[1]`.
+      common_mistakes: |
+        - Subtracting endpoints in the comparator (`a[1] - b[1]`) —
+          overflow on adversarial inputs.
+        - Using `>=` instead of `>` for the new-arrow condition —
+          treats a balloon that just touches the arrow position as
+          needing a new arrow.
+      related_concepts: [greedy, intervals, activity-selection]
+      code_snippets:
+        - language: java
+          caption: Sort by end + greedy arrows
+          code: |
+            public int findMinArrowShots(int[][] points) {
+              if (points.length == 0) return 0;
+              Arrays.sort(points, (a, b) -> Integer.compare(a[1], b[1]));
+              int arrows = 1, lastArrow = points[0][1];
+              for (int i = 1; i < points.length; i++) {
+                if (points[i][0] > lastArrow) {
+                  arrows++;
+                  lastArrow = points[i][1];
+                }
+              }
+              return arrows;
+            }
+    follow_ups:
+      - Variant with weighted balloons (max value bursted with k arrows).
+      - 2D balloons bursted with horizontal AND vertical arrows.
+
+  - slug: car-pooling
+    title: Car Pooling - can the trip be completed?
+    difficulty: medium
+    frequency: medium
+    tags: [intervals, sweep-line, prefix-sum]
+    companies: [amazon, google]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/car-pooling/
+    source_section: "Car Pooling"
+    body: |
+      You have a car with `capacity` empty seats. `trips[i] = [num,
+      from, to]` means `num` passengers board at location `from` and
+      get off at location `to`. Return true if you can complete every
+      trip without ever exceeding capacity.
+    answer:
+      hint: Difference array at pickup and drop-off locations.
+      brief: |
+        Build a difference array of length up to `1001` (max location +
+        1). For each trip, add `num` at `from` and subtract `num` at
+        `to`. Then prefix-sum and check that no running total exceeds
+        `capacity`.
+
+        Time: O(n + L) where L = max location. Space: O(L).
+      deep: |
+        The difference-array trick converts range updates ("between
+        `from` and `to`, you're carrying `num` extra passengers") into
+        constant-time edge updates, then a single linear sweep.
+
+        For sparse / large coordinate spaces, sort the events instead
+        (a `+num` event at `from`, a `-num` event at `to`), sweep
+        chronologically, and check the running total. Events at the
+        same location should process drop-offs (`-num`) before pickups
+        (`+num`).
+      common_mistakes: |
+        - Inclusive vs exclusive drop-off: passengers get off AT
+          `to`, so subtract at `to`, not `to + 1`.
+        - Sorting events without breaking ties (drop before pickup).
+        - Hardcoding `1001` without rechecking constraints.
+      related_concepts: [sweep-line, difference-array, prefix-sum]
+      code_snippets:
+        - language: java
+          caption: Difference-array sweep
+          code: |
+            public boolean carPooling(int[][] trips, int capacity) {
+              int[] delta = new int[1001];
+              for (int[] t : trips) {
+                delta[t[1]] += t[0];
+                delta[t[2]] -= t[0];
+              }
+              int load = 0;
+              for (int d : delta) {
+                load += d;
+                if (load > capacity) return false;
+              }
+              return true;
+            }
+    follow_ups:
+      - Return the maximum simultaneous load.
+      - Variant with very large coordinate range (event sort).
+
+  - slug: employee-free-time
+    title: Employee Free Time - common gaps across schedules.
+    difficulty: hard
+    frequency: medium
+    tags: [intervals, heap, k-way-merge]
+    companies: [google, amazon, meta]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/employee-free-time/
+    source_section: "Employee Free Time"
+    body: |
+      Each employee has a list of non-overlapping `Interval`s,
+      representing working time, sorted by start. Given a list of these
+      schedules, return the list of finite intervals representing
+      common free time for ALL employees, in sorted order.
+    answer:
+      hint: Merge all busy intervals (k-way merge), then take the gaps.
+      brief: |
+        Flatten all employees' intervals into a single list (or use a
+        min-heap doing k-way merge). Sort/iterate them in order, merge
+        overlapping busy intervals into maximal busy blocks, then emit
+        the gaps between consecutive busy blocks as free time.
+
+        Time: O(N log K) with the heap, where N = total intervals and
+        K = employees. Space: O(K).
+      deep: |
+        Two solutions:
+        - **Flatten + sort + merge** — O(N log N), the most natural.
+        - **K-way heap merge** — O(N log K), exploits the per-employee
+          sortedness. Push the first interval of each schedule; pop
+          the earliest, attempt to extend the current merged block,
+          push the next from that employee.
+
+        Output excludes infinite free time at the very start and very
+        end of the timeline by problem definition.
+      common_mistakes: |
+        - Returning the gaps within a single employee's schedule
+          rather than the common gaps across everyone.
+        - Forgetting to merge adjacent or overlapping busy intervals
+          before computing gaps.
+        - Including a leading or trailing infinite gap.
+      related_concepts: [intervals, k-way-merge, heap, merge-intervals]
+      code_snippets:
+        - language: java
+          caption: Flatten, sort, merge, emit gaps
+          code: |
+            // Interval class assumed to have public int start, end;
+            public List<Interval> employeeFreeTime(List<List<Interval>> schedule) {
+              List<Interval> all = new ArrayList<>();
+              for (List<Interval> emp : schedule) all.addAll(emp);
+              all.sort((a, b) -> Integer.compare(a.start, b.start));
+              List<Interval> free = new ArrayList<>();
+              int curEnd = all.get(0).end;
+              for (int i = 1; i < all.size(); i++) {
+                Interval iv = all.get(i);
+                if (iv.start > curEnd) {
+                  free.add(new Interval(curEnd, iv.start));
+                  curEnd = iv.end;
+                } else {
+                  curEnd = Math.max(curEnd, iv.end);
+                }
+              }
+              return free;
+            }
+    follow_ups:
+      - K-way merge variant using a min-heap.
+      - What if schedules can have overlaps within a single employee?
+
+  - slug: interval-list-intersections
+    title: Interval List Intersections of two sorted lists.
+    difficulty: medium
+    frequency: high
+    tags: [intervals, two-pointer]
+    companies: [amazon, meta, google]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/interval-list-intersections/
+    source_section: "Interval List Intersections"
+    body: |
+      Given two lists `firstList` and `secondList` of closed intervals,
+      each sorted in disjoint, non-overlapping fashion, return the
+      intersection of the two interval lists. The result must also be
+      sorted.
+    answer:
+      hint: Two pointers; intersect, then advance the one that ends earlier.
+      brief: |
+        Two pointers, one per list. The intersection of
+        `firstList[i]` and `secondList[j]` is
+        `[max(starts), min(ends)]` — emit it only if it's non-empty
+        (`start <= end`). Then advance the pointer of whichever
+        interval ends first (the other still might intersect later).
+
+        Time: O(m + n). Space: O(output).
+      deep: |
+        Why advance only the smaller-end pointer: the bigger-end
+        interval may still intersect the NEXT interval in the other
+        list. Advancing both would skip potentially overlapping
+        intervals.
+
+        Edge case: equal endpoints — the closed-interval convention
+        means `[5, 5]` is a valid one-point intersection. Don't skip
+        it.
+      common_mistakes: |
+        - Advancing both pointers after each intersection.
+        - Using `<` instead of `<=` and dropping zero-length but
+          valid closed intersections.
+        - Sorting again inside the loop.
+      related_concepts: [two-pointer, intervals, merge-intervals]
+      code_snippets:
+        - language: java
+          caption: Two-pointer interval merge
+          code: |
+            public int[][] intervalIntersection(int[][] a, int[][] b) {
+              List<int[]> out = new ArrayList<>();
+              int i = 0, j = 0;
+              while (i < a.length && j < b.length) {
+                int lo = Math.max(a[i][0], b[j][0]);
+                int hi = Math.min(a[i][1], b[j][1]);
+                if (lo <= hi) out.add(new int[]{lo, hi});
+                if (a[i][1] < b[j][1]) i++; else j++;
+              }
+              return out.toArray(new int[0][]);
+            }
+    follow_ups:
+      - Intersect K sorted interval lists (k-way merge).
+      - Compute the SYMMETRIC DIFFERENCE of two interval lists.
+
+  - slug: my-calendar-i
+    title: My Calendar I - book if it doesn't double-book.
+    difficulty: medium
+    frequency: medium
+    tags: [intervals, design, tree-map]
+    companies: [amazon, google]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/my-calendar-i/
+    source_section: "My Calendar I"
+    body: |
+      Design a calendar that supports a `book(start, end)` method.
+      The half-open interval `[start, end)` is added only if it does
+      NOT overlap any previously booked interval. Return true on
+      successful booking, false otherwise.
+    answer:
+      hint: Use a TreeMap keyed by start; check floor and ceiling entries.
+      brief: |
+        Maintain a `TreeMap<Integer, Integer>` keyed by start, value =
+        end. For each `book(s, e)`, fetch `floorEntry(s)` (the booking
+        starting at or before `s`); if its end exceeds `s`, return
+        false. Fetch `ceilingEntry(s)` (the next booking after `s`);
+        if its start is less than `e`, return false. Otherwise insert
+        and return true.
+
+        Time: O(log n) per booking. Space: O(n).
+      deep: |
+        The floor/ceiling pair captures all possible overlap cases:
+        - A prior booking that hasn't ended yet.
+        - A future booking that starts inside the new interval.
+
+        Brute alternative: iterate over all stored intervals — O(n)
+        per booking. Fine for small n, but the TreeMap version
+        generalises to thousands of bookings.
+      common_mistakes: |
+        - Using `<` vs `<=` inconsistently for the half-open
+          convention.
+        - Checking only the floor entry and missing the case where a
+          new short booking is fully covered by a future longer
+          booking.
+        - Inserting before validating, then having to remove on
+          rejection.
+      related_concepts: [tree-map, intervals, my-calendar-ii]
+      code_snippets:
+        - language: java
+          caption: TreeMap with floor/ceiling probes
+          code: |
+            class MyCalendar {
+              private final TreeMap<Integer, Integer> book = new TreeMap<>();
+              public boolean book(int start, int end) {
+                Map.Entry<Integer, Integer> floor = book.floorEntry(start);
+                if (floor != null && floor.getValue() > start) return false;
+                Map.Entry<Integer, Integer> ceil = book.ceilingEntry(start);
+                if (ceil != null && ceil.getKey() < end) return false;
+                book.put(start, end);
+                return true;
+              }
+            }
+    follow_ups:
+      - My Calendar II (allow double-booking but not triple).
+      - My Calendar III (return the current max overlap count).

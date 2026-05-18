@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}{{ topic.name }} · {{ section.name }}{% endblock %}
+
+{% block crumbs %}
+<a href="/">Home</a><span class="sep">/</span>
+<a href="/section/{{ section.slug }}">{{ section.name }}</a><span class="sep">/</span>
+<strong>{{ topic.name }}</strong>
+{% endblock %}
+
+{% block content %}
+<h1>{{ topic.name }}</h1>
+{% if topic.description %}<p class="muted">{{ topic.description }}</p>{% endif %}
+
+<div class="qlist">
+  {% for q in questions %}
+  <a class="qlist-row" href="/section/{{ section.slug }}/{{ topic.slug }}/{{ q.slug }}">
+    <span class="status-dot {{ (q.progress.status.value if q.progress else 'new') }}" title="{{ (q.progress.status.value if q.progress else 'new') }}"></span>
+    <span class="qtitle">{{ q.title }}</span>
+    <span class="qmeta">
+      <span class="diff diff-{{ q.difficulty.value }}">{{ q.difficulty.value }}</span>
+      {% if q.bookmark %}<span title="Bookmarked">*</span>{% endif %}
+    </span>
+  </a>
+  {% endfor %}
+</div>
+
+{% if topic.resources %}
+<h2 style="margin-top:32px;">Topic resources</h2>
+<div class="resources">
+  {% for r in topic.resources %}
+  <a class="resource" href="{{ r.url }}" target="_blank" rel="noopener">
+    <div><strong>{{ r.title }}</strong></div>
+    {% if r.description %}<div class="muted small">{{ r.description }}</div>{% endif %}
+    <div class="resource-url">{{ r.url }}</div>
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}

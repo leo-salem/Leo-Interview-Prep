@@ -1,0 +1,591 @@
+section: system-design
+topic:
+  slug: webhooks
+  name: Webhooks - Delivery, Signing, Retries
+  description: Webhook fundamentals - HMAC signature verification, idempotent handlers, retry semantics, ordering guarantees, and debugging. Based on Stripe webhook docs and Wikipedia.
+  sort_order: 165
+
+resources:
+  - title: "Stripe Webhooks documentation"
+    url: https://docs.stripe.com/webhooks
+    description: Definitive practical reference - signing (HMAC-SHA256), Stripe-Signature header, retry policy, idempotent handlers, best practices.
+  - title: "Webhook (Wikipedia)"
+    url: https://en.wikipedia.org/wiki/Webhook
+    description: Term coined by Jeff Lindsay in 2007; definition, use cases, security considerations (HMAC, mutual TLS, IP allowlisting).
+
+questions:
+  - slug: webhook-vs-polling
+    title: When should you use webhooks instead of polling?
+    difficulty: easy
+    frequency: high
+    tags: [webhooks, polling, integration, event-driven]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Webhook
+    source_section: "Function - user-defined HTTP callbacks"
+    body: |
+      Your service needs to know when a payment in Stripe settles.
+      You could poll the Stripe API every minute for status, or
+      register a webhook. Walk through the tradeoffs.
+    answer:
+      hint: Webhooks are push (event-driven); polling is pull (request-driven). Webhooks save bandwidth and latency but add operational complexity.
+      brief: |
+        Per Wikipedia, a webhook is "a method of augmenting or
+        altering the behavior of a web page or web application
+        with custom callbacks." Webhooks are "user-defined HTTP
+        callbacks" that fire when specific events occur - the
+        source system pushes a POST to a URL you registered.
+
+        Polling vs webhooks:
+        - Polling: client repeatedly asks "any updates?" Wastes
+          requests when nothing changed; adds latency equal to
+          poll interval; simple to operate (the client is the
+          only stateful piece).
+        - Webhooks: server pushes when something happens. Near-
+          real-time, no wasted requests. But your endpoint must
+          be publicly reachable, must handle bursts, must be
+          idempotent (duplicates happen), and must verify
+          signatures.
+
+        Use webhooks when: events are infrequent or bursty,
+        low-latency notification matters, and you control a
+        publicly reachable endpoint. Use polling when: the source
+        doesn't offer webhooks, your environment is firewalled,
+        or events are predictable enough that polling is cheap.
+      deep: |
+        Hybrid pattern: many systems use both. They register a
+        webhook for real-time, plus a nightly reconciliation poll
+        ("give me all events from the last 24h") to catch any
+        webhooks that were dropped. Stripe specifically supports
+        this via the events list API.
+
+        Polling cost math: polling /status every 30s = 2,880
+        requests per day per object. With 10,000 objects that's
+        28.8M requests/day just to check for nothing. Webhooks
+        cost one POST per actual change.
+
+        Polling latency math: if you poll every 60s, average
+        notification latency is 30s; worst case 60s. Webhooks
+        deliver in seconds.
+
+        Operational complexity webhooks add:
+        - A public endpoint (must be reachable from the internet).
+        - Authentication of the sender (signature verification).
+        - Idempotent handling (duplicates are normal).
+        - Backpressure handling (a burst can overload your service).
+        - Monitoring delivery health (the sender retries, but
+          eventually gives up).
+      tradeoffs: |
+        Polling: simpler, works through firewalls, wasteful and
+        slow. Webhooks: efficient, real-time, requires publicly
+        reachable infrastructure and good ops hygiene.
+      related_concepts: [polling, event-driven, push-vs-pull, integration]
+    follow_ups:
+      - How would you reconcile missed webhooks?
+      - What if your service is behind a corporate firewall?
+
+  - slug: stripe-webhook-signature-verification
+    title: How does Stripe sign webhooks and how do you verify them?
+    difficulty: medium
+    frequency: high
+    tags: [stripe, webhooks, hmac, security, signatures]
+    source_repo: stripe-docs
+    source_url: https://docs.stripe.com/webhooks
+    source_section: "Verify signatures - Signature Verification with Stripe-Signature Header"
+    body: |
+      A junior engineer is about to write a webhook handler that
+      blindly trusts incoming POSTs. Explain how Stripe's
+      signature scheme works and what would go wrong without
+      verification.
+    answer:
+      hint: Stripe uses HMAC-SHA256 over timestamp + payload, signed with your endpoint secret. The Stripe-Signature header carries timestamp + signature.
+      brief: |
+        Per Stripe's docs: "Every webhook event includes a
+        Stripe-Signature header containing a timestamp and
+        signatures. Stripe uses HMAC-SHA256 to sign events."
+
+        Header format:
+          Stripe-Signature: t=1492774577,v1=5257a869...,v0=...
+
+        Where:
+        - t = timestamp
+        - v1 = current signature scheme
+        - v0 = legacy/test scheme (ignore to prevent downgrade)
+
+        Verification steps (or just use the official library):
+        1. Extract t and v1 from header.
+        2. Compute signed_payload = t + "." + raw_body.
+        3. expected = HMAC_SHA256(endpoint_secret, signed_payload).
+        4. Constant-time compare expected to v1.
+        5. Check that t is recent (default tolerance: 5 minutes)
+           to prevent replay.
+
+        Without verification, an attacker who guesses your
+        webhook URL can POST fake "payment succeeded" events and
+        trick your system into fulfilling unpaid orders.
+      deep: |
+        Critical implementation details per the Stripe docs:
+
+        - "Stripe requires the raw body of the request for
+          verification" - JSON-parse-and-reserialize will break
+          the signature. Many frameworks need explicit raw-body
+          handling.
+        - Use constant-time comparison (hmac.compare_digest in
+          Python, crypto.timingSafeEqual in Node) to prevent
+          timing-attack signature guessing.
+        - "Default signature tolerance is 5 minutes" - rejecting
+          older requests prevents replay attacks.
+        - "Stripe generates a new signature and timestamp for
+          each retry - retries cannot be replayed using original
+          signature."
+        - "To prevent downgrade attacks, ignore all schemes
+          except v1."
+
+        Defense in depth: Stripe recommends combining signature
+        verification with IP allowlisting (Stripe publishes its
+        webhook IPs). Either alone is fine; both is better.
+
+        Secret rotation: Stripe supports a grace period when
+        rolling the endpoint secret - both old and new are active
+        for up to 24h so you can update your service without
+        downtime.
+      common_mistakes: |
+        - Letting your web framework parse the body before
+          verification (Express body-parser, Spring's
+          @RequestBody) which mutates whitespace/encoding and
+          breaks HMAC.
+        - Using == for signature compare (timing attack).
+        - Skipping the timestamp check (vulnerable to replay).
+        - Hard-coding the endpoint secret in source (use env
+          vars or a secret manager).
+      related_concepts: [hmac, sha256, replay-attack, timing-attack, raw-body]
+    follow_ups:
+      - How would you handle secret rotation without downtime?
+      - Why does GitHub use X-Hub-Signature-256 instead of a custom scheme?
+
+  - slug: idempotent-webhook-handlers
+    title: Why must webhook handlers be idempotent, and how do you make them so?
+    difficulty: medium
+    frequency: high
+    tags: [webhooks, idempotency, deduplication, stripe]
+    source_repo: stripe-docs
+    source_url: https://docs.stripe.com/webhooks
+    source_section: "Idempotent Event Handling (Duplicate Prevention)"
+    body: |
+      Stripe says: "Webhook endpoints may occasionally receive
+      the same event more than once." Explain why this happens
+      and how to write a handler that's safe under duplicates.
+    answer:
+      hint: At-least-once delivery is the norm. Dedupe on event ID before processing.
+      brief: |
+        Stripe explicitly states webhooks may be delivered more
+        than once. The recommended pattern:
+
+        1. Log event IDs as you process them.
+        2. On each new webhook, check if you've already seen
+           event.id; if so, return 200 without reprocessing.
+        3. Otherwise process and record event.id atomically.
+
+        Pseudocode from Stripe's docs:
+          def handle_event(event):
+              if is_event_processed(event.id):
+                  return 200   # ack without reprocessing
+              process_event(event)
+              log_processed_event(event.id)
+              return 200
+
+        Why duplicates happen:
+        - Your handler returned 200 but the response was lost in
+          transit; Stripe retries.
+        - Your handler crashed after side effects but before
+          returning 200; retry.
+        - Stripe's own infrastructure may resend in rare cases.
+        - Manual replay from the Stripe dashboard.
+      deep: |
+        Atomic dedupe matters: if you "process then log event ID"
+        in two separate transactions, a crash between them
+        causes duplicate processing on the retry. Common
+        patterns:
+
+        - Insert event ID into a unique-key table FIRST. If
+          insert fails (duplicate key), short-circuit. If insert
+          succeeds, do the work in the same transaction (or in
+          an outbox).
+        - For non-transactional side effects (sending an email,
+          calling another API), use an Idempotency-Key when
+          calling the downstream service so its own dedupe
+          protects you.
+
+        Subtle pitfall: Stripe notes that "in some cases, two
+        separate Event objects are generated" for what is
+        conceptually the same business event - use
+        data.object.id + event.type to detect true duplicates,
+        not just event.id.
+
+        Storage of processed event IDs: typical retention is 7-30
+        days, longer than Stripe's retry window (3 days live, 15
+        days for manual resend). After retention expires, a
+        replay would be reprocessed - usually fine, but worth
+        knowing.
+      related_concepts: [idempotency, at-least-once-delivery, deduplication, outbox-pattern]
+    follow_ups:
+      - How is this different from Stripe's Idempotency-Key for outbound API calls?
+      - What if processing involves multiple downstream side effects?
+
+  - slug: webhook-retry-semantics
+    title: What are Stripe's webhook retry semantics?
+    difficulty: easy
+    frequency: medium
+    tags: [webhooks, retries, stripe, reliability]
+    source_repo: stripe-docs
+    source_url: https://docs.stripe.com/webhooks
+    source_section: "Event Delivery Behavior - Automatic Retries"
+    body: |
+      Your team is debating how long to keep retrying a flaky
+      partner's webhook endpoint. Stripe has answered this for
+      its own deliveries - what do they actually do, and what
+      counts as a "successful" delivery?
+    answer:
+      hint: Stripe retries up to 3 days in live mode with exponential backoff; only a 2xx counts as delivered.
+      brief: |
+        Per Stripe's docs:
+        - Live mode: "Up to 3 days with exponential backoff."
+        - Sandbox/test mode: 3 retries over a few hours.
+        - Manual retry via dashboard: up to 15 days after event
+          creation.
+        - Manual retry via CLI: up to 30 days.
+
+        A delivery is "successful" only on a 2xx response. 3xx
+        redirects are treated as an error (you should configure
+        the resolved URL directly). 4xx and 5xx both trigger
+        retries.
+
+        If you never return 2xx within the retry window, Stripe
+        gives up. The event is still queryable via the events
+        API, so reconciliation can catch what was missed.
+      deep: |
+        Why exponential backoff: prevents a hammering retry storm
+        when an endpoint is briefly down. First retry might be
+        seconds later, second minutes, then hours.
+
+        Why 3 days: balances "give the endpoint time to recover"
+        against "stale events have less business value." After
+        72h, a "payment succeeded" notification is much less
+        actionable than after 5 minutes.
+
+        Implications for your handler design:
+        - Return 2xx as fast as possible. Don't do the actual
+          work synchronously - queue it. Stripe explicitly says
+          "process events with an asynchronous queue, not
+          synchronously."
+        - If you return 5xx because of a bug, Stripe will
+          hammer your endpoint with retries until you ship a
+          fix - which is what you want.
+        - If you return 4xx (e.g., 401 because signature failed),
+          Stripe still retries. 4xx alone doesn't tell Stripe
+          "stop trying."
+
+        Health monitoring: Stripe exposes delivery status
+        (Delivered / Pending / Failed) in the dashboard's "Event
+        deliveries" tab so you can spot endpoints that are
+        chronically failing.
+      common_mistakes: |
+        Doing all your business work synchronously before
+        returning 200 - leads to timeouts under load (e.g.,
+        monthly subscription renewal burst), which triggers
+        retries, which makes it worse.
+      related_concepts: [retries, exponential-backoff, at-least-once-delivery, async-processing]
+    follow_ups:
+      - How would you build a reconciliation job for missed events?
+      - What's the right thing to return if your DB is temporarily down?
+
+  - slug: webhook-ordering-guarantees
+    title: Does Stripe guarantee webhook ordering?
+    difficulty: medium
+    frequency: medium
+    tags: [webhooks, ordering, stripe, eventual-consistency]
+    source_repo: stripe-docs
+    source_url: https://docs.stripe.com/webhooks
+    source_section: "Event Delivery Behavior - Event Ordering"
+    body: |
+      Your subscription handler assumes
+      customer.subscription.created always arrives before
+      invoice.paid. A production bug shows the opposite happens.
+      What does Stripe actually guarantee, and how should you
+      design around it?
+    answer:
+      hint: Stripe does NOT guarantee ordering. Design handlers to be order-independent and fetch missing state from the API.
+      brief: |
+        Stripe's docs are explicit: "Stripe does NOT guarantee
+        event ordering."
+
+        Example given: creating a subscription generates
+        customer.subscription.created, invoice.created,
+        invoice.paid, and charge.created. These may arrive in
+        any order. If your handler depends on a specific
+        sequence, it will break.
+
+        Design rules:
+        - Treat each event as a self-contained signal.
+        - If you need related data, fetch it from the API rather
+          than assuming a prior event has already been processed.
+          ("invoice.paid arrived - I'll GET the subscription it
+          belongs to.")
+        - Use timestamps inside events for "newest wins"
+          conflict resolution.
+        - Don't reject "unexpected" events - log them and
+          reconcile.
+      deep: |
+        Why no ordering: Stripe's webhook delivery is a
+        distributed system. Events come from many subsystems
+        (billing, charges, subscriptions). Stripe chose
+        per-event reliability over global ordering because
+        global ordering at their scale would require a single
+        sequencing point (bottleneck) and would force one
+        slow consumer to delay everyone.
+
+        Common bug pattern: handler does "if subscription
+        doesn't exist in our DB, drop the event." Then a
+        late-arriving subscription.created is dropped and the
+        subscription is forever missing. Fix: on missing
+        prerequisite, either fetch via API or buffer for retry.
+
+        Idempotent + order-independent handlers compose well.
+        Each event reduces to "look up current state, apply
+        this delta, write idempotently."
+
+        Same lesson applies to Kafka consumers across
+        partitions, S3 event notifications, SQS, and most
+        cloud message systems. Global ordering is a strong
+        guarantee most systems don't offer.
+      tradeoffs: |
+        Demanding ordering would slow delivery and add coupling
+        between events. Accepting unordered delivery requires
+        more careful handler design but scales better.
+      related_concepts: [eventual-consistency, ordering, distributed-systems, kafka]
+    follow_ups:
+      - How would you build per-customer ordering yourself on top of unordered webhooks?
+      - Why does Kafka offer per-partition ordering but not global?
+
+  - slug: webhook-return-2xx-quickly
+    title: Why should webhook handlers return 2xx as quickly as possible?
+    difficulty: easy
+    frequency: high
+    tags: [webhooks, async, queueing, performance]
+    source_repo: stripe-docs
+    source_url: https://docs.stripe.com/webhooks
+    source_section: "Best Practices - Return 2xx Response Quickly / Handle Events Asynchronously"
+    body: |
+      A teammate wrote a webhook handler that updates 5 tables,
+      sends an email, and calls 2 partner APIs before returning
+      200. Walk through why Stripe and most providers say "ack
+      first, work later."
+    answer:
+      hint: Long handler = timeouts = retries = duplicates = cascading load. Ack within seconds, defer real work to a queue.
+      brief: |
+        Stripe's best practices say:
+        - "Your endpoint must return a successful status code
+          (2xx) before complex logic."
+        - "Process events with an asynchronous queue, not
+          synchronously."
+        - "This prevents timeout issues during traffic spikes
+          (e.g., monthly subscription renewals)."
+
+        The pattern:
+          POST /webhook ->
+            verify signature ->
+            enqueue {event} ->
+            return 200
+
+          worker pulls event from queue and does the real work.
+
+        Effect: webhook RTT stays under 1 second regardless of
+        downstream complexity. Stripe never times out and
+        retries. Spikes are absorbed by queue depth, not by
+        timeouts.
+      deep: |
+        What goes wrong without this pattern:
+
+        1. Burst arrives (10k subscription renewals at midnight
+           of the 1st).
+        2. Each handler takes 4s of synchronous work.
+        3. Your service has 100 worker threads; queue fills,
+           requests time out.
+        4. Stripe sees timeouts as failures, retries with
+           backoff.
+        5. Retries pile onto the still-recovering service,
+           making the spike worse.
+        6. Eventually Stripe gives up on some events; you
+           silently lose them.
+
+        With async processing:
+        1. Burst arrives.
+        2. Handler verifies + enqueues in <100ms.
+        3. Stripe gets 200s, no retries.
+        4. Workers chew through the queue at their own pace,
+           which may take an hour. That's fine - eventual
+           consistency.
+
+        Tradeoff: now you have a queue to operate. If the queue
+        backs up persistently you have a real capacity problem
+        (not a fake "Stripe is hammering us" one). Monitor queue
+        depth, age of oldest message, and consumer lag.
+
+        Same pattern is universal: GitHub webhooks, Slack
+        events, Twilio, AWS SNS - all benefit from "ack-then-
+        work."
+      related_concepts: [async-processing, queues, backpressure, sla]
+    follow_ups:
+      - What queue tech would you choose for this and why?
+      - How do you handle a poisoned message in the queue?
+
+  - slug: webhook-security-defense-in-depth
+    title: What security layers should sit around a webhook endpoint?
+    difficulty: medium
+    frequency: medium
+    tags: [webhooks, security, hmac, mtls, ip-allowlist]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Webhook
+    source_section: "Concerns / Security considerations"
+    body: |
+      Your CISO asks for a one-pager on how the new webhook
+      endpoint will be secured. Pull from what real-world
+      providers (Stripe, GitHub, Facebook per Wikipedia)
+      actually do.
+    answer:
+      hint: Signature verification (HMAC) + timestamp tolerance + HTTPS + optionally IP allowlist + optionally mutual TLS.
+      brief: |
+        Wikipedia's webhook security checklist:
+        - "HTTP Basic Authentication for client verification"
+        - "HMAC signatures in HTTP headers (used by GitHub,
+          Stripe, Facebook)"
+        - "Shared secrets or digital signatures included in
+          webhook payloads"
+        - "Mutual TLS authentication for certificate-based
+          verification"
+        - "IP address whitelisting (supplementary measure for
+          firewalled endpoints)"
+        - "Timestamp verification helps defend against replay
+          attacks."
+
+        Stripe's docs explicitly recommend using BOTH IP
+        allowlisting AND signature verification - either alone
+        is acceptable, both is best practice.
+      deep: |
+        Why each layer:
+
+        - HMAC signature: proves the payload came from someone
+          who knows the shared secret. The gold standard. As
+          long as the secret doesn't leak, attackers can't forge
+          requests.
+
+        - Timestamp window: prevents replay. Even if an attacker
+          captures a valid signed request, they can't replay it
+          5 minutes later. Stripe's 5-min tolerance is the
+          industry default.
+
+        - HTTPS: prevents eavesdroppers from capturing the
+          payload-and-signature pair. Live mode webhooks
+          REQUIRE https.
+
+        - IP allowlist: defense in depth. If a secret somehow
+          leaks, requests from arbitrary IPs still get rejected
+          by your firewall. Downside: providers do change their
+          IPs (Stripe publishes a list; you must subscribe to
+          updates).
+
+        - Mutual TLS: the sender presents a client cert; you
+          verify it. Heavier to operate but used in financial
+          and healthcare contexts.
+
+        - CSRF exemption: webhook routes shouldn't require CSRF
+          tokens (the sender is not a browser session). Frameworks
+          like Rails enable CSRF by default - you must explicitly
+          exempt the webhook route.
+
+        Don't rely on "obscure URL" as security. Webhook URLs
+        end up in logs, error reports, and integration docs
+        almost immediately.
+      common_mistakes: |
+        - Treating HTTPS alone as "secure" (it only prevents
+          eavesdropping, not impersonation).
+        - Allowlisting IPs without also verifying signatures
+          (insider on a cloud provider could spoof the IP).
+        - Hard-coding the HMAC secret in the repo or container
+          image.
+      related_concepts: [hmac, mtls, ip-allowlist, replay-attack, secret-management]
+    follow_ups:
+      - How would you rotate webhook secrets without downtime?
+      - When is mTLS worth the operational overhead?
+
+  - slug: debugging-webhook-deliveries
+    title: How do you debug a webhook that's not arriving?
+    difficulty: easy
+    frequency: medium
+    tags: [webhooks, debugging, observability, stripe]
+    source_repo: stripe-docs
+    source_url: https://docs.stripe.com/webhooks
+    source_section: "Debugging Webhook Integrations / HTTP Status Code Issues"
+    body: |
+      A teammate reports "Stripe isn't sending us refund events
+      anymore." Walk through how you'd diagnose this from both
+      sides.
+    answer:
+      hint: Check the sender's delivery dashboard first, then your endpoint's logs, then test locally with the Stripe CLI.
+      brief: |
+        Stripe's docs give a clear diagnostic flow:
+
+        1. Open Workbench -> Webhooks -> your endpoint ->
+           Event deliveries tab. See delivery status (Delivered
+           / Pending / Failed) and HTTP status codes.
+
+        2. Interpret status codes per Stripe's table:
+           - 200: success
+           - 3xx redirect: set endpoint to the resolved URL
+           - 4xx: endpoint must be public, accept POST, exist,
+             accept the signature
+           - 5xx: your application bug; check logs
+           - TLS error: cert issue (use SSL Labs to test)
+           - Timeout: handler too slow; defer work to a queue
+           - "Unable to connect": endpoint not publicly reachable
+
+        3. Replay events: from the dashboard "Resend" (up to
+           15 days) or `stripe events resend <id>` from CLI
+           (up to 30 days).
+
+        4. Local testing: `stripe listen --forward-to
+           localhost:4242/webhook` tunnels live events to your
+           dev machine.
+      deep: |
+        Common root causes by symptom:
+
+        "All deliveries are timing out":
+        - Handler doing real work synchronously. Move to async
+          queue, ack within 1s.
+        - Downstream API call hanging. Add a timeout.
+        - DB lock contention under load.
+
+        "Signature verification fails":
+        - Wrong endpoint secret (whsec_test_... in prod vs
+          whsec_live_...).
+        - Body was parsed/re-serialized by middleware before
+          your verifier ran. Capture raw body.
+        - Reverse proxy modifying the body (some content
+          inspectors strip whitespace).
+
+        "Endpoint returns 404":
+        - URL changed; webhook still pointing at old path.
+        - Deploy ran past the webhook URL behind auth that
+          isn't being bypassed for the webhook route.
+
+        "Events appear in dashboard but never hit our service":
+        - Network path blocked - firewall, security group, WAF
+          rule.
+        - Endpoint not publicly reachable; ngrok or Stripe CLI
+          for dev.
+
+        Long-term hygiene: alert on "% deliveries succeeded" per
+        endpoint. A drop from 99.9% to 95% is an early signal.
+      related_concepts: [observability, monitoring, stripe-cli, replay, debugging]
+    follow_ups:
+      - How would you alert on chronic webhook failures?
+      - What's the right way to expose a webhook endpoint from a developer's laptop?

@@ -1,0 +1,814 @@
+section: system-design
+topic:
+  slug: reliability-engineering
+  name: Reliability Engineering (Chaos, Degradation, Failover)
+  description: Chaos engineering, graceful degradation, failover topologies, bulkheads, load shedding, why retries amplify outages, and the four golden signals.
+  sort_order: 200
+
+resources:
+  - title: "Google SRE Book - Embracing Risk"
+    url: https://sre.google/sre-book/embracing-risk/
+    description: Why 100% reliability is the wrong target; error budgets as the bridge between dev and ops.
+  - title: "Google SRE Book - Addressing Cascading Failures"
+    url: https://sre.google/sre-book/addressing-cascading-failures/
+    description: How cascading failures start, why retries make them worse, load shedding, graceful degradation, jitter and backoff.
+  - title: "Google SRE Workbook - Eliminating Toil"
+    url: https://sre.google/workbook/eliminating-toil/
+    description: What toil is, why it is corrosive to reliability work, and how to budget against it.
+  - title: "Principles of Chaos Engineering"
+    url: https://principlesofchaos.org/
+    description: The five advanced principles of chaos engineering by the original Netflix authors.
+  - title: "The Netflix Simian Army"
+    url: https://netflixtechblog.com/the-netflix-simian-army-16e57fbab116
+    description: The original blog post introducing Chaos Monkey, Latency Monkey, Chaos Gorilla, and the rest of the Simian Army.
+
+questions:
+  - slug: why-not-100-percent-reliability
+    title: Why does Google SRE argue that 100% reliability is the wrong target?
+    difficulty: medium
+    frequency: high
+    tags: [reliability, sre, error-budget, slo]
+    source_repo: google-sre-book
+    source_url: https://sre.google/sre-book/embracing-risk/
+    source_section: "Embracing Risk - Managing Risk"
+    body: |
+      A naive view of reliability is "more nines is always better."
+      Google's SRE book argues this is actively wrong. Explain why,
+      and how this leads to the concept of an error budget.
+    answer:
+      hint: The cost of the last nine is enormous, and users cannot tell the difference past a point. Spending the gap on features is rational.
+      brief: |
+        The SRE book makes a deliberate argument that beyond a
+        certain point, additional reliability is worse, not better,
+        for the user. Two reasons.
+
+        First, marginal cost. Going from 99.9% to 99.99% requires
+        order-of-magnitude more redundancy, testing, and
+        operational discipline. Going to 99.999% multiplies that
+        again. At some point the cost dwarfs any value users
+        receive.
+
+        Second, hidden ceilings. A user on a flaky home wifi
+        connection cannot perceive the difference between 99.9%
+        and 99.999% service availability because their own access
+        path is less reliable than that. Investing past the user
+        ceiling produces zero perceptible improvement.
+
+        So instead of maximizing reliability, SRE picks an
+        explicit Service Level Objective (SLO) and treats the gap
+        between the SLO and 100% as an "error budget" - a budget
+        the product team is allowed to spend on shipping
+        features, taking risks, and running experiments.
+      deep: |
+        Mechanics of the error budget:
+
+        - SLO of 99.9% over 30 days = ~43 minutes of allowed
+          downtime per month.
+        - That 43 minutes is a budget. If you burn through it
+          early with a bad deploy, you stop shipping and focus
+          on reliability for the rest of the month.
+        - If you finish the month with budget remaining, you
+          are encouraged to take more risk: ship faster, run a
+          chaos experiment, roll out an aggressive change.
+
+        This re-frames the chronic dev-vs-ops tension. Dev wants
+        to ship. Ops wants stability. The error budget says
+        "ship until you spend the budget, then stop." Both sides
+        agree on the rules in advance.
+      common_mistakes: |
+        - Treating error budget as a target ("we should always
+          have 0 errors") instead of a budget to spend.
+        - Hiding outages so the budget looks unspent.
+        - Setting the SLO at the maximum the system can deliver
+          today; then there is no headroom and every blip
+          freezes deploys.
+      related_concepts: [slo, error-budget, toil, sre]
+    follow_ups:
+      - What does it mean to "spend" an error budget?
+      - How do you pick the right SLO number?
+      - "What happens organizationally when the budget is exhausted?"
+
+  - slug: cascading-failures-mechanics
+    title: How do cascading failures start, and why do retries make them worse?
+    difficulty: hard
+    frequency: high
+    tags: [cascading-failure, retry, overload, reliability]
+    source_repo: google-sre-book
+    source_url: https://sre.google/sre-book/addressing-cascading-failures/
+    source_section: "Addressing Cascading Failures - Causes of Cascading Failures and Designing to Prevent Them"
+    body: |
+      A cascading failure is when a small disturbance becomes a
+      total outage because the system's own self-protection
+      behavior amplifies the load. Walk through the mechanics and
+      explain why naive client retries make this worse.
+    answer:
+      hint: One instance dies, its load lands on the survivors, they tip over, the failure spreads. Retries multiply request rate exactly when capacity is lowest.
+      brief: |
+        The classic mechanic from the SRE book:
+
+        1. One server slows down (GC pause, hot key, slow
+           dependency). Its latency rises.
+        2. Clients hit timeouts and retry. Effective request
+           rate to the server multiplies by the retry count.
+        3. The slow server falls over. Its requests now land
+           on the remaining replicas.
+        4. Each survivor now serves its old load plus a share
+           of the dead server's load, plus inflated retry
+           traffic. They also tip over.
+        5. The cluster is down.
+
+        Retries are the multiplier. A 3x retry policy turns a
+        capacity shortfall into a 3x demand spike at the exact
+        moment your system has the least headroom.
+
+        Defenses the chapter recommends:
+        - Bounded retries with jittered exponential backoff.
+        - Retry budgets at the client - cap the total retry
+          fraction (e.g., no more than 10% of traffic can be
+          retries).
+        - Load shedding at the server - return 503 fast
+          rather than queuing.
+        - Deadlines propagated through the call graph so deep
+          callees do not waste effort on requests the caller
+          has already abandoned.
+      deep: |
+        Two deeper mechanics from the chapter.
+
+        Server-side queue collapse: when a server is overloaded
+        and clients keep submitting work, the queue grows. Time
+        in queue grows. Eventually every request times out
+        before it is served. The server is doing 100% of its
+        work for clients that will throw the result away. This
+        is the "useful work goes to zero" failure mode.
+
+        Lock contention amplification: a slow dependency
+        increases request hold time, which increases the number
+        of in-flight requests, which increases contention on
+        whatever shared resources those requests hold (threads,
+        DB connections, locks). The system slows down further,
+        feeding the cycle.
+
+        The chapter is emphatic that you cannot test your way
+        out of these without intentionally inducing overload.
+        Load tests that gently ramp up never reveal the cliff.
+      common_mistakes: |
+        - Unbounded retries with no jitter ("hammer until it
+          succeeds"). Synchronizes retry storms.
+        - Infinite queues at the server ("never drop a
+          request"). Guarantees queue collapse under overload.
+        - Setting timeouts longer than upstream deadlines.
+          Forces upstream to abandon work the downstream is
+          still doing.
+        - Adding capacity as the only response. New capacity
+          is also subject to the same cascade.
+      tradeoffs: |
+        Load shedding feels wrong - you are throwing away real
+        user requests. But during overload, the alternative is
+        throwing away ALL user requests because the cluster
+        died. Shedding the marginal 20% saves the other 80%.
+      related_concepts: [retry-amplification, jitter, exponential-backoff, load-shedding, deadline-propagation]
+    follow_ups:
+      - What is a retry budget and how is it enforced?
+      - How does deadline propagation across services help?
+      - Why is full jitter better than exponential backoff alone?
+
+  - slug: graceful-degradation-patterns
+    title: What is graceful degradation, and what patterns implement it?
+    difficulty: medium
+    frequency: high
+    tags: [degradation, feature-flag, fallback, reliability]
+    source_repo: google-sre-book
+    source_url: https://sre.google/sre-book/addressing-cascading-failures/
+    source_section: "Addressing Cascading Failures - Graceful Degradation"
+    body: |
+      A graceful degradation strategy says: when a dependency is
+      unhealthy, return a degraded answer instead of an error.
+      Describe the common patterns and where they pay off.
+    answer:
+      hint: Stale cache, default values, partial responses, feature flags that disable non-critical features. Goal is keep the core path alive.
+      brief: |
+        The principle: a partial answer is almost always more
+        valuable to the user than an error page. Patterns:
+
+        - Stale cache reads. If the live recommendation
+          service is down, serve yesterday's cached
+          recommendations rather than nothing.
+        - Default responses. Search ranker down? Return
+          results sorted by a simple fallback like
+          "most recent."
+        - Drop non-critical features. Show the product page
+          without the "people also bought" widget.
+        - Feature flags wired to a circuit breaker. When
+          downstream error rate exceeds a threshold, flip the
+          flag to disable the dependent feature for a window.
+
+        The SRE chapter on cascading failures emphasizes that
+        graceful degradation must be tested. A degradation path
+        that has never run in production is unlikely to work the
+        first time it is needed.
+      deep: |
+        Two architectural patterns that support degradation:
+
+        - Critical vs non-critical dependency classification.
+          For each backend dependency, mark whether a failure
+          should fail the whole request or be silently dropped
+          with a degraded response. Bake this into the RPC
+          framework so it is consistent and auditable.
+
+        - Tiered service levels. The cart service serves
+          checkout (critical) and "save for later" (not
+          critical). Under load it sheds save-for-later
+          requests first, preserving checkout.
+
+        Brownouts: a deliberate, controlled partial degradation
+        triggered during overload. Examples: serve low-res
+        images, disable autocomplete, return cached search
+        results. The point is to bend rather than break.
+      common_mistakes: |
+        - Degradation paths that are never exercised. They
+          rot. Add chaos tests that force them every release.
+        - Fallback that depends on the same broken dependency.
+          ("If service A is down, query service A for the
+          default.")
+        - Silent degradation with no user signal. Users do
+          not understand why their cart looks weird.
+        - Degradations that increase load elsewhere (e.g.,
+          retry-on-fallback that hits a different overloaded
+          system).
+      related_concepts: [feature-flag, circuit-breaker, brownout, fallback, partial-availability]
+    follow_ups:
+      - How does a circuit breaker drive degradation?
+      - When should degradation be visible to the user?
+      - How do you test a degradation path automatically?
+
+  - slug: failover-topologies
+    title: Compare active-passive, active-active, and N+1 failover topologies.
+    difficulty: medium
+    frequency: high
+    tags: [failover, ha, redundancy, topology]
+    source_repo: google-sre-book
+    source_url: https://sre.google/sre-book/embracing-risk/
+    source_section: "Embracing Risk - Costs"
+    body: |
+      Three common HA topologies. Compare cost, failover speed,
+      operational complexity, and the kinds of bugs each one
+      tends to hide.
+    answer:
+      hint: Active-passive is simplest and cheapest but failover is risky. Active-active is exercised but harder to reason about. N+1 is a capacity model.
+      brief: |
+        Active-passive: one node serves traffic, the standby
+        sits idle. On failure, a controller promotes the
+        standby. Simple, half the cost. Risk: the failover
+        path is rarely exercised, so when it triggers
+        for real it often does not work. Promotion delay and
+        data lag are real.
+
+        Active-active: all nodes serve traffic continuously.
+        Failure of one means surviving nodes pick up the load.
+        Pro: failover is the steady state, so you know it
+        works. Con: every node must be capable of handling
+        any request, which usually means stronger
+        synchronization (or eventual consistency tolerance),
+        more cross-node traffic, and harder reasoning about
+        consistency.
+
+        N+1 (and N+K): a capacity model that says provision
+        enough nodes that you can lose 1 (or K) and still
+        meet demand. Independent of active/passive: you can
+        have N+1 active-active or N+1 active-passive. It is
+        the answer to "how many spares do we need."
+      deep: |
+        Tradeoffs people miss:
+
+        - Active-passive: the unexercised failover path is
+          THE classic cause of "we had redundancy but it did
+          not save us." DNS TTLs, stale connection pools,
+          warm caches that need to refill - all show up on
+          first promotion.
+
+        - Active-active for stateful systems: requires either
+          consensus (Paxos/Raft - slower writes, harder ops),
+          leader election with sticky routing, or eventual
+          consistency with conflict resolution. None are
+          free.
+
+        - N+1 vs N+2: 1 spare survives one failure during
+          calm periods. But during incidents you often have
+          correlated failures (rack, AZ, deploy). For
+          payment-class systems N+2 or full AZ redundancy is
+          standard.
+
+        Cost intuition: active-passive doubles your bill for
+        zero throughput gain. Active-active doubles your bill
+        AND doubles your throughput - usually the better
+        deal if you can tolerate the complexity.
+      common_mistakes: |
+        - Calling something "HA" because it has a standby,
+          without ever testing the failover.
+        - N+1 with no awareness of correlated failure
+          (a single rack failure takes out N nodes).
+        - Active-active without thinking through split-brain
+          and divergent writes.
+        - Failover automation that triggers on noisy signals
+          and causes more outages than it prevents.
+      related_concepts: [redundancy, split-brain, failover-detection, n-plus-one]
+    follow_ups:
+      - What is split-brain and how does active-active handle it?
+      - How do you test a failover path without taking an outage?
+      - What signals should trigger automatic failover?
+
+  - slug: bulkhead-pattern
+    title: What is the bulkhead pattern and what failure mode does it prevent?
+    difficulty: medium
+    frequency: medium
+    tags: [bulkhead, isolation, resilience, reliability]
+    source_repo: google-sre-book
+    source_url: https://sre.google/sre-book/addressing-cascading-failures/
+    source_section: "Addressing Cascading Failures - Preventing Server Overload"
+    body: |
+      Named after watertight compartments in a ship. Describe
+      what bulkheading means in a service, what it prevents, and
+      a concrete implementation.
+    answer:
+      hint: Partition shared resources so a failure in one workload cannot drain the resources used by another.
+      brief: |
+        Bulkheading partitions a shared resource (thread pool,
+        connection pool, request quota) so that one tenant or
+        one workload cannot exhaust the pool and starve the
+        others.
+
+        Canonical example: an API gateway has a thread pool
+        of 200 threads. One downstream dependency starts
+        responding slowly. Without bulkheading, every request
+        to that dependency holds a thread for the slow
+        duration, all 200 threads end up blocked, and the
+        gateway cannot serve ANY request - including ones
+        that do not touch the slow dependency.
+
+        With bulkheading: each dependency has a sub-quota,
+        say 50 threads. When the slow dependency saturates
+        its 50, new requests to it are rejected fast, but
+        the other 150 threads remain available for the rest
+        of the system. The blast radius of the slow
+        dependency is contained.
+      deep: |
+        Common bulkhead dimensions:
+
+        - Per-downstream: separate thread pool or semaphore
+          per backend service. (Hystrix and resilience4j
+          implement this directly.)
+        - Per-tenant: in multi-tenant systems, each customer
+          has a quota of CPU / requests / connections.
+          A pathological tenant cannot starve the rest.
+        - Per-endpoint priority: critical endpoints
+          (checkout, login) get their own pool; non-critical
+          endpoints share a smaller pool.
+        - Process-level: noisy neighbor isolation by
+          running different workloads as different processes
+          with cgroup limits.
+
+        Tradeoff: bulkheads reduce peak utilization. If you
+        partition 200 threads into 4x50 pools, you cannot
+        burst 200 threads to one workload even when the
+        others are idle. The price of isolation is reduced
+        statistical multiplexing.
+
+        Related pattern: circuit breaker. The bulkhead
+        contains the resource. The circuit breaker stops
+        sending requests to the failing dependency at all
+        once error rate is high enough. They compose well.
+      common_mistakes: |
+        - One shared thread pool for all downstreams. The
+          slowest downstream eventually starves everyone.
+        - Bulkheads sized by "current average load," with
+          no headroom for spikes. Bulkhead saturation then
+          becomes a frequent false-positive.
+        - Bulkheads at the wrong layer. Sharing a single DB
+          connection pool across tenants invalidates the
+          process-level bulkhead.
+      related_concepts: [circuit-breaker, thread-pool, isolation, blast-radius]
+    follow_ups:
+      - How does a bulkhead compose with a circuit breaker?
+      - How do you size each compartment?
+      - Where does the blast radius go when a bulkhead saturates?
+
+  - slug: load-shedding-vs-queueing
+    title: Why is load shedding usually better than queueing under overload?
+    difficulty: hard
+    frequency: medium
+    tags: [load-shedding, queueing, overload, reliability]
+    source_repo: google-sre-book
+    source_url: https://sre.google/sre-book/addressing-cascading-failures/
+    source_section: "Addressing Cascading Failures - Server Overload"
+    body: |
+      Under overload, a server can either queue excess requests
+      or reject them ("shed load"). The SRE book makes a strong
+      case for shedding. Why?
+    answer:
+      hint: A long queue means every request spends most of its life waiting. By the time it is served, the caller has already given up and the work is wasted.
+      brief: |
+        Queueing under sustained overload is a losing
+        strategy. The SRE book is direct about why.
+
+        - Latency grows linearly with queue depth. If you can
+          serve 100 RPS and offered load is 110 RPS, queue
+          grows forever and latency grows with it.
+        - Eventually every request waits longer than its
+          caller's timeout. Server serves it anyway. Result
+          is thrown away. Server's useful throughput goes to
+          zero while CPU stays pinned.
+        - The server cannot tell the difference between
+          requests whose callers are still waiting and
+          requests that have already timed out and been
+          retried.
+
+        Load shedding inverts the failure mode. Reject
+        excess requests fast (HTTP 503 with a Retry-After).
+        The server stays close to its capacity, serves a
+        consistent fraction of traffic at consistent
+        latency, and the caller gets a fast, honest signal
+        that it should back off.
+      deep: |
+        Sophisticated shedding:
+
+        - Prioritized shedding: shed low-priority requests
+          first. A real-user checkout outranks a background
+          job; shed the background job under pressure.
+        - Adaptive shedding: target a latency SLO rather
+          than a request count. As p99 grows past target,
+          increase shed rate. As it drops, decrease.
+        - LIFO instead of FIFO queues: under overload,
+          freshest requests are most likely to still be
+          wanted. Counterintuitive but documented in
+          Facebook and Google practice.
+
+        Why shed and not just scale up:
+        - Scale-up takes minutes. Overload happens in
+          seconds.
+        - Scaling up does not stop a feedback loop already
+          in progress (cascading retries).
+        - Scaling has cost; shedding is free.
+
+        Use both: shed during the spike, scale up to
+        handle the new baseline.
+      common_mistakes: |
+        - Unbounded queues. The platonic case of
+          queue-collapse failure.
+        - Shedding at the wrong layer (rejecting at the
+          worker after the request crossed the network and
+          consumed a connection slot).
+        - 503 without Retry-After or with bad client retry
+          behavior - causes immediate retry storm.
+        - Shedding randomly instead of by priority.
+      tradeoffs: |
+        Shedding throws away real work, which feels bad.
+        But it preserves the system's ability to do ANY
+        work, so the alternative ("queue everything, serve
+        nothing") is worse. Be explicit with PMs about this
+        tradeoff before incidents, not during.
+      related_concepts: [queueing, backpressure, retry-after, priority, adaptive-concurrency]
+    follow_ups:
+      - How do you tune the shed rate dynamically?
+      - Why might LIFO be better than FIFO for overload?
+      - What is the right Retry-After value?
+
+  - slug: chaos-engineering-principles
+    title: What are the principles of Chaos Engineering?
+    difficulty: medium
+    frequency: high
+    tags: [chaos-engineering, resilience, testing]
+    source_repo: principlesofchaos
+    source_url: https://principlesofchaos.org/
+    source_section: "Principles of Chaos Engineering - Advanced Principles"
+    body: |
+      Chaos engineering is the discipline of intentionally
+      injecting failures into a production system to learn its
+      behavior. The principlesofchaos.org site lists five
+      "advanced principles." Walk through them.
+    answer:
+      hint: Hypothesis around steady state, vary real-world events, run in production, automate continuously, minimize blast radius.
+      brief: |
+        The five advanced principles from
+        principlesofchaos.org:
+
+        1. Build a Hypothesis around Steady State Behavior.
+           Define what "healthy" looks like as a measurable
+           system output (e.g., orders per second, p99
+           latency). The experiment tests whether that
+           steady state holds when you perturb something.
+
+        2. Vary Real-world Events. Inject failures that
+           actually happen: hardware failure, network
+           partition, traffic spike, slow dependency,
+           process crash. Not exotic synthetic events.
+
+        3. Run Experiments in Production. Staging never
+           matches production at the level needed. Real
+           confidence requires real systems and real
+           traffic. (With the safety controls below.)
+
+        4. Automate Experiments to Run Continuously. One-off
+           experiments only catch one-off bugs. Continuous
+           runs catch regressions as the system evolves.
+
+        5. Minimize Blast Radius. Start with the smallest
+           possible scope that still tests the hypothesis.
+           One user, one shard, one region. Expand only as
+           confidence grows.
+
+        Chaos engineering is not "break things and see what
+        happens." It is hypothesis-driven experimentation
+        against a steady-state baseline with controlled
+        blast radius.
+      deep: |
+        Practical structure of a chaos experiment:
+
+        - Pre-conditions: system is healthy, on-call is
+          aware, abort switch is in place.
+        - Hypothesis: "If we kill 1 of N instances of
+          service X, the user-visible error rate will stay
+          under Y%."
+        - Inject: kill the instance.
+        - Observe: did the hypothesis hold?
+        - If yes, raise the bar (kill 2, then a whole AZ).
+          If no, the system failed safely OR it failed
+          unsafely; either way you learned something.
+
+        Why production:
+        - Staging environments under-represent traffic, data
+          volume, cross-service dependencies, and
+          configuration drift.
+        - Bugs in production are the bugs you actually need
+          to know about.
+
+        Why "minimize blast radius" is non-negotiable: chaos
+        engineering's social license depends on never
+        causing a worse outage than the one being studied.
+        Lose that trust once and you cannot do it again.
+      common_mistakes: |
+        - "Chaos in staging" - mostly worthless. Staging
+          does not have the failure modes you need to
+          discover.
+        - No hypothesis. Random fault injection is just
+          self-DOS.
+        - No abort switch. If the experiment cannot be
+          stopped, do not run it.
+        - Starting big. Kill an entire region as your first
+          experiment, watch the company light up.
+      tradeoffs: |
+        Chaos engineering needs organizational maturity:
+        good observability, defined SLOs, a working
+        incident process, and management buy-in to absorb
+        the occasional learned failure. Without those
+        prerequisites, the experiments will produce real
+        outages you cannot diagnose.
+      related_concepts: [steady-state, blast-radius, hypothesis-testing, fault-injection]
+    follow_ups:
+      - How do you measure "steady state" in practice?
+      - When is a system mature enough to run chaos?
+      - How does game-day testing relate to continuous chaos?
+
+  - slug: netflix-simian-army
+    title: What was the Netflix Simian Army and what did each "monkey" do?
+    difficulty: medium
+    frequency: medium
+    tags: [chaos, netflix, simian-army, history]
+    source_repo: netflix-tech-blog
+    source_url: https://netflixtechblog.com/the-netflix-simian-army-16e57fbab116
+    source_section: "The Netflix Simian Army"
+    body: |
+      The Netflix Simian Army was the canonical first
+      production chaos toolkit. Walk through the most well-known
+      "monkeys" and what failure each one simulated.
+    answer:
+      hint: Chaos Monkey kills instances. Latency Monkey injects RPC delays. Chaos Gorilla kills an AZ. Conformity, Doctor, Janitor, and Security Monkey enforce hygiene.
+      brief: |
+        The Simian Army was a collection of tools Netflix ran
+        against its own production AWS deployment. The
+        members:
+
+        - Chaos Monkey: randomly terminates production EC2
+          instances during business hours. Forces every
+          service to handle instance death as a normal
+          event.
+        - Latency Monkey: injects artificial latency into
+          RPC calls to simulate degraded downstreams.
+          Reveals services that do not have timeouts or
+          fallbacks.
+        - Conformity Monkey: finds instances that do not
+          conform to best practices (wrong AMI, missing
+          tags) and shuts them down.
+        - Doctor Monkey: health-checks instances and
+          removes unhealthy ones from service.
+        - Janitor Monkey: finds and removes unused
+          resources (unattached volumes, idle instances) to
+          keep the AWS bill in check.
+        - Security Monkey: finds security violations
+          (open security groups, expired certs).
+        - 10-18 Monkey: tests internationalization /
+          localization across regions.
+        - Chaos Gorilla: the big one. Simulates an entire
+          AWS Availability Zone going offline. Validates
+          cross-AZ failover at production scale.
+
+        Each monkey codifies one failure or hygiene class as
+        a continuous background test, so the production
+        system is always being asked to prove it handles
+        that case.
+      deep: |
+        The strategic insight from the Simian Army:
+
+        - Reliability is not a state, it is a continuous
+          practice. The reason production handles instance
+          death well is that Chaos Monkey kills instances
+          every day. The reason cross-AZ failover works is
+          that Chaos Gorilla exercises it.
+        - The cost of injected failure is borne in
+          predictable small doses during business hours,
+          when on-call is fresh, instead of in unpredictable
+          big doses at 3 AM during a real AWS event.
+        - Engineering culture shifts: every code review asks
+          "what does Chaos Monkey do to this?" The defaults
+          get safer.
+
+        Eventually Netflix open-sourced these (Chaos Monkey
+        in particular) and they evolved into Spinnaker's
+        chaos features and the broader Chaos Engineering
+        movement codified at principlesofchaos.org.
+
+        Modern descendants: AWS Fault Injection Simulator,
+        Gremlin, Litmus (Kubernetes), Chaos Mesh.
+      common_mistakes: |
+        - Adopting Chaos Monkey before having good
+          observability. You will cause outages and not
+          understand why.
+        - Running it in business hours is the point. Off-hours
+          chaos does not improve culture or readiness.
+        - Treating the army as "just kill things." The
+          conformity/janitor/security monkeys are about
+          continuous hygiene, not chaos per se.
+      tradeoffs: |
+        The Simian Army works because Netflix's product can
+        tolerate brief regional degradation - if a movie
+        recommendation page is slow for one user for one
+        request, the business does not collapse. For systems
+        where every request is critical (payments mid-flight),
+        the approach needs more careful staging.
+      related_concepts: [chaos-monkey, chaos-gorilla, fault-injection, continuous-testing]
+    follow_ups:
+      - What is the difference between Chaos Monkey and Chaos Gorilla?
+      - How does Latency Monkey help find missing timeouts?
+      - Why run chaos during business hours?
+
+  - slug: golden-signals-overview
+    title: What are the "four golden signals" of monitoring?
+    difficulty: easy
+    frequency: high
+    tags: [observability, golden-signals, sre, monitoring]
+    source_repo: google-sre-book
+    source_url: https://sre.google/sre-book/monitoring-distributed-systems/
+    source_section: "Monitoring Distributed Systems - The Four Golden Signals"
+    body: |
+      Google SRE's "four golden signals" are the minimum a
+      service should expose. Name them, explain each, and say
+      why these four.
+    answer:
+      hint: Latency, traffic, errors, saturation. Almost every other metric derives from or supports one of these.
+      brief: |
+        The four golden signals from the SRE book:
+
+        1. Latency. Time to serve a request. Critically,
+           split successful and failed latency - a fast
+           500 is not the same signal as a slow 200.
+        2. Traffic. The demand on the system, in
+           system-appropriate units (RPS, queue depth,
+           concurrent users, network throughput).
+        3. Errors. The rate of failed requests. Both
+           explicit (5xx, exceptions) and implicit (200
+           with wrong content, policy violations).
+        4. Saturation. How full the system is. CPU,
+           memory, disk, thread pool, connection pool.
+           Often a leading indicator of impending latency
+           or error spikes.
+
+        These four were chosen because they answer the
+        operator's two questions at the start of an
+        incident: "is something wrong?" (errors,
+        saturation) and "how bad is it?" (latency,
+        traffic).
+      deep: |
+        Practical guidance:
+
+        - Measure latency as a distribution (p50, p95,
+          p99, p99.9) - the average lies.
+        - Separate latency for successful vs failed
+          requests, otherwise failed-fast responses can
+          mask real latency problems.
+        - Saturation is the most often-missed of the four.
+          A system at 80% saturation looks healthy until
+          a small traffic increase pushes it to 100%.
+        - Symptoms vs causes: alert on user-visible
+          symptoms (latency, errors) and use saturation
+          as a leading indicator dashboard, not a primary
+          alert.
+
+        Cross-link to availability: error rate is the raw
+        material your SLO is built from. Saturation tells
+        you when you are about to exceed it.
+      common_mistakes: |
+        - Alerting on saturation directly ("CPU > 80%")
+          rather than on user-visible symptoms. CPU at 80%
+          might be perfectly fine.
+        - Alert fatigue from alerting on raw counts
+          instead of rates.
+        - Reporting latency as a single number (mean).
+          The p99 is what users feel.
+      related_concepts: [latency, error-rate, saturation, slo, monitoring]
+    follow_ups:
+      - How do the four signals relate to SLOs?
+      - "Why split latency for successful vs failed requests?"
+      - When is saturation a useful alerting signal?
+
+  - slug: toil-and-reliability-work
+    title: What is "toil" in the SRE sense, and why does Google cap it?
+    difficulty: medium
+    frequency: medium
+    tags: [toil, sre, automation, reliability]
+    source_repo: google-sre-workbook
+    source_url: https://sre.google/workbook/eliminating-toil/
+    source_section: "Eliminating Toil - What Is Toil?"
+    body: |
+      Google SRE has a specific definition of "toil" and a hard
+      cap on how much of an SRE's time can be spent on it.
+      Define toil and explain the cap.
+    answer:
+      hint: Manual, repetitive, automatable, tactical, no enduring value, scales linearly with service growth. Capped at 50% of SRE time.
+      brief: |
+        Per the SRE Workbook, toil is operational work that
+        is manual, repetitive, automatable, tactical, devoid
+        of enduring value, and that scales linearly with
+        service growth. Examples: handling pages for the same
+        recurring issue, manually approving deploys, copying
+        config across environments.
+
+        Toil is not the same as "overhead" (meetings,
+        training) and not the same as "engineering work"
+        (designing, building, automating). It is the
+        in-between: work that needs doing now but produces
+        nothing lasting.
+
+        Google caps SRE toil at 50%. The other half must be
+        engineering work - automation, tooling, design,
+        reliability projects. The cap exists because:
+
+        - Toil scales with service growth; engineering does
+          not. If toil exceeds 50%, the team cannot keep
+          up as the service grows.
+        - Engineering work is what reduces future toil.
+          Spending all your time on toil guarantees more
+          toil tomorrow.
+        - Toil is corrosive. Career growth, morale, and
+          retention all collapse on teams that only do toil.
+
+        When toil exceeds 50%, the team is expected to push
+        toil back to the dev team or get more headcount,
+        not just absorb it.
+      deep: |
+        Why a hard cap and not a "best effort":
+
+        Soft targets are negotiated away. A hard cap forces
+        an organizational conversation: if toil is at 70%,
+        either we automate something, we reduce the scope
+        of the service, or we add people. The cap is the
+        forcing function.
+
+        Cross-link to reliability engineering: error budget
+        and toil cap are the two organizational levers SRE
+        uses to keep dev and ops aligned. Error budget
+        decides whether to ship more or stabilize. Toil cap
+        decides whether to scale the team or fix the
+        system.
+
+        Examples of work that LOOKS like toil but is not:
+        - On-call shift itself (overhead, not toil).
+        - Postmortem writing (engineering work, produces
+          enduring artifact).
+        - Designing a new alerting strategy (engineering).
+
+        Examples of pure toil:
+        - Clicking through a runbook for the same alert
+          every week.
+        - Manually rotating credentials.
+        - Filing the same ticket type repeatedly.
+      common_mistakes: |
+        - Treating "all ops work" as toil. Some is real
+          engineering.
+        - Hiding toil under different labels to stay
+          under the cap.
+        - Eliminating toil by ignoring it (alerts go
+          unanswered) rather than automating it.
+      related_concepts: [automation, sre, error-budget, runbook]
+    follow_ups:
+      - How does the toil cap interact with the error budget?
+      - What is the difference between toil and overhead?
+      - How would you measure toil on your team?

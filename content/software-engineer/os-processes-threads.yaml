@@ -1,0 +1,500 @@
+section: software-engineer
+topic:
+  slug: os-processes-threads
+  name: OS - Processes & Threads
+  description: Deep dive on process/thread internals, PCB, context switch costs, fork/exec, user vs kernel threads, COW.
+  sort_order: 20
+
+resources:
+  - title: "Process (computing) - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Process_(computing)
+    description: Definition of a process, PCB contents, multitasking vs multiprocessing, process states.
+  - title: "Thread (computing) - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Thread_(computing)
+    description: Threads as smallest scheduling unit, user/kernel/green threads, M:N model, SMT.
+  - title: "Context switch - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Context_switch
+    description: Save/restore of process state, TLB flushes, hardware vs software switching.
+
+questions:
+  - slug: what-is-pcb
+    title: What is a Process Control Block and what does it contain?
+    difficulty: easy
+    frequency: medium
+    tags: [processes, pcb, kernel]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Process_(computing)
+    source_section: "Representation"
+    body: |
+      An interviewer asks "When the kernel suspends your process and runs
+      another, what data structure holds the information needed to resume
+      yours later, and what's inside it?"
+    answer:
+      hint: A per-process kernel struct that holds everything needed to resume execution.
+      brief: |
+        The Process Control Block (PCB) is the kernel-side data structure
+        that represents each active process. The OS keeps one PCB per
+        process and uses it to manage and coordinate execution.
+
+        A PCB holds the process's image of executable machine code, the
+        memory regions it owns (code, data, stack, heap), OS resource
+        descriptors such as open file handles, security attributes, and
+        the processor state - register contents, program counter, and
+        addressing information that lets the scheduler resume the process
+        exactly where it left off.
+      deep: |
+        Practically, the PCB also tracks the process state (created,
+        ready/waiting, running, blocked, terminated), scheduling info
+        (priority, accumulated CPU time), parent/child relationships,
+        and signal handlers. On Linux this is the `task_struct` defined
+        in `include/linux/sched.h` - one of the largest structs in the
+        kernel.
+
+        When a context switch happens, the kernel saves CPU registers
+        into the outgoing PCB and reloads them from the incoming PCB.
+        That's why the PCB IS the process from the scheduler's point
+        of view; the user-space memory is just data the PCB points to.
+      related_concepts: [context-switch, process-states, task-struct]
+    follow_ups:
+      - What's stored in the PCB vs in user-space memory?
+      - How does Linux's task_struct relate to the PCB?
+
+  - slug: process-states
+    title: What are the standard process states and what triggers transitions?
+    difficulty: easy
+    frequency: medium
+    tags: [processes, scheduling, states]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Process_(computing)
+    source_section: "Process states"
+    body: |
+      You see a process stuck in state "D" in `ps`. What does that mean,
+      and what is the general state machine an OS uses for processes?
+    answer:
+      hint: New, Ready, Running, Blocked, Terminated.
+      brief: |
+        The OS tracks each process through a small state machine. The
+        common states are: created/new (just loaded into memory),
+        ready/waiting (eligible to run, waiting for the CPU), running
+        (actually executing on a CPU), blocked (waiting for I/O, a
+        signal, or a lock), and terminated (finished, awaiting cleanup
+        by the parent).
+
+        The scheduler moves processes between ready and running. I/O
+        calls move them from running to blocked; I/O completion moves
+        them blocked back to ready. The `D` state in `ps` is Linux's
+        "uninterruptible sleep" - blocked on I/O that can't be killed
+        by signals (typically a stuck NFS or disk operation).
+      common_mistakes: |
+        - Confusing "blocked" (waiting on an external event) with
+          "ready" (waiting only for the CPU).
+        - Forgetting that "running" is per-CPU; an N-CPU box can have
+          N running processes simultaneously.
+      related_concepts: [scheduling, blocked-io, zombie-process]
+
+  - slug: thread-vs-process-detail
+    title: What exactly do threads share with their parent process, and what is private?
+    difficulty: medium
+    frequency: high
+    tags: [threads, processes, memory]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Thread_(computing)
+    source_section: "Threads vs. processes"
+    body: |
+      "Threads are lightweight processes" - explain what that actually
+      means in terms of which resources are shared and which are
+      per-thread.
+    answer:
+      hint: Address space + file descriptors shared; stack + registers private.
+      brief: |
+        Threads in the same process share the address space - heap,
+        global/static variables, code, and open file descriptors. What
+        each thread owns privately is a stack, a copy of the registers
+        including the program counter, and thread-local storage (TLS).
+
+        That's why threads can communicate via shared memory directly
+        (just read/write a global), but it's also why they need
+        synchronization (mutexes, atomics) on shared mutable state.
+        Processes get isolation for free because they don't share an
+        address space.
+      deep: |
+        Consequences of the shared address space:
+
+        - Context switching between threads of the same process is
+          cheaper than between processes - no page-table swap, so the
+          TLB doesn't get flushed.
+        - A wild pointer in one thread can corrupt another thread's
+          data. A wild pointer in one process can only corrupt its
+          own address space.
+        - File descriptors are process-wide; if thread A `close(fd)`,
+          thread B's I/O on `fd` will fail.
+        - Signal delivery is per-process by default; thread-directed
+          signals (`pthread_kill`) are an explicit extension.
+      related_concepts: [context-switch, address-space, tls, fd-table]
+    follow_ups:
+      - What is thread-local storage and how is it implemented?
+      - Why does `close(fd)` in one thread affect every other thread?
+
+  - slug: user-vs-kernel-threads
+    title: User-level threads vs kernel-level threads vs M:N - what's the difference?
+    difficulty: medium
+    frequency: medium
+    tags: [threads, kernel, runtime]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Thread_(computing)
+    source_section: "Threading models"
+    body: |
+      Java once shipped with "green threads", switched to native threads,
+      then reintroduced lightweight virtual threads in Loom. What are the
+      three classical threading models that explain all of this?
+    answer:
+      hint: 1:1, N:1, and M:N - who schedules them?
+      brief: |
+        Three classical models:
+
+        - 1:1 (kernel threads) - every user thread maps to one kernel
+          thread the OS scheduler knows about. Linux NPTL pthreads,
+          modern Java platform threads. Strong: real parallelism on
+          multi-core, blocking syscalls don't stall siblings. Weak:
+          context switches and stack memory are kernel-priced.
+        - N:1 (pure user threads / green threads) - many user threads
+          multiplexed onto one kernel thread by a userspace scheduler.
+          Cheap, but a blocking syscall stalls the whole group and
+          you can't use multiple cores.
+        - M:N - "maps some M number of application threads onto some
+          N number of kernel entities." Combines cheap user-space
+          scheduling with multi-core parallelism, but the runtime
+          has to do real work (e.g. trap blocking syscalls).
+      deep: |
+        Modern examples:
+
+        - Go goroutines: M:N. The Go runtime multiplexes goroutines
+          onto a pool of OS threads (GOMAXPROCS).
+        - Erlang/BEAM processes: M:N with cooperative scheduling and
+          per-process heaps.
+        - Java virtual threads (Project Loom, JEP 444): M:N. Virtual
+          threads park on a carrier OS thread; the JVM moves them off
+          when they block.
+        - Rust async (tokio): cooperative tasks (N:1 or M:N depending
+          on runtime config), not threads, but the same idea.
+
+        The classic pitfall in pure user-thread systems is that any
+        blocking syscall blocks the entire kernel thread - solved
+        either by hooking I/O (Loom, Go) or by switching models.
+      related_concepts: [green-threads, virtual-threads, goroutine, project-loom]
+    follow_ups:
+      - Why did Java initially abandon green threads in JDK 1.3?
+      - How does Project Loom solve the "blocking syscall stalls everything" problem?
+
+  - slug: context-switch-cost
+    title: Why is a context switch expensive, beyond the obvious save/restore?
+    difficulty: medium
+    frequency: high
+    tags: [context-switch, performance, tlb, cache]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Context_switch
+    source_section: "Cost"
+    body: |
+      Saving and restoring a few dozen registers should be microseconds at
+      most. Why do high-performance engineers obsess over avoiding context
+      switches?
+    answer:
+      hint: Direct cost is small; indirect cost (TLB + cache) is the real bill.
+      brief: |
+        The direct cost - saving and reloading registers, updating the
+        scheduler's tables - is real but small. The big hidden cost is
+        what happens to the CPU's caches.
+
+        On a process switch, the TLB (translation lookaside buffer) gets
+        flushed: "every memory reference to the TLB will be a miss
+        because it is empty after most context switches." The L1/L2
+        caches are not literally flushed, but the new process touches
+        different memory, so its first thousands of accesses miss into
+        DRAM. That indirect cost is what makes context switching
+        "computationally intensive, and much of the design of operating
+        systems is to optimize the use of context switches."
+      deep: |
+        Breakdown of a typical process-to-process switch on x86:
+
+        1. Kernel entry (trap from timer interrupt or syscall): a few
+           hundred cycles.
+        2. Save general-purpose, SIMD, and FPU registers into the
+           outgoing task's PCB.
+        3. Pick the next task (scheduler decision).
+        4. Swap page tables (write CR3) - flushes the TLB unless
+           PCID/ASID tags are in use.
+        5. Restore the incoming task's registers and return to user
+           space.
+
+        Aftermath: every memory access during the new task's first
+        slice walks the page table to refill the TLB, and the working
+        set must be re-fetched into L1/L2/L3.
+
+        Thread-to-thread switch within the same process is cheaper
+        because step 4 (CR3 reload + TLB flush) is skipped.
+
+        That's why systems pay for thread pools (avoid create/destroy),
+        async I/O (one thread serves many connections, fewer switches),
+        and CPU pinning (preserve cache warmth).
+      common_mistakes: |
+        - Citing only register save/restore - that's the cheap part.
+        - Confusing TLB flush with cache flush. The TLB is flushed
+          on CR3 reload; data caches are not flushed but become cold
+          relative to the new working set.
+      related_concepts: [tlb, pcid, cache-warmth, thread-pool]
+    follow_ups:
+      - How does PCID/ASID avoid full TLB flushes?
+      - Why is a thread switch within a process cheaper than a process switch?
+
+  - slug: fork-vs-exec
+    title: How are fork() and exec() different, and why are they separate calls?
+    difficulty: medium
+    frequency: high
+    tags: [processes, fork, exec, unix]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Process_(computing)
+    source_section: "Child processes"
+    body: |
+      In Unix, creating a new program is two steps - fork then exec.
+      Windows has CreateProcess which does it in one. Why did Unix split
+      them?
+    answer:
+      hint: fork duplicates; exec replaces the image; the gap lets you customize the child.
+      brief: |
+        `fork()` duplicates the calling process - the child gets a copy
+        of the parent's memory, file descriptors, working directory, and
+        environment, returning 0 in the child and the child's PID in the
+        parent. `exec()` replaces the current process image with a new
+        executable, keeping the PID and most of the OS-resource state.
+
+        The two-step split is powerful: between fork and exec, the
+        child can do customization that the new program will inherit -
+        close unwanted file descriptors, redirect stdin/stdout to a
+        pipe, change working directory, drop privileges, set signal
+        masks. This is how shells implement pipelines and redirection.
+      deep: |
+        The price of fork's duplicate-everything model used to be
+        copying the parent's entire address space. Modern Unix uses
+        copy-on-write: the child shares the parent's physical pages
+        marked read-only; the first write triggers a page fault that
+        clones the page. Fork is then cheap unless one side mutates
+        a lot of memory.
+
+        Without the split, you'd need an API that took every possible
+        customization as a parameter (CreateProcess in Windows has
+        many flags and structures, and posix_spawn was added to Unix
+        for the same reason - but you still see fork+exec in shells).
+
+        Common pattern in a shell:
+
+        ```
+        pid = fork();
+        if (pid == 0) {
+            // child
+            dup2(pipe_read_fd, 0);  // stdin <- pipe
+            close(pipe_write_fd);
+            execvp("grep", argv);
+        } else {
+            // parent waits or continues
+        }
+        ```
+
+        `vfork()` is a stripped-down variant that doesn't duplicate
+        the address space - the child must immediately exec or exit;
+        used by performance-sensitive shells.
+      related_concepts: [copy-on-write, pipe, posix-spawn, daemon]
+    follow_ups:
+      - What does copy-on-write give us in fork?
+      - When would you reach for posix_spawn or vfork instead of fork+exec?
+
+  - slug: zombie-and-orphan
+    title: What is a zombie process? What is an orphan? Why do they exist?
+    difficulty: medium
+    frequency: medium
+    tags: [processes, unix, lifecycle]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Process_(computing)
+    source_section: "See also (Zombie process)"
+    body: |
+      You see a `<defunct>` entry in `ps` with state Z. What is that, why
+      doesn't it have memory but still has an entry, and how do you get
+      rid of it?
+    answer:
+      hint: Zombie = terminated but parent hasn't reaped it. Orphan = parent died first.
+      brief: |
+        A zombie is a process that has terminated but whose parent has
+        not yet called `wait()` to collect its exit status. The kernel
+        keeps a minimal stub - just the PID and the exit code - so the
+        parent can still query the result. The zombie owns no memory,
+        no open files, no CPU, just a slot in the process table.
+
+        An orphan is the opposite: the parent died first, leaving a
+        running child with no parent. Init (PID 1, or a subreaper on
+        modern systems) automatically adopts orphans and `wait()`s on
+        them when they die, which is why orphans don't become zombies
+        for long.
+      deep: |
+        Fixing a zombie:
+
+        - The parent must call `wait()` / `waitpid()`. If you don't
+          care about the exit status, install a `SIGCHLD` handler that
+          loops `waitpid(-1, NULL, WNOHANG)`.
+        - Or set `signal(SIGCHLD, SIG_IGN)` (POSIX) which auto-reaps.
+        - Or "double-fork": parent forks, child forks again and exits;
+          the grandchild is orphaned and adopted by init. Used to
+          create daemons.
+
+        You cannot `kill -9` a zombie - it's already dead. Killing the
+        parent will cause init to adopt and reap it.
+
+        Why the design? Without the zombie state, exit status would be
+        lost if the parent didn't read it in time. The trade-off is
+        the parent's responsibility to reap.
+      common_mistakes: |
+        - Trying to kill -9 a zombie. Pointless; it's already dead.
+        - Forgetting SIGCHLD handler in a long-running parent that
+          spawns many children.
+      related_concepts: [fork, signal-handling, init, daemon]
+    follow_ups:
+      - How does systemd's subreaper feature help with orphan handling?
+      - What's the "double fork" trick for daemonizing?
+
+  - slug: daemon-process
+    title: What is a daemon process and how do you create one?
+    difficulty: medium
+    frequency: low
+    tags: [processes, daemon, unix]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Process_(computing)
+    source_section: "Background processes"
+    body: |
+      You want a background service that survives logout, has no
+      controlling terminal, and runs as its own session. Walk through
+      what a Unix process has to do.
+    answer:
+      hint: Detach from terminal, become session leader, close standard fds.
+      brief: |
+        A daemon is a long-running background process with no
+        controlling terminal, typically owned by init (PID 1) or a
+        service manager like systemd. Classical daemonization steps:
+
+        1. `fork()` and have the parent exit - the child runs in the
+           background, returning the shell prompt to the user.
+        2. `setsid()` - become the leader of a new session, detached
+           from any controlling terminal.
+        3. `fork()` again and exit the intermediate parent - prevents
+           the daemon from ever re-acquiring a controlling terminal.
+        4. `chdir("/")` so the daemon doesn't keep a filesystem busy.
+        5. `umask(0)` for predictable file modes.
+        6. Close stdin/stdout/stderr (or redirect to `/dev/null` or a
+           log file).
+      deep: |
+        Modern practice: don't roll your own. Systemd, launchd (macOS),
+        and Windows Service Manager handle all this for you. You write
+        a normal foreground program; the supervisor handles forking,
+        logging redirection, restart on crash, and dependency ordering.
+
+        The classic double-fork still matters when you genuinely have
+        no supervisor (container init scripts, embedded systems).
+      related_concepts: [fork, setsid, systemd, init]
+
+  - slug: copy-on-write-fork
+    title: How does copy-on-write make fork() cheap?
+    difficulty: medium
+    frequency: high
+    tags: [memory, fork, cow, performance]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Process_(computing)
+    source_section: "Resources"
+    body: |
+      A Postgres backend can be 10 GB of RAM. Forking it for a checkpoint
+      doesn't take 10 GB or several seconds. Why?
+    answer:
+      hint: Pages are shared read-only until a write triggers a per-page copy.
+      brief: |
+        At `fork()` the kernel doesn't duplicate the parent's memory.
+        Instead, both processes share the same physical pages, all
+        marked read-only in both page tables. The first time either
+        side writes to a page, the MMU raises a page fault, the kernel
+        allocates a new physical page, copies the contents, marks it
+        writable for the writer, and resumes the instruction.
+
+        Fork is O(page tables) instead of O(address space). Only the
+        bytes actually mutated cost RAM. That's why Redis BGSAVE,
+        Postgres backends, and shells can fork multi-gigabyte processes
+        in milliseconds.
+      deep: |
+        Costs and edge cases:
+
+        - The page tables themselves must be copied (or hierarchically
+          shared with COW on the table pages too).
+        - If the child immediately exec()s, all the COW setup was
+          wasted - that's why `vfork()` and `posix_spawn` exist for
+          fork-then-exec patterns.
+        - "Fork RSS amplification": if the parent writes heavily right
+          after forking (common in Redis under load during a BGSAVE),
+          COW triggers everywhere and you can spike to nearly 2x RSS.
+        - Huge pages must be split when one 4KB sub-page is COW'd
+          (transparent huge pages can make COW more expensive).
+      related_concepts: [fork, mmap, page-fault, redis-bgsave]
+    follow_ups:
+      - When does COW backfire and cause memory to balloon?
+      - How does vfork avoid the COW setup cost?
+
+  - slug: green-and-virtual-threads
+    title: What is a green thread, and how does it relate to Java virtual threads?
+    difficulty: medium
+    frequency: medium
+    tags: [threads, green-threads, virtual-threads, loom]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Thread_(computing)
+    source_section: "User threads"
+    body: |
+      Project Loom added "virtual threads" to the JVM in Java 21. Are
+      these the same as the "green threads" Java had in the 90s?
+    answer:
+      hint: Both are user-scheduled, but Loom uses M:N over a carrier pool.
+      brief: |
+        Green threads are user-level threads scheduled by the language
+        runtime/VM, not the OS. Wikipedia notes: "User threads as
+        implemented by virtual machines are also called green threads."
+        Early Java (1.x) used green threads on a single OS thread - so
+        a Java program couldn't use multiple CPU cores, and any blocking
+        syscall stalled every Java thread.
+
+        Modern Java virtual threads (Project Loom, JDK 21+) are also
+        user-scheduled, but they run on top of a pool of "carrier"
+        platform threads (M:N model), and the JVM hooks blocking I/O
+        so that a virtual thread parks instead of pinning a carrier.
+        That gives you the cheap creation cost of green threads plus
+        the multi-core parallelism of native threads.
+      deep: |
+        Why the original green threads were abandoned around JDK 1.3:
+
+        - No multi-core parallelism.
+        - Blocking I/O blocked everyone.
+        - JNI calls into native code with their own thread expectations
+          were awkward.
+
+        Why virtual threads work now:
+
+        - The JVM controls the entire blocking I/O surface (java.net,
+          java.nio), so it can intercept blocks and remount the virtual
+          thread elsewhere.
+        - M:N scheduling over a ForkJoinPool of carriers gives real
+          parallelism.
+        - A virtual thread stack is a few hundred bytes resizable on
+          the Java heap, vs ~1 MB for a platform thread, so you can
+          have millions of them.
+
+        Similar pattern: Go goroutines (the runtime is the scheduler),
+        Erlang processes, Kotlin coroutines.
+      common_mistakes: |
+        - Calling Loom's virtual threads "fibers" or "coroutines" -
+          they share heritage but the JVM markets them as threads.
+        - Assuming CPU-bound code benefits. Virtual threads help
+          blocking I/O scale; CPU-bound work still needs real cores.
+      related_concepts: [user-vs-kernel-threads, project-loom, goroutine, m-n-threading]
+    follow_ups:
+      - What is "pinning" of a virtual thread to its carrier and when does it happen?
+      - How does Loom interact with synchronized blocks?

@@ -1,0 +1,519 @@
+section: system-design
+topic:
+  slug: cdn
+  name: CDN - Content Delivery Networks
+  description: What a CDN is, how edge / origin / PoP fit together, push vs pull, HTTP caching headers (Cache-Control, ETag), and tradeoffs.
+  sort_order: 100
+
+resources:
+  - title: "Wikipedia - Content delivery network"
+    url: https://en.wikipedia.org/wiki/Content_delivery_network
+    description: PoPs, edge servers, push vs pull, routing methods, providers
+  - title: "MDN - HTTP caching"
+    url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Caching
+    description: Cache-Control directives, ETag, conditional requests, private vs shared caches
+
+questions:
+  - slug: cdn-what-is
+    title: What is a CDN and what are PoPs and edge servers?
+    difficulty: easy
+    frequency: high
+    tags: [cdn, edge, pop]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Content_delivery_network
+    source_section: "Content delivery network - definition"
+    body: |
+      Define what a CDN is and walk through the basic terminology -
+      origin, edge, PoP. What's the simplest mental model?
+    answer:
+      hint: A CDN is a geographically distributed network of proxy caches that sit between the user and the origin.
+      brief: |
+        Per Wikipedia: a CDN is "a geographically distributed
+        network of proxy servers and corresponding data centers".
+
+        Core terms:
+
+        - **Origin server**: "the web server providing the source
+          content" - your actual application server.
+        - **Edge server**: CDN servers positioned "at the network
+          perimeter closest to end users".
+        - **Point of Presence (PoP)**: a physical location housing
+          edge servers. CDNs operate from "tens of thousands of
+          servers on many remote points of presence".
+
+        Mental model: a CDN is a worldwide network of caches. When
+        a user requests content, the CDN routes them to the
+        nearest PoP. The edge server either serves the cached
+        copy (cache hit) or fetches from origin and caches for
+        future requests (cache miss).
+
+        Major providers: Akamai (oldest), Cloudflare, Amazon
+        CloudFront, Fastly, Google Cloud CDN.
+      deep: |
+        Why CDNs work:
+
+        - **Speed of light is finite**. A request from Sydney to
+          a US-East origin takes ~150ms round-trip on the wire,
+          before the server even processes it. A Sydney PoP
+          serves the same content in ~5ms.
+
+        - **Bandwidth costs less near users**. Egress from a
+          single origin to many users worldwide costs more than
+          a few cross-region transfers from origin to PoPs plus
+          local egress from PoPs.
+
+        - **Origin shielding**. The CDN absorbs most traffic.
+          Origin sees only cache misses and origin-fetch
+          requests.
+
+        How requests reach the right PoP:
+        - **DNS-based**: the CDN's authoritative DNS returns
+          different IPs to different resolvers based on the
+          resolver's geographic location.
+        - **Anycast routing**: the same IP advertised from many
+          PoPs; BGP routes the user to the topologically
+          nearest one. Cloudflare uses this heavily.
+        - **HTML rewriting / metafiles**: less common today,
+          used by older CDNs.
+
+        Tradeoffs:
+        - DNS-based: simpler, but rely on the user's DNS
+          resolver being geographically meaningful. Not always
+          true (public DNS like 8.8.8.8 used to be a problem;
+          EDNS Client Subnet helps).
+        - Anycast: always routes to nearest, but a single bad
+          PoP affects all users on that route until BGP
+          reconverges.
+      tradeoffs: |
+        When to use a CDN:
+        - You serve static assets to a global audience.
+        - You can tolerate eventual consistency at the cache.
+        - You want DDoS absorption / TLS termination at edge.
+
+        When a CDN buys little:
+        - All your users are in one geographic region.
+        - All your content is personalized (no cache hits).
+        - You need real-time consistency (financial tickers).
+      related_concepts: [edge-server, anycast, dns-routing, origin-shielding]
+    follow_ups:
+      - What's the difference between anycast and DNS-based routing?
+      - How does a CDN improve security beyond caching?
+      - When is a CDN NOT worth using?
+
+  - slug: cdn-push-vs-pull
+    title: What's the difference between push and pull CDN modes?
+    difficulty: medium
+    frequency: medium
+    tags: [cdn, push, pull, cache-fill]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Content_delivery_network
+    source_section: "Web caches - push vs pull caching"
+    body: |
+      A CDN's edge cache can be filled in two ways: PUSH or PULL.
+      What's the difference and when is each appropriate?
+    answer:
+      hint: Pull = lazy-fill on first user request. Push = pre-upload content before users ask.
+      brief: |
+        Per Wikipedia: "Web caches are populated based on requests
+        from users (pull caching) or based on preloaded content
+        disseminated from content servers (push caching)."
+
+        - **Pull CDN**: the most common mode. Edge starts empty.
+          On a user request, edge checks cache; if miss, fetches
+          from origin and caches based on Cache-Control headers.
+          Subsequent requests for the same URL hit the cache.
+
+          Pros: zero upload work, content stays fresh
+          automatically.
+          Cons: first user in each region pays a cold-cache
+          latency.
+
+        - **Push CDN**: you actively upload content to the CDN
+          (often via SFTP, S3 sync, or an API). The CDN
+          distributes to all PoPs. Users always get a hot cache.
+
+          Pros: no cold-start latency, predictable freshness.
+          Cons: you must explicitly manage every asset, including
+          deletions and updates.
+
+        Modern usage: pull is default (Cloudflare, Fastly,
+        CloudFront default behavior). Push remains popular for
+        large media files (video streaming, software downloads)
+        where the upload is bounded and reuse is high.
+      deep: |
+        Hybrid approach (common today):
+        - Pull CDN for the bulk of traffic.
+        - Origin shielding / "tiered caching" where regional
+          PoPs cache from a small set of origin shields,
+          reducing origin load on cache miss.
+        - Pre-warming critical assets via "cache warm" jobs
+          that pull popular URLs through the CDN proactively.
+
+        Pull CDN cache lifecycle:
+        1. User in Tokyo requests /image.jpg.
+        2. Tokyo PoP cache miss -> fetches from origin (or
+           regional shield).
+        3. Origin sets `Cache-Control: max-age=3600`.
+        4. Tokyo PoP caches for 1 hour.
+        5. Other Tokyo users hit cache.
+        6. User in Frankfurt requests same URL.
+        7. Frankfurt PoP miss -> separate fetch from origin.
+
+        Notice: each PoP caches independently. A new geographic
+        region pays the cold-cache cost separately. Some CDNs
+        offer cross-region cache replication to mitigate.
+
+        Push CDN typical workflow:
+        1. CI/CD deploy uploads new version of /app.js to CDN.
+        2. CDN replicates to all PoPs.
+        3. URL is immediately available worldwide.
+        4. Old version remains accessible until explicitly
+           purged or it expires.
+
+        For breaking-change updates: push CDN with versioned
+        URLs (/app.v123.js) means no cache invalidation needed -
+        old URLs just die naturally as references go away.
+      common_mistakes: |
+        Common mistakes:
+        - Pure push CDN for a huge asset library - upload
+          becomes a bottleneck.
+        - Pure pull CDN with no Cache-Control headers - default
+          TTLs may cache too long (stale) or not at all (cold).
+        - Treating push and pull as mutually exclusive - most
+          modern CDNs offer both, used together for different
+          asset classes.
+      tradeoffs: |
+        Use push when:
+        - Content is large and reused frequently (video, software
+          distributions).
+        - You want predictable freshness.
+        - The set of assets is bounded.
+
+        Use pull when:
+        - Content is generated on demand.
+        - You want automatic freshness based on Cache-Control.
+        - The set of URLs is unbounded.
+      related_concepts: [cache-warming, origin-shielding, tiered-caching]
+    follow_ups:
+      - How would you pre-warm a pull CDN for a launch?
+      - What's tiered caching / origin shielding?
+      - When does cold-cache latency matter enough to push?
+
+  - slug: cache-control-directives
+    title: What do Cache-Control directives (max-age, no-cache, no-store, public, private, immutable) actually do?
+    difficulty: medium
+    frequency: high
+    tags: [cdn, cache-control, http-caching]
+    source_repo: mdn
+    source_url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Caching
+    source_section: "HTTP Caching - Cache-Control directives"
+    body: |
+      The Cache-Control HTTP header has many directives that look
+      similar but mean different things. Walk through the most
+      important ones.
+    answer:
+      hint: max-age sets TTL. no-cache != no-store. private vs public matters for shared caches. immutable skips revalidation.
+      brief: |
+        Per MDN:
+
+        - **max-age=N**: response is fresh for N seconds. Per MDN,
+          "if the age of the response is less than [N seconds],
+          the response is fresh. If the age... is more... the
+          response is stale."
+
+        - **no-store**: never store this response anywhere. "If
+          you don't want a response stored in any cache, use
+          no-store."
+
+        - **no-cache**: NOT the same as no-store. "The no-cache
+          directive will force the client to send a validation
+          request before reusing any stored response." Cache it,
+          but revalidate every time.
+
+        - **public**: explicitly allow shared caches. "The public
+          value has the effect of making the response storable
+          even if the Authorization header is present."
+
+        - **private**: only browser caches may store. "If a
+          response contains personalized content and you want to
+          store the response only in the private cache, you
+          must specify a private directive."
+
+        - **immutable**: "explicitly indicate that revalidation
+          is not required because the content never changes."
+          Used for content-hashed asset URLs.
+
+        - **must-revalidate**: "must not be reused without
+          revalidation once it is stale."
+
+        - **s-maxage=N**: like max-age but applies only to
+          shared caches (CDN, proxy). Lets you give CDN and
+          browser different TTLs.
+
+        - **stale-while-revalidate=N**: serve stale for up to
+          N seconds while asynchronously revalidating in
+          background. Common CDN pattern for tail-latency
+          insurance.
+      deep: |
+        Common combinations:
+
+        - HTML pages (dynamic): `Cache-Control: no-cache,
+          private` - revalidate every time, never store at CDN.
+        - Hashed static assets: `Cache-Control: public, max-age=
+          31536000, immutable` - cache forever, never
+          revalidate. Cache-bust by URL change.
+        - API responses (short-lived): `Cache-Control: public,
+          max-age=60, s-maxage=300` - browser caches 1 min,
+          CDN caches 5 min.
+        - User-specific data: `Cache-Control: private, max-age=
+          0, must-revalidate` - browser may cache briefly but
+          must revalidate.
+
+        Why no-cache and no-store are different:
+        - `no-store`: don't write to disk/memory at all.
+        - `no-cache`: feel free to store, but validate before
+          serving.
+
+        For sensitive data (auth tokens, PII), use `no-store`.
+        For dynamic but cacheable content, use `no-cache` with
+        ETag.
+
+        The private/public distinction is about SHARED caches
+        (CDN, corporate proxy). Browser caches are always
+        private. Public allows the CDN to serve the response to
+        multiple users.
+
+        `Vary: Accept-Language` (etc.) tells caches to key the
+        cached response by additional request headers - so an
+        English and French response for the same URL are
+        cached separately.
+      common_mistakes: |
+        Common cache-header mistakes:
+        - Confusing no-cache with no-store - leads to bypassing
+          all caching or accidentally caching secrets.
+        - Setting max-age=86400 on dynamic content without an
+          invalidation strategy - users see stale data for a day.
+        - Missing public/private - shared caches default to
+          private interpretation when ambiguous, missing CDN
+          caching benefit.
+        - Setting Cache-Control: private on assets that should
+          be shared, wasting CDN cost.
+        - Forgetting that responses with Authorization headers
+          aren't shared-cacheable unless public is set.
+      tradeoffs: |
+        Cache freshness vs latency:
+        - Long max-age: faster requests but staler data.
+        - Short max-age + ETag revalidation: fresher but more
+          round-trips.
+        - stale-while-revalidate: best of both - fast response
+          + background refresh.
+
+        Pick based on the cost of staleness for each asset class.
+      related_concepts: [cache-control, etag, vary, stale-while-revalidate, immutable]
+    follow_ups:
+      - When would you use stale-while-revalidate?
+      - What's the difference between s-maxage and max-age?
+      - How does Vary affect cache key calculation?
+
+  - slug: etag-conditional-requests
+    title: How do ETag and conditional requests work for cache revalidation?
+    difficulty: medium
+    frequency: medium
+    tags: [cdn, etag, conditional-requests, revalidation]
+    source_repo: mdn
+    source_url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Caching
+    source_section: "HTTP Caching - ETag and conditional requests"
+    body: |
+      How does a client revalidate a stale cached response without
+      re-downloading the body? Walk through the ETag / If-None-Match
+      flow and the 304 Not Modified response.
+    answer:
+      hint: Server returns ETag header. Client sends If-None-Match on revalidate. Server returns 304 with no body if unchanged.
+      brief: |
+        Per MDN, the revalidation flow:
+
+        1. Server returns response with `ETag: "abc123"` and
+           some `Cache-Control` policy.
+        2. Cache stores the response and the ETag.
+        3. When the cache entry goes stale, instead of
+           re-fetching, the cache sends a request with
+           `If-None-Match: "abc123"`.
+        4. If the resource hasn't changed, server returns
+           `304 Not Modified` with NO body. Per MDN: "there is
+           no response body — there's just a status code — so
+           the transfer size is extremely small."
+        5. Cache updates its freshness window and serves the
+           previously stored body.
+        6. If the resource HAS changed, server returns
+           `200 OK` with a new body and a new ETag.
+
+        This saves bandwidth: unchanged responses transfer just
+        the HTTP headers, not the body.
+
+        Alternative: `Last-Modified` + `If-Modified-Since`
+        works similarly but with a timestamp instead of an
+        opaque tag. Per MDN, "RFC9110 prefers that servers send
+        both ETag and Last-Modified for a 200 response if
+        possible."
+      deep: |
+        ETag computation:
+        - **Strong ETag**: byte-for-byte identical = same ETag.
+          Server might use SHA-1 of response body.
+        - **Weak ETag** (prefixed `W/`): semantically equivalent
+          = same ETag. E.g., the same JSON with whitespace
+          changes.
+
+        ETag-based revalidation works well when:
+        - Computing the ETag is cheap (cached on server side or
+          tied to a version number).
+        - Content updates are rare relative to cache hits.
+        - Body is large enough that 304 saves meaningful
+          bandwidth.
+
+        Trade-offs vs `no-cache`:
+        - With `no-cache`, every request still hits the origin
+          for revalidation (304 if unchanged). Saves body
+          bandwidth but not request count.
+        - With `max-age=N` alone, no revalidation - response is
+          assumed fresh for N seconds.
+        - With `max-age=N, stale-while-revalidate=M`, served
+          fresh for N seconds, served stale (and revalidated
+          async) for next M.
+
+        For a CDN sitting between client and origin, the chain
+        works the same way: CDN holds the ETag, asks origin
+        with If-None-Match, returns 304 to client (or fresh 200
+        if content changed).
+
+        Cost of cheap ETags (hash of body):
+        - Origin computes hash for every response anyway.
+        - Some origins cache the hash alongside the response.
+        - Beware: identical-looking JSON with field-order
+          differences will produce different strong ETags.
+          Canonicalize before hashing.
+      common_mistakes: |
+        ETag mistakes:
+        - ETag computed differently across server instances ->
+          revalidation always misses cache.
+        - Strong ETag on dynamic responses with timestamps ->
+          ETag changes every request.
+        - Weak ETag where strong is expected (some clients
+          ignore weak ETags for byte-range requests).
+        - Forgetting to update ETag when content changes -
+          clients see stale content forever.
+      tradeoffs: |
+        When ETag pays off:
+        - Large resources (images, JS bundles).
+        - Mostly-static content with infrequent updates.
+        - CDN scenarios where origin compute is cheap relative
+          to bandwidth.
+
+        When ETag doesn't pay off:
+        - Very small responses (overhead of revalidation
+          dominates).
+        - Frequently-changing content (ETag changes every
+          request).
+        - Content with hashed URLs + immutable directive
+          (skipping revalidation entirely is faster).
+      related_concepts: [etag, if-none-match, last-modified, 304-not-modified]
+    follow_ups:
+      - What's the difference between strong and weak ETag?
+      - When does Last-Modified make more sense than ETag?
+      - How does a CDN chain ETag revalidations to origin?
+
+  - slug: cdn-providers-comparison
+    title: Compare the major CDN providers (Cloudflare, Akamai, Fastly, CloudFront).
+    difficulty: medium
+    frequency: low
+    tags: [cdn, providers, comparison]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Content_delivery_network
+    source_section: "Major CDN providers"
+    body: |
+      Cloudflare, Akamai, Fastly, AWS CloudFront, Google Cloud CDN
+      all offer CDN services. What are the distinguishing
+      characteristics?
+    answer:
+      hint: Akamai - oldest, largest network, enterprise. Cloudflare - flat pricing, anycast everywhere, DDoS focus. Fastly - VCL programmability. CloudFront - AWS integration.
+      brief: |
+        Major providers per Wikipedia and their typical
+        positioning:
+
+        - **Akamai**: oldest (founded 1998), largest PoP
+          footprint (~4000+ PoPs). Enterprise focus,
+          historically expensive. Strong for video / large media.
+
+        - **Cloudflare**: flat-rate pricing including free tier,
+          anycast routing everywhere, integrated DDoS
+          protection + WAF + Zero Trust. Easiest onboarding for
+          small/medium services.
+
+        - **Fastly**: programmable edge via VCL (Varnish
+          Configuration Language). Used by The New York Times,
+          GitHub, Stripe for fine-grained edge logic. Higher
+          learning curve, more control.
+
+        - **Amazon CloudFront**: tight AWS integration (S3,
+          Lambda@Edge, EC2, Route 53). Pay-per-use pricing.
+          Best when origin and CDN are both AWS.
+
+        - **Google Cloud CDN**: tied to GCP. Smaller PoP
+          footprint than Cloudflare/Akamai but integrates with
+          Google's network backbone.
+
+        - **Fastly, Cloudflare, AWS, Akamai** all offer edge
+          compute (serverless functions running at edge).
+      deep: |
+        How to choose:
+
+        - **Static asset hosting only**: any of them. Differentiate
+          on pricing and ease of integration.
+
+        - **DDoS protection priority**: Cloudflare (their core
+          business), Akamai (most expensive but most robust).
+
+        - **Edge compute / custom logic**: Fastly (VCL),
+          Cloudflare Workers, Lambda@Edge.
+
+        - **AWS-native stack**: CloudFront for tight integration.
+
+        - **Enterprise compliance / SLAs**: Akamai historically,
+          increasingly Cloudflare and Fastly.
+
+        Pricing models:
+        - Cloudflare: flat tiers ($0 / $20 / $200 / Enterprise),
+          generous on bandwidth.
+        - Akamai: bespoke contracts.
+        - CloudFront: per-GB egress + per-request fees, varies
+          by region.
+        - Fastly: per-GB + per-request, no free tier.
+
+        Reliability:
+        - All major CDNs have had multi-hour outages (Cloudflare
+          Jun 2022, Fastly Jun 2021). Critical sites often use
+          MULTI-CDN with DNS-based failover.
+
+        Edge compute comparison:
+        - Cloudflare Workers: V8 isolates, lower cold-start,
+          smaller memory limits.
+        - Lambda@Edge: full Lambda runtime, longer cold-start,
+          more memory.
+        - Fastly Compute@Edge: WebAssembly-based, very fast
+          cold-start, polyglot.
+      tradeoffs: |
+        Multi-CDN considerations:
+        - Defense against single-CDN outage.
+        - More complex cache invalidation (must purge across
+          providers).
+        - Higher cost (commitment to two providers).
+        - Common pattern for high-availability sites.
+
+        Single-CDN:
+        - Simpler ops, single dashboard.
+        - Cheaper.
+        - Acceptable for most sites given CDN reliability.
+      related_concepts: [multi-cdn, edge-compute, cloudflare-workers, lambda-edge]
+    follow_ups:
+      - When should you go multi-CDN?
+      - What's edge compute and when does it matter?
+      - Why did Fastly's 2021 outage take down major sites?

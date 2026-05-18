@@ -1,0 +1,28 @@
+{% if related %}
+<div class="follow-ups">
+  <h4>Related questions</h4>
+  <div class="qlist" style="margin-top:8px;">
+    {% for r, rel, weight in related %}
+    <a class="qlist-row" href="/section/{{ r.topic.section.slug }}/{{ r.topic.slug }}/{{ r.slug }}">
+      <span class="status-dot {{ (r.progress.status.value if r.progress else 'new') }}"></span>
+      <span class="qtitle">
+        {{ r.title }}
+        <div class="muted small">
+          {{ r.topic.section.name }} / {{ r.topic.name }}
+        </div>
+      </span>
+      <span class="qmeta">
+        {% if rel.value == 'duplicate' %}
+        <span class="canonical-badge" title="This question is a duplicate; the linked one is the canonical version.">Canonical version</span>
+        {% else %}
+        <span class="stat-pill {% if rel.value == 'prerequisite' %}warn{% elif rel.value == 'followup' %}green{% endif %}">
+          {{ rel.value }}
+        </span>
+        {% endif %}
+        <span class="diff diff-{{ r.difficulty.value }}">{{ r.difficulty.value }}</span>
+      </span>
+    </a>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}

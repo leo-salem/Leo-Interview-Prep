@@ -1,0 +1,533 @@
+section: java-developer
+topic:
+  slug: concurrency-advanced
+  name: Java Concurrency - Advanced
+  description: Virtual threads, structured concurrency, ForkJoinPool internals, CompletableFuture, work stealing.
+  sort_order: 75
+
+resources:
+  - title: "Virtual Threads (Java 21 Core Libraries)"
+    url: https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html
+    description: Oracle's authoritative documentation for virtual threads in Java 21.
+  - title: "Structured Concurrency (Java 21 preview)"
+    url: https://docs.oracle.com/en/java/javase/21/core/structured-concurrency.html
+    description: Oracle documentation on StructuredTaskScope and shutdown policies.
+  - title: "Fork/Join (Oracle Tutorial)"
+    url: https://docs.oracle.com/javase/tutorial/essential/concurrency/forkjoin.html
+    description: Tutorial on ForkJoinPool and RecursiveTask/RecursiveAction.
+  - title: "Fork-join model (Wikipedia)"
+    url: https://en.wikipedia.org/wiki/Fork%E2%80%93join_model
+    description: Background on work-stealing schedulers and the fork-join pattern.
+
+questions:
+  - slug: virtual-threads-what
+    title: What are virtual threads (JEP 444) and how do they differ from platform threads?
+    difficulty: medium
+    frequency: high
+    tags: [virtual-threads, java-21, concurrency]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html
+    source_section: "Definition; Carrier Threads & Scheduling; Platform vs Virtual Threads"
+    body: |
+      Java 21 standardized virtual threads. You can create millions of
+      them; you can't create millions of platform threads.
+    answer:
+      hint: User-mode threads scheduled by the JVM onto a small pool of carrier threads.
+      brief: |
+        A **virtual thread** is a `java.lang.Thread` that the **JVM**
+        schedules, not the OS. Many virtual threads share a small pool
+        of OS-level **carrier threads**. When a virtual thread performs
+        a blocking I/O call, it **unmounts** from its carrier so the
+        carrier can run another virtual thread.
+
+        Platform threads:
+        - 1:1 with OS threads, expensive to create.
+        - Large stack (~1 MB default).
+        - Limited by OS - thousands, not millions.
+        - OS-scheduled.
+
+        Virtual threads:
+        - Lightweight, cheap to create (millions feasible).
+        - Small initial stack, grows/shrinks dynamically.
+        - JVM-scheduled onto a ForkJoinPool of carriers.
+        - Designed for the thread-per-request style with blocking I/O.
+
+        Crucially, application code looks the same - virtual threads
+        use the existing Thread API. The win is throughput for I/O-bound
+        servers without the async/reactive programming model.
+      related_concepts: [carrier-thread, project-loom, jep-444]
+      code_snippets:
+        - language: java
+          caption: Creating virtual threads
+          code: |
+            Thread t = Thread.ofVirtual().start(() -> doWork());
+            t.join();
+
+            try (var exec = Executors.newVirtualThreadPerTaskExecutor()) {
+              for (var req : requests) {
+                exec.submit(() -> handle(req));
+              }
+            } // implicit close() joins all
+    follow_ups:
+      - What is a carrier thread?
+      - Why don't you pool virtual threads?
+
+  - slug: virtual-thread-pinning
+    title: What is virtual thread "pinning" and how do you avoid it?
+    difficulty: hard
+    frequency: high
+    tags: [virtual-threads, pinning, synchronized]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html
+    source_section: "Pinning"
+    body: |
+      Your virtual-thread server seems CPU-starved even though most
+      threads are blocked on I/O. Likely culprit: pinning.
+    answer:
+      hint: Inside synchronized or native, virtual threads can't unmount.
+      brief: |
+        A virtual thread is **pinned** to its carrier when it's running
+        inside:
+        - a `synchronized` block or method (the JVM monitor can't
+          travel with the unmounted virtual thread)
+        - a `native` method or foreign function
+
+        While pinned, the virtual thread cannot unmount on a blocking
+        call. The carrier thread is stuck waiting too, reducing the
+        effective parallelism of the carrier pool. If pinning is
+        frequent and long, throughput collapses just like with
+        platform threads.
+
+        Fixes:
+        - Replace `synchronized` with `ReentrantLock` (or
+          `StampedLock`) for sections that may block. The lock objects
+          are JMM-aware and don't pin.
+        - Move blocking calls outside `synchronized` blocks.
+        - Avoid long-running operations under monitors.
+
+        Detect with `-Djdk.tracePinnedThreads=full/short` or the
+        `jdk.VirtualThreadPinned` JFR event (20ms default threshold).
+      common_mistakes: |
+        - Wrapping a JDBC call in synchronized for "safety" - pins the
+          virtual thread for the whole query.
+        - Holding a synchronized monitor across a network call.
+      related_concepts: [reentrant-lock, monitor, jfr]
+      code_snippets:
+        - language: java
+          caption: Pin vs no-pin
+          code: |
+            // Pins
+            synchronized (lock) {
+              jdbc.executeQuery(...); // virtual thread can't unmount
+            }
+
+            // Doesn't pin
+            lock.lock();
+            try {
+              jdbc.executeQuery(...); // can unmount
+            } finally {
+              lock.unlock();
+            }
+    follow_ups:
+      - Why doesn't ReentrantLock pin?
+      - How do you find pinned-thread hotspots in production?
+
+  - slug: when-virtual-threads-dont-help
+    title: When do virtual threads NOT help?
+    difficulty: medium
+    frequency: high
+    tags: [virtual-threads, performance, sizing]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html
+    source_section: "When Virtual Threads Don't Help"
+    body: |
+      Virtual threads are not a free performance button. They solve a
+      specific problem - what is it, and where do they fall flat?
+    answer:
+      hint: They scale concurrency for I/O-bound code, not CPU work.
+      brief: |
+        Virtual threads improve **throughput** of code that **blocks**.
+        They don't make any single task faster - the blocking I/O still
+        takes the same wall time - they just let many more tasks be
+        in-flight on the same hardware.
+
+        They don't help when:
+        - Workload is **CPU-bound** - you only have N cores, no amount
+          of virtual threads will speed up math. Use platform threads
+          (or ForkJoinPool) sized to cores.
+        - Concurrency is **low** - rule of thumb from Oracle: if you
+          never have ~10,000 concurrent tasks, you won't notice.
+        - Code is **already async/reactive** - the model is a different
+          shape (CompletableFuture, Mono/Flux); virtual threads compete
+          with, not replace, that style.
+        - You're heavily inside `synchronized` blocks or native code
+          (see pinning).
+
+        They especially help **thread-per-request** servers with
+        blocking DB and HTTP calls - which is most "boring" Spring
+        Boot, with no other changes.
+      tradeoffs: |
+        Adopting virtual threads typically means rewriting any
+        thread-pool tuning, dropping ThreadLocal caches (one thread
+        per task means they aren't reused), and auditing synchronized
+        blocks.
+      related_concepts: [thread-per-request, cpu-bound, reactive]
+    follow_ups:
+      - Why is ThreadLocal an anti-pattern with virtual threads?
+      - Should you replace your reactive code with virtual threads?
+
+  - slug: work-stealing
+    title: How does work stealing in ForkJoinPool actually work?
+    difficulty: hard
+    frequency: medium
+    tags: [fork-join, work-stealing, scheduling]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Fork%E2%80%93join_model
+    source_section: "Work Stealing Scheduler"
+    body: |
+      Why does ForkJoinPool scale better than a fixed thread pool for
+      recursive parallel tasks?
+    answer:
+      hint: Each worker has its own deque; idle workers steal from the back of busy workers' deques.
+      brief: |
+        Each worker thread in a `ForkJoinPool` owns a **double-ended
+        queue (deque)** of pending tasks. When the worker forks a task,
+        it pushes it onto the **head** of its own deque (LIFO -
+        recently-forked, likely cache-hot). When it needs more work,
+        it pops from the **head** too.
+
+        When a worker's own deque is empty, it **steals** from the
+        **tail** of another worker's deque (FIFO from the victim's
+        side - typically the largest, oldest task, maximizing the
+        steal's benefit). The split between head (owner) and tail
+        (thieves) minimizes contention - they rarely touch the same
+        slots.
+
+        Properties:
+        - Idle workers find work without a global queue bottleneck.
+        - Threads "only block at the join point" - simpler scheduling
+          than general OS schedulers.
+        - Recursive divide-and-conquer fits naturally - fork two halves,
+          let stealing rebalance the load.
+
+        `ForkJoinPool.commonPool()` is the JVM-wide default used by
+        `parallelStream`, `CompletableFuture.supplyAsync` (without an
+        Executor), and now the virtual-thread scheduler.
+      related_concepts: [deque, recursive-task, common-pool]
+      code_snippets:
+        - language: java
+          caption: RecursiveTask fork/join
+          code: |
+            class SumTask extends RecursiveTask<Long> {
+              final int[] a; final int lo, hi;
+              SumTask(int[] a, int lo, int hi) {
+                this.a=a; this.lo=lo; this.hi=hi;
+              }
+              protected Long compute() {
+                if (hi - lo <= 1024) {
+                  long s = 0;
+                  for (int i = lo; i < hi; i++) s += a[i];
+                  return s;
+                }
+                int mid = (lo + hi) >>> 1;
+                SumTask left = new SumTask(a, lo, mid);
+                SumTask right = new SumTask(a, mid, hi);
+                left.fork();
+                long r = right.compute();
+                return left.join() + r;
+              }
+            }
+    follow_ups:
+      - Why fork the left task and compute the right directly, not the other way?
+      - What's the difference between fork() and invoke()?
+
+  - slug: completablefuture-composition
+    title: How do you compose async operations with CompletableFuture?
+    difficulty: medium
+    frequency: high
+    tags: [completablefuture, async, composition]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/javase/tutorial/essential/concurrency/forkjoin.html
+    source_section: "Standard Implementations"
+    body: |
+      You need to call service A, then use its result to call service B,
+      and combine with a parallel call to service C. CompletableFuture
+      is built for this.
+    answer:
+      hint: thenApply transforms, thenCompose chains, thenCombine joins.
+      brief: |
+        `CompletableFuture<T>` is a future plus a fluent combinator API
+        for async pipelines. Key combinators:
+
+        - `thenApply(fn)` - transform the result synchronously
+          (`f(T) -> R`).
+        - `thenCompose(fn)` - chain - the function itself returns a
+          future (`f(T) -> CompletionStage<R>`); avoids
+          `CompletableFuture<CompletableFuture<R>>`.
+        - `thenCombine(other, fn)` - wait for two futures and combine
+          their results.
+        - `thenAccept` / `thenRun` - terminal-ish consumers/runnables.
+        - `exceptionally(fn)` - recover from a failure.
+        - `handle(fn)` - combined success/failure handler.
+        - `allOf(...)` / `anyOf(...)` - wait for multiple futures.
+
+        Every combinator has `*Async` variants. Without an Executor,
+        async methods run on the **common ForkJoinPool** - bad for
+        blocking I/O. Pass an Executor for blocking work.
+
+        `get()` blocks; prefer non-blocking composition. The result of
+        composition is itself a CompletableFuture you can await once at
+        the top.
+      common_mistakes: |
+        - Calling `.join()` or `.get()` inside a composition - re-blocks
+          a worker thread. Compose instead.
+        - Using `supplyAsync` without an executor for blocking I/O -
+          starves the common pool.
+        - Forgetting `exceptionally` - swallowed exceptions become
+          silent CompletableFuture failures.
+      related_concepts: [future, async, common-pool]
+      code_snippets:
+        - language: java
+          caption: Composition example
+          code: |
+            CompletableFuture<Profile> profile =
+                CompletableFuture.supplyAsync(() -> userSvc.get(id), io)
+                    .thenCompose(user ->
+                        CompletableFuture.supplyAsync(() -> prefSvc.get(user.id()), io))
+                    .thenCombine(
+                        CompletableFuture.supplyAsync(() -> billingSvc.get(id), io),
+                        Profile::new)
+                    .exceptionally(ex -> Profile.empty(id));
+    follow_ups:
+      - Difference between thenApply and thenApplyAsync?
+      - When would you replace CompletableFuture chains with virtual threads?
+
+  - slug: structured-concurrency
+    title: What problem does StructuredTaskScope solve?
+    difficulty: medium
+    frequency: medium
+    tags: [structured-concurrency, java-21, error-handling]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/en/java/javase/21/core/structured-concurrency.html
+    source_section: "Core Concept; Common Shutdown Policies"
+    body: |
+      You fire off three concurrent calls with an ExecutorService. One
+      fails; the others keep running and waste resources. Cancellation
+      propagation and error handling are manual.
+    answer:
+      hint: Treats a group of tasks as one unit - failure of one cancels the rest.
+      brief: |
+        **Structured concurrency** treats a group of concurrent
+        subtasks as a single unit of work with a defined scope. If one
+        subtask fails (or if the parent is interrupted), the rest are
+        automatically cancelled. The scope object is closed at the end
+        of a try-with-resources block, guaranteeing all subtasks have
+        finished one way or another.
+
+        Built-in shutdown policies:
+        - **`ShutdownOnFailure`** - any subtask failing cancels the
+          rest; `throwIfFailed()` rethrows the first error.
+        - **`ShutdownOnSuccess`** - first subtask to succeed cancels
+          the rest; `result()` returns the winner. Useful for racing
+          replicas.
+
+        Compared to ExecutorService + ad-hoc futures, structured
+        concurrency makes:
+        - **Error handling** unified (one place to throw or recover).
+        - **Cancellation** automatic and transitive.
+        - **Observability** clearer - thread dumps show parent-child
+          relationships.
+        - **Resource cleanup** deterministic via try-with-resources.
+
+        Preview in Java 21; intended as the partner API to virtual
+        threads.
+      related_concepts: [virtual-threads, scoped-values, cancellation]
+      code_snippets:
+        - language: java
+          caption: ShutdownOnFailure
+          code: |
+            try (var scope = new StructuredTaskScope.ShutdownOnFailure()) {
+              Subtask<User> user = scope.fork(() -> userSvc.get(id));
+              Subtask<Order> order = scope.fork(() -> orderSvc.get(id));
+              scope.join().throwIfFailed();
+              return new Profile(user.get(), order.get());
+            }
+    follow_ups:
+      - How does ShutdownOnSuccess help with replicated reads?
+      - What is a scoped value and why is it better than ThreadLocal here?
+
+  - slug: scoped-values
+    title: What are scoped values and how do they replace ThreadLocal in virtual-thread code?
+    difficulty: hard
+    frequency: low
+    tags: [scoped-values, threadlocal, virtual-threads]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html
+    source_section: "Adoption Guidelines - Avoid ThreadLocal"
+    body: |
+      With millions of virtual threads, ThreadLocal caches blow up
+      memory. Scoped values are the structured-concurrency-friendly
+      replacement.
+    answer:
+      hint: Immutable bindings visible only inside a defined dynamic scope.
+      brief: |
+        A **scoped value** is an immutable value bound for the duration
+        of a dynamic scope (a `ScopedValue.where(...).run(...)` call).
+        Threads forked from inside the scope inherit the binding; once
+        the scope returns, the binding is gone.
+
+        Differences from `ThreadLocal`:
+        - **Immutable** - no `set()` to drift over time; you can
+          rebind only by nesting a new scope.
+        - **Scoped** - guaranteed cleanup at scope exit; no leak on
+          reused threads (virtual or platform).
+        - **Cheap to inherit** - `StructuredTaskScope` forks see
+          parent's bindings without copying a map.
+        - **Less memory** - millions of virtual threads with
+          ThreadLocals = millions of HashMap entries. Scoped values
+          share state through the call chain.
+
+        Use for things like the current user/tenant, request ID, trace
+        context - "ambient" values that flow through a request.
+      related_concepts: [threadlocal, structured-concurrency, ambient-context]
+      code_snippets:
+        - language: java
+          caption: Scoped value
+          code: |
+            static final ScopedValue<String> USER = ScopedValue.newInstance();
+            ScopedValue.where(USER, "alice").run(() -> {
+              System.out.println(USER.get()); // "alice"
+            });
+            // outside scope: USER.get() throws
+    follow_ups:
+      - When would you still need ThreadLocal?
+      - How do scoped values interact with StructuredTaskScope.fork?
+
+  - slug: executor-patterns
+    title: What Executor patterns should you know, and when to use each?
+    difficulty: medium
+    frequency: medium
+    tags: [executor, thread-pool, sizing]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/javase/tutorial/essential/concurrency/forkjoin.html
+    source_section: "Standard Implementations"
+    body: |
+      `Executors` has a handful of factories. Each fits a workload.
+    answer:
+      hint: Match pool shape to workload - CPU-bound vs I/O-bound vs scheduled.
+      brief: |
+        Common Executors:
+        - **`newFixedThreadPool(n)`** - fixed pool, unbounded
+          LinkedBlockingQueue. Good for CPU-bound work with `n ~= cores`.
+          Beware unbounded queue can OOM if producers outpace consumers.
+        - **`newCachedThreadPool()`** - grows on demand, idle threads
+          die after 60s, no queue (SynchronousQueue handoff). Great
+          for short, bursty tasks. Dangerous for unbounded work - it
+          will create thousands of threads.
+        - **`newSingleThreadExecutor()`** - one thread, queue. Serializes
+          tasks; good for ordered side effects (event loops, logging).
+        - **`newScheduledThreadPool(n)`** - for delayed and periodic
+          tasks (replaces Timer).
+        - **`newWorkStealingPool()`** - ForkJoinPool with parallelism =
+          cores. Good for recursive parallel work.
+        - **`newVirtualThreadPerTaskExecutor()`** (Java 21) - unbounded
+          virtual threads. Best for thread-per-request with blocking
+          I/O.
+
+        For non-trivial production use, configure a `ThreadPoolExecutor`
+        directly: bounded queue, sized for workload, named threads, an
+        explicit RejectedExecutionHandler.
+      common_mistakes: |
+        - `newFixedThreadPool` for blocking I/O - threads block, queue
+          backs up, latency rockets.
+        - `newCachedThreadPool` exposed to user-controlled load -
+          unbounded thread creation.
+        - Forgetting to name threads - unreadable thread dumps.
+      related_concepts: [thread-pool-executor, rejected-execution, sizing]
+    follow_ups:
+      - How do you choose pool size for I/O-bound work (Little's Law)?
+      - What's the difference between core size and max size?
+
+  - slug: when-not-fork-join
+    title: When should you NOT use ForkJoinPool?
+    difficulty: medium
+    frequency: medium
+    tags: [fork-join, anti-patterns, blocking]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/javase/tutorial/essential/concurrency/forkjoin.html
+    source_section: "When to Use Fork/Join"
+    body: |
+      Fork/Join is for CPU-bound, divide-and-conquer work. Blocking
+      I/O inside fork/join is a classic mistake.
+    answer:
+      hint: Blocking and the common pool don't mix.
+      brief: |
+        Fork/Join is designed for **CPU-bound, divide-and-conquer**
+        algorithms where the leaf work is short and non-blocking. The
+        work-stealing scheduler assumes workers rarely block; a blocked
+        worker is a stuck slot.
+
+        Avoid fork/join when:
+        - Tasks **block** on I/O, locks, or network - they starve the
+          pool. Use a dedicated executor sized for I/O latency or, in
+          Java 21+, virtual threads.
+        - Tasks are not **independent** - they share locks or mutable
+          state. Fork/join expects each leaf to compute alone.
+        - Tasks are **too small** to amortize fork/join overhead -
+          use a sequential loop.
+        - You'd be running on the **common pool** and don't control
+          what else uses it - one badly-behaved consumer ruins
+          everyone else's day (`parallelStream` + your fork/join
+          competing).
+
+        For mixed I/O and CPU work in Java 21+, prefer virtual threads.
+        For pure CPU divide-and-conquer, fork/join is still the right
+        tool.
+      tradeoffs: |
+        ManagedBlocker is the escape hatch for occasional blocking in
+        fork/join, but it's clunky and easy to misuse.
+      related_concepts: [common-pool, managed-blocker, virtual-threads]
+    follow_ups:
+      - What is ForkJoinPool.ManagedBlocker for?
+      - Why are parallel streams a thin wrapper over ForkJoinPool.commonPool?
+
+  - slug: thread-pool-sizing-io-bound
+    title: How do you size a thread pool for I/O-bound work?
+    difficulty: hard
+    frequency: medium
+    tags: [thread-pool, sizing, performance]
+    source_repo: oracle-docs
+    source_url: https://docs.oracle.com/javase/tutorial/essential/concurrency/forkjoin.html
+    source_section: "Standard Implementations"
+    body: |
+      Your service makes downstream HTTP calls averaging 100ms with 5ms
+      of CPU work per call. How many threads in the pool?
+    answer:
+      hint: Threads = cores * targetUtilization * (1 + waitTime/computeTime).
+      brief: |
+        Brian Goetz's formula (Java Concurrency in Practice):
+
+        **N_threads = N_cpu * U_cpu * (1 + W/C)**
+
+        - `N_cpu` = number of cores
+        - `U_cpu` = target CPU utilization (e.g., 0.8)
+        - `W/C` = ratio of wait time to compute time per task
+
+        For 100ms wait, 5ms compute, 8 cores at 80% utilization:
+        `8 * 0.8 * (1 + 100/5) = 6.4 * 21 ~= 134 threads`.
+
+        That's just a starting point. Reality:
+        - Measure under realistic load.
+        - Watch downstream limits (DB connection pool, target RPS).
+        - Watch GC and context-switch overhead.
+        - Bound the queue or you'll OOM under burst.
+
+        With virtual threads (Java 21+), pool sizing for I/O-bound
+        work largely goes away - use
+        `Executors.newVirtualThreadPerTaskExecutor()` and let the
+        runtime handle it. The downstream still needs rate limiting
+        (Semaphore is the canonical answer).
+      related_concepts: [littles-law, virtual-threads, semaphore]
+    follow_ups:
+      - How does Little's Law relate to this formula?
+      - With virtual threads, how do you still rate-limit downstream calls?

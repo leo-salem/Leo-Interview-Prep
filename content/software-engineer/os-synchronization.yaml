@@ -1,0 +1,714 @@
+section: software-engineer
+topic:
+  slug: os-synchronization
+  name: OS - Synchronization, Deadlock, IPC
+  description: Condition variables, RWLock, semaphores, atomics, memory barriers, ABA, deadlock.
+  sort_order: 30
+
+questions:
+  - slug: monitor-vs-semaphore
+    title: Monitor vs Semaphore - when do you reach for each?
+    difficulty: medium
+    frequency: medium
+    tags: [synchronization, monitor, semaphore]
+    answer:
+      hint: Monitor = mutex + condition variables on one object. Semaphore = signed counter.
+      brief: |
+        - **Monitor**: a structured pairing of a mutex with one or
+          more condition variables, attached to an object. Java's
+          `synchronized` + `wait/notify` is a monitor. Hoare and
+          Mesa semantics differ in whether `notify` immediately
+          transfers control or just makes the waiter runnable
+          (Java is Mesa).
+
+        - **Semaphore**: a counter with two operations: acquire
+          (P, decrement, block if 0) and release (V, increment).
+          Has no "owner" - any thread can release.
+
+        Rule of thumb:
+        - Mutual exclusion / "I'm modifying this object" -> monitor
+          (or just a lock).
+        - Resource counting (e.g., "at most N connections in pool")
+          -> semaphore.
+        - Producer/consumer with buffer-full / buffer-empty
+          conditions -> monitor with two condition variables.
+      deep: |
+        **Mesa vs Hoare**: in Hoare semantics, the signaled thread
+        runs IMMEDIATELY (the signaler hands off the lock). In Mesa
+        (Java, POSIX), the signaled thread becomes runnable and
+        re-competes for the lock. This is WHY you must always
+        re-check the condition in a `while` loop, not `if`:
+
+        ```java
+        synchronized (lock) {
+          while (!ready) lock.wait();  // never `if`
+          // ... use the shared state
+        }
+        ```
+
+        Between `wait()` returning and your code running, ANOTHER
+        thread might have grabbed the lock first and invalidated
+        the condition.
+
+        **Spurious wakeups**: even with no signal, `wait()` is
+        allowed to return - the JVM and POSIX both spec this. The
+        `while` loop handles this too.
+
+        **Counting semaphore vs binary semaphore**: a binary
+        semaphore (counter capped at 1) looks like a mutex but
+        differs - any thread can release a semaphore, while a mutex
+        requires release from the owner. So semaphores are NOT
+        re-entrant and don't track ownership.
+      common_mistakes: |
+        - Using `if` instead of `while` around `wait()` -
+          spurious-wakeup / Mesa bug.
+        - Treating a semaphore as a lock and relying on owner
+          enforcement.
+        - Calling `wait` or `notify` without holding the lock -
+          IllegalMonitorStateException.
+      real_world_examples: |
+        - JVM's `Object.wait/notify` (monitor).
+        - `java.util.concurrent.Semaphore` (connection pools, rate
+          limits).
+        - POSIX `pthread_cond_t` + `pthread_mutex_t` (monitor).
+        - Linux kernel `wait_queue` (monitor-like).
+      tradeoffs: |
+        Monitor: structured, locks and conditions co-located, easy
+        to reason about correctness. Semaphore: lightweight,
+        flexible, but no ownership semantics so easy to misuse for
+        mutual exclusion.
+      related_concepts: [mutex, condition-variable, mesa-semantics, spurious-wakeup]
+
+  - slug: condition-variable-wait-notify
+    title: How does wait/notify work and why must you re-check in a loop?
+    difficulty: medium
+    frequency: high
+    tags: [synchronization, condition-variable, wait-notify]
+    companies: [amazon, google, oracle]
+    answer:
+      hint: Mesa semantics + spurious wakeups force `while`, never `if`.
+      brief: |
+        `wait()` atomically releases the lock and parks the thread
+        until `notify()` or `notifyAll()` is called on the SAME
+        object. On wakeup, the thread re-acquires the lock before
+        returning.
+
+        Two reasons you must wrap `wait` in a `while`:
+
+        1. **Mesa semantics**: notify just makes the waiter
+           runnable - it doesn't hand off the lock. Another thread
+           can win the race and change the condition.
+
+        2. **Spurious wakeups**: the platform is allowed to wake
+           you up with no signal at all.
+
+        Standard idiom:
+
+        ```java
+        synchronized (lock) {
+          while (!conditionHolds()) lock.wait();
+          // safe to act on conditionHolds()
+        }
+        ```
+      deep: |
+        `notifyAll()` vs `notify()`:
+
+        - `notify()` wakes ONE arbitrary waiter. Use only when you
+          can prove ANY waiter can make progress (rare, often a bug
+          source).
+        - `notifyAll()` wakes ALL waiters; they re-compete for the
+          lock and each re-checks its condition. Safer, slightly
+          less efficient under heavy contention.
+
+        **Stale signal lost**: if a signal is sent before any
+        thread is `wait()`ing, it's LOST. You can't "save up"
+        notifications. This is why condition variables are usually
+        paired with a state variable - `wait` checks the state
+        first, signal updates the state then notifies.
+
+        **ReentrantLock + Condition**: `Lock.newCondition()` is
+        the JUC equivalent of intrinsic-monitor wait/notify, with
+        the advantage of supporting MULTIPLE condition variables
+        per lock - e.g., a bounded buffer with separate
+        "notFull" and "notEmpty" conditions, so producers only
+        wake consumers and vice versa.
+      common_mistakes: |
+        - `if (!ready) wait()` instead of `while`.
+        - Calling `notify()` on a different object than the waiters
+          are waiting on - they never wake.
+        - Notifying without changing the state first - waiters
+          re-check, see no change, go back to sleep.
+        - Using `notify()` when waiters have DIFFERENT conditions -
+          you might wake the wrong one, leaving the right one
+          asleep forever.
+      related_concepts: [monitor, mesa-semantics, spurious-wakeup, reentrant-lock]
+      code_snippets:
+        - language: java
+          caption: Bounded buffer with two conditions
+          code: |
+            class BoundedBuffer<T> {
+              private final Queue<T> q = new ArrayDeque<>();
+              private final int capacity;
+              private final ReentrantLock lock = new ReentrantLock();
+              private final Condition notFull  = lock.newCondition();
+              private final Condition notEmpty = lock.newCondition();
+              BoundedBuffer(int capacity) { this.capacity = capacity; }
+              public void put(T x) throws InterruptedException {
+                lock.lock();
+                try {
+                  while (q.size() == capacity) notFull.await();
+                  q.add(x);
+                  notEmpty.signal();
+                } finally { lock.unlock(); }
+              }
+              public T take() throws InterruptedException {
+                lock.lock();
+                try {
+                  while (q.isEmpty()) notEmpty.await();
+                  T x = q.poll();
+                  notFull.signal();
+                  return x;
+                } finally { lock.unlock(); }
+              }
+            }
+    follow_ups:
+      - When is `notify` preferable to `notifyAll`?
+      - How is this different in ReentrantLock + Condition?
+
+  - slug: read-write-lock
+    title: When does a ReadWriteLock help (and when does it hurt)?
+    difficulty: medium
+    frequency: medium
+    tags: [synchronization, rwlock, contention]
+    companies: [google, oracle]
+    answer:
+      hint: Only when reads vastly outnumber writes AND reads are long.
+      brief: |
+        A `ReadWriteLock` lets multiple readers hold the lock
+        simultaneously, but writers get exclusive access. The win
+        comes from concurrent reads.
+
+        Use it when:
+        - Reads dominate writes (>10:1).
+        - Each read is non-trivial (cheap reads make the
+          coordination overhead bigger than the benefit).
+
+        Don't use it when:
+        - Writes are frequent - readers and writers alternate, the
+          rwlock's bookkeeping is heavier than a plain mutex.
+        - Reads are tiny - the locking overhead dominates the
+          actual work.
+      deep: |
+        Java offers `ReentrantReadWriteLock` (synchronous) and
+        `StampedLock` (Java 8+, supports optimistic reads).
+
+        **StampedLock** has three modes:
+        - `writeLock()` / `unlockWrite()` - exclusive.
+        - `readLock()` / `unlockRead()` - shared.
+        - `tryOptimisticRead()` - returns a stamp; you read fields,
+          then `validate(stamp)` to confirm no writer intervened.
+          If validation fails, fall back to a real read lock.
+
+        Optimistic reads avoid any locking on the read path when
+        writes are rare. The cost: you must read once, validate,
+        and possibly retry - so reads must be IDEMPOTENT and
+        SHORT (no I/O, no externally visible side effects, no
+        relying on consistency between fields read across the
+        validate boundary).
+
+        **Writer starvation**: in a naive RWLock, a continuous
+        stream of readers can lock out writers forever. Java's
+        `ReentrantReadWriteLock` supports a `fair` mode that gives
+        FIFO ordering at the cost of throughput.
+
+        **Reentrancy and upgrades**: Java's RWLock does NOT support
+        upgrading a read lock to a write lock - it deadlocks.
+        Downgrading (write -> read while still holding) is
+        supported.
+      common_mistakes: |
+        - Using RWLock for short reads on a small structure -
+          worse than a plain `synchronized`.
+        - Upgrading read -> write -> deadlock.
+        - Mixing `StampedLock` optimistic reads with reading
+          multiple fields without re-validating - tearing.
+        - Forgetting that StampedLock is NOT reentrant.
+      real_world_examples: |
+        - Cache invalidation: many readers, occasional writer
+          flushing entries.
+        - Configuration that's loaded once and read often.
+        - In-memory index serving queries while occasional
+          rebuilds happen.
+      tradeoffs: |
+        Plain mutex: cheapest, contended on every access. RWLock:
+        scales reads, more bookkeeping. StampedLock: best for
+        read-heavy with rare writes when reads are idempotent;
+        much more error-prone.
+      related_concepts: [stamped-lock, optimistic-locking, mutex, writer-starvation]
+
+  - slug: atomic-operations
+    title: How do atomic variables work? CAS, volatile, and lock-free programming.
+    difficulty: hard
+    frequency: medium
+    tags: [synchronization, atomics, cas, lock-free, jmm]
+    companies: [oracle, google, jane-street, hft]
+    answer:
+      hint: Compare-And-Swap (CAS) is the hardware primitive; atomics are CAS loops.
+      brief: |
+        At the hardware level: `CMPXCHG` (x86), `LL/SC` (ARM,
+        PowerPC). Both implement atomic compare-and-swap: "set X
+        to NEW if and only if X currently equals EXPECTED, return
+        whether the swap succeeded".
+
+        Built on top:
+
+        - `AtomicInteger.incrementAndGet()` is a CAS loop:
+          `do { old = get(); next = old + 1; } while (!cas(old,
+          next));`
+        - `AtomicReference.updateAndGet(unaryOp)` same pattern with
+          any pure function.
+        - `volatile` ensures reads see the latest write across
+          threads (memory barrier) but does NOT make compound
+          operations like `i++` atomic.
+
+        Atomics are FAST under low-to-moderate contention. Under
+        high contention, the CAS-loop spinning becomes wasteful;
+        consider `LongAdder` (per-thread cells) or a lock.
+      deep: |
+        **Memory ordering**: Java's `AtomicXxx` operations imply
+        full happens-before. The `j.u.c.atomic` package added
+        Java 9 `VarHandle` with relaxed orderings
+        (`get/setOpaque`, `getAcquire/setRelease`, `getPlain/
+        setPlain`) for cases where you only need a specific
+        guarantee. Match this to hardware: x86 already has
+        TSO ordering for free; ARM benefits from being explicit.
+
+        **CAS pitfalls**:
+        - **ABA problem**: a value changes from A to B back to A
+          between your read and CAS - CAS thinks nothing happened
+          but actually a lot did. Fix: pack a version counter into
+          the value (`AtomicStampedReference`), or use a GC-managed
+          language that won't reuse object identity.
+        - **Livelock under contention**: many threads keep retrying
+          and stomping each other. `LongAdder` solves the counter
+          case with per-thread cells. For general lock-free
+          structures, exponential backoff.
+        - **Wait-free vs lock-free**: lock-free = at least one
+          thread makes progress. Wait-free = every thread makes
+          progress in bounded steps. Wait-free is strictly stronger
+          and much harder to implement.
+
+        **When NOT to use lock-free**:
+        - Code that benefits from being correct first time -
+          lock-free algorithms have a TINY error-margin.
+        - Operations that are infrequent or short-lived - the
+          overhead of designing for lock-free isn't worth it.
+        - When a single mutex would do.
+      common_mistakes: |
+        - Assuming `volatile int i; i++;` is atomic - it's NOT
+          (read + add + write, three separate ops).
+        - Writing a CAS loop without backoff - livelock under
+          contention.
+        - Ignoring the ABA problem when reading object references.
+        - Using `Atomic*` for COMPOSITE invariants across multiple
+          fields - atomics only protect a single word; you need a
+          lock for multi-field invariants.
+      real_world_examples: |
+        - `ConcurrentHashMap` bin updates use CAS.
+        - `LongAdder` for high-throughput counters.
+        - Lock-free queues (Michael & Scott).
+        - HFT order books, kernel data structures.
+      tradeoffs: |
+        Lock-free: better worst-case latency, no priority inversion,
+        no deadlock. But harder to design, harder to debug, and
+        slower under high contention than a fair lock.
+      related_concepts: [cas, aba-problem, long-adder, var-handle, memory-ordering]
+
+  - slug: aba-problem
+    title: What is the ABA problem and how do you avoid it?
+    difficulty: hard
+    frequency: medium
+    tags: [synchronization, cas, lock-free, aba]
+    answer:
+      hint: A value changes A->B->A; CAS misses the trip through B.
+      brief: |
+        ABA happens in lock-free algorithms using CAS:
+
+        1. Thread T1 reads X = A, prepares a CAS(A, X').
+        2. Thread T2 changes X = B, then back to X = A (different
+           "A" semantically - maybe a recycled node).
+        3. T1's CAS(A, X') succeeds even though the world changed
+           underneath it.
+
+        Fixes:
+        - **Versioned references**: pair the value with a counter
+          that ALWAYS increments. CAS the pair, not the value.
+          `AtomicStampedReference` and `AtomicMarkableReference`.
+        - **Hazard pointers** (lock-free memory reclamation): mark
+          objects you're about to access so they can't be reused.
+        - **Epoch-based reclamation**: a GC-like scheme where
+          freed nodes wait until no active operation could still
+          see them.
+        - **Just use a GC language with stable identity** -
+          eliminates the "recycled node" form of ABA but not the
+          semantic one (an integer that wraps around can still
+          have ABA).
+      deep: |
+        **Where ABA bites in practice**:
+
+        - Lock-free stacks: pop a node, push it back later. A
+          concurrent popper might CAS-pop, thinking the "next"
+          pointer is the same node it observed, but actually the
+          stack was rearranged underneath.
+        - Counters with wraparound: a 32-bit counter that overflows
+          can hit the same value after many increments.
+
+        **AtomicStampedReference in Java**:
+
+        ```java
+        AtomicStampedReference<Node> ref = new AtomicStampedReference<>(head, 0);
+        int[] stamp = new int[1];
+        Node observed = ref.get(stamp);
+        // ... compute new value
+        ref.compareAndSet(observed, newHead, stamp[0], stamp[0] + 1);
+        ```
+
+        The CAS only succeeds if BOTH the reference AND the stamp
+        match. Combined, they uniquely identify the state at the
+        time of read.
+
+        **C++ tagged pointers**: pack a generation counter into
+        the unused upper bits of a 64-bit pointer (only 48 bits
+        are needed for addresses on x86-64).
+      common_mistakes: |
+        - Writing a lock-free stack in a manual-memory language
+          without addressing ABA.
+        - Assuming GC eliminates ABA - it eliminates one CLASS of
+          ABA (pointer reuse) but not all (counter wraparound,
+          semantic A != A).
+        - Using a 16-bit stamp on a long-running system - it'll
+          wrap.
+      real_world_examples: |
+        - Kernel lock-free data structures use epoch reclamation
+          to dodge ABA.
+        - Java's `ConcurrentLinkedQueue` design (Michael & Scott
+          queue) handles ABA via GC + careful pointer logic.
+        - Folly's `MicroLock` and Crossbeam's epoch GC in Rust.
+      related_concepts: [cas, lock-free, hazard-pointers, epoch-based-reclamation]
+
+  - slug: deadlock-conditions-and-prevention
+    title: Four conditions for deadlock and how to prevent them
+    difficulty: medium
+    frequency: high
+    tags: [synchronization, deadlock]
+    companies: [amazon, google, oracle, microsoft]
+    answer:
+      hint: "Coffman's four conditions - mutual exclusion, hold-and-wait, no preemption, circular wait."
+      brief: |
+        Deadlock requires ALL FOUR (Coffman conditions). Break
+        any one to prevent it:
+
+        1. **Mutual exclusion** - resource is non-shareable.
+           Hard to remove; can use lock-free / immutable data.
+        2. **Hold and wait** - thread holds one resource and waits
+           for another. Prevent: acquire ALL locks at once
+           (`tryLock` on all, release and retry on failure).
+        3. **No preemption** - locks can't be forcibly taken.
+           Prevent: use `tryLock(timeout)` and back off.
+        4. **Circular wait** - threads form a cycle waiting for
+           each other's locks. Prevent: impose a GLOBAL ORDER on
+           locks and always acquire in that order.
+
+        Global lock order is the most common pragmatic prevention -
+        e.g., always lock account with lower ID before higher ID
+        in a transfer.
+      deep: |
+        **Detection vs prevention**:
+
+        - **Prevention**: structural - design so deadlock can't
+          happen.
+        - **Avoidance**: dynamic - track resource allocation, deny
+          requests that would lead to deadlock (Banker's
+          algorithm). Almost never used in practice - requires
+          knowing max resource demand upfront.
+        - **Detection + recovery**: let deadlock happen, detect
+          via cycle in resource graph, recover by aborting one
+          process. Databases do this (Postgres logs "deadlock
+          detected" and aborts the cheaper transaction).
+
+        **Java-specific tools**:
+        - JVisualVM and `jstack` detect deadlocks among
+          `synchronized` blocks and ReentrantLocks - they print
+          the cycle.
+        - `tryLock(timeout)` lets you treat deadlock as a
+          time-bounded failure to acquire.
+        - Don't call user code while holding a lock - it might
+          loop back and try to acquire another lock you hold.
+
+        **Livelock**: two threads keep responding to each other
+        without making progress (like two people side-stepping in
+        a hallway). Add randomized backoff.
+
+        **Starvation**: one thread is perpetually delayed because
+        other threads keep getting the resource. Use fair locks.
+      common_mistakes: |
+        - Acquiring locks in different orders in different code
+          paths - the classic cycle source.
+        - Calling external code (callback, listener) while holding
+          a lock - the callback might acquire another lock.
+        - Mixing fine-grained and coarse-grained locks
+          inconsistently.
+      real_world_examples: |
+        - Database transactions deadlocking on row locks.
+        - Bank transfer: A->B and B->A locking accounts in
+          opposite orders.
+        - GUI thread waiting on a worker thread waiting on the
+          GUI thread.
+      tradeoffs: |
+        Global lock ordering: simple, prevents cycles, requires
+        discipline. `tryLock` with timeout: dynamic, can hide
+        bugs as "transient errors". Lock-free: bypasses the
+        problem entirely but vastly harder to design.
+      related_concepts: [livelock, starvation, lock-ordering, banker-algorithm]
+
+  - slug: false-sharing-cache-line
+    title: What is false sharing and how do you fix it?
+    difficulty: hard
+    frequency: low
+    tags: [synchronization, performance, cache, false-sharing]
+    companies: [oracle, hft, jane-street, intel]
+    answer:
+      hint: Two unrelated variables on the same cache line cause unnecessary cache invalidation.
+      brief: |
+        CPU caches operate on **cache lines** (64 bytes on most
+        modern CPUs). When core A writes to a variable, the cache
+        coherence protocol invalidates the line in every other
+        core's cache.
+
+        If unrelated variables happen to share a cache line, every
+        write by core A invalidates the line for core B - even
+        though B doesn't touch A's variable. This is **false
+        sharing**: no real data conflict, but performance tanks.
+
+        Fix: **pad** so each hot variable lives on its own cache
+        line. In Java 8+, `@Contended` (with `-XX:-RestrictContended`)
+        does this automatically. Manually: add 56 bytes of dummy
+        long fields around the hot field.
+      deep: |
+        **How to spot it**:
+
+        - Counter benchmarks that scale negatively as you add
+          threads (slowdown with more cores).
+        - Profilers showing high LLC (last-level cache) miss rates
+          near suspect data.
+        - Linux: `perf c2c` reports cache-line contention
+          directly.
+
+        **LongAdder vs AtomicLong**: under heavy concurrent
+        increments, `AtomicLong` becomes a contention hotspot
+        even though atomically correct - false sharing on the
+        single counter cache line. `LongAdder` shards into N
+        per-thread cells, each on its own padded line, so cores
+        write to DIFFERENT lines. Sum-on-read is slower but
+        increments are independent.
+
+        **Java's @Contended**:
+        ```java
+        @jdk.internal.vm.annotation.Contended
+        volatile long counter;
+        ```
+        JVM pads automatically. Java 9+ moved this to an internal
+        package - it's used by JUC classes like
+        `Striped64`/`LongAdder`.
+
+        **Cache line size assumptions**:
+        - x86-64: 64 bytes.
+        - ARM: usually 64, sometimes 128.
+        - IBM POWER: 128.
+        Use 128 bytes of padding to be safe across architectures.
+      common_mistakes: |
+        - Optimizing for false sharing in code that doesn't have
+          high enough contention to notice - wasted memory.
+        - Padding ONE field but the next field over is also hot.
+        - Forgetting that JIT can reorder fields - use `@Contended`
+          or explicit padding fields that the JIT can't elide.
+      real_world_examples: |
+        - JUC `LongAdder`, `Striped64`.
+        - Linux per-CPU counters and per-CPU variables.
+        - HFT codebases obsess over cache-line layout.
+      tradeoffs: |
+        Padding: trades memory for cache friendliness. Sharding
+        (LongAdder): trades read complexity for write throughput.
+        Lock around hot field: simplest, slowest under contention.
+      related_concepts: [cache-coherence, long-adder, contended, mesi]
+
+  - slug: thread-safe-singleton
+    title: How do you implement a thread-safe lazy singleton in Java?
+    difficulty: medium
+    frequency: medium
+    tags: [synchronization, singleton, dcl, holder-pattern]
+    companies: [amazon, microsoft, oracle]
+    answer:
+      hint: Initialization-on-demand holder, or enum singleton. Avoid raw double-checked locking.
+      brief: |
+        Three correct approaches, in order of preference:
+
+        1. **Initialization-on-Demand Holder** (most idiomatic):
+           ```java
+           public class Singleton {
+             private Singleton() {}
+             private static class Holder {
+               static final Singleton INSTANCE = new Singleton();
+             }
+             public static Singleton getInstance() { return Holder.INSTANCE; }
+           }
+           ```
+           Lazy: Holder isn't loaded until `getInstance` is first
+           called. Thread-safe: JVM class-init guarantees.
+           Zero synchronization overhead post-init.
+
+        2. **Enum singleton** (Effective Java item 3):
+           ```java
+           public enum Singleton { INSTANCE; }
+           ```
+           Serialization-safe, reflection-attack-safe. Cannot
+           extend, eager init.
+
+        3. **Double-Checked Locking with volatile**: works since
+           Java 5 (`volatile` got happens-before semantics). Avoid
+           unless you have a specific reason - the holder pattern
+           is simpler and equally fast.
+      deep: |
+        **Why pre-Java-5 DCL was broken**: the constructor's writes
+        to the singleton's fields could be reordered AFTER the
+        write that publishes the reference. A thread seeing a
+        non-null reference might see a half-constructed object.
+        `volatile` (post-Java 5) prevents this reordering.
+
+        Correct DCL:
+        ```java
+        private static volatile Singleton instance;
+        public static Singleton getInstance() {
+          Singleton local = instance;  // single volatile read
+          if (local == null) {
+            synchronized (Singleton.class) {
+              local = instance;
+              if (local == null) {
+                local = new Singleton();
+                instance = local;
+              }
+            }
+          }
+          return local;
+        }
+        ```
+        The "single volatile read into local var" pattern reduces
+        volatile reads to one on the fast path (some JITs already
+        do this).
+
+        **Why the Holder pattern beats DCL**: JVM class init is
+        defined to be thread-safe (JLS sec 12.4.2) and lazy (a
+        class isn't initialized until first active use). You get
+        both for free with no synchronization in your code.
+
+        **When you need a Singleton at all**: rarely. Most
+        "singletons" are configuration or service objects better
+        managed by a DI container (Spring), which can swap
+        implementations for tests.
+      common_mistakes: |
+        - Pre-Java-5-style DCL (no `volatile`) - broken JMM-wise.
+        - Synchronizing the entire `getInstance()` method - works
+          but pays a lock per access forever.
+        - Using a non-final static field - reflection / classloader
+          tricks can reset it.
+      related_concepts: [double-checked-locking, jmm, class-initialization, enum-singleton]
+
+  - slug: thread-pool-deadlock
+    title: How can a single ThreadPoolExecutor deadlock itself?
+    difficulty: hard
+    frequency: medium
+    tags: [synchronization, thread-pool, deadlock]
+    companies: [amazon, google, oracle]
+    answer:
+      hint: Submit a task that submits and WAITS for another task on the same pool.
+      brief: |
+        Classic case: a task running on a pool of size N submits
+        ANOTHER task to the SAME pool and waits for its result.
+        Under enough concurrency, all N threads end up waiting for
+        subtasks that can never run (no thread to execute them).
+
+        Prevention:
+        - Don't submit dependent tasks to the same pool you're
+          running on. Use a SEPARATE pool for downstream work.
+        - Use a `ForkJoinPool` with work-stealing - the calling
+          thread will pick up the subtask and run it inline if
+          all threads are busy.
+        - Compose async pipelines with `CompletableFuture` chains
+          instead of blocking gets.
+      deep: |
+        **Why `Executors.newFixedThreadPool(N).submit().get()` is
+        dangerous**: the `get()` blocks the current pool thread,
+        consuming one of N. If you do this from inside another
+        pool task, you're up to 2 of N consumed. Repeat enough
+        times and the pool is exhausted with everyone waiting on
+        each other.
+
+        **ForkJoinPool difference**: when you call `.join()` on a
+        ForkJoinTask, the calling thread isn't truly blocked - it
+        steals work from the pool's deques, including the subtask
+        it's waiting on. So you can submit recursive tasks without
+        deadlocking. This is why `CompletableFuture` uses the
+        common ForkJoinPool by default.
+
+        **CompletableFuture pattern**: instead of
+        `pool.submit(() -> compute()).get()`,
+        do
+        ```java
+        CompletableFuture.supplyAsync(this::compute, pool)
+            .thenApply(this::nextStep)
+            .thenAccept(this::done);
+        ```
+        No thread blocks waiting - the continuation runs on the
+        thread that completes the previous stage.
+
+        **Virtual threads (Java 21+)**: largely sidestep this
+        because a virtual thread blocking on `get()` doesn't pin
+        a platform thread (unless it's holding a `synchronized`
+        block on a pinned monitor). Virtual threads make
+        "submit-and-wait" patterns safe again.
+      common_mistakes: |
+        - Calling `Future.get()` on a future produced inside the
+          same pool task - tail-call deadlock.
+        - Wrapping a `CompletableFuture` chain inside another with
+          `.get()` instead of `.thenCompose()`.
+        - Using fixed pools for highly recursive workloads -
+          consider ForkJoin instead.
+      real_world_examples: |
+        - Servlet containers under load: blocking on internal
+          subtasks can starve the request pool.
+        - Spring `@Async` calling another `@Async` on the same
+          executor.
+      tradeoffs: |
+        Separate pools: predictable, but more threads and harder
+        capacity planning. ForkJoinPool: handles recursion, opaque
+        scheduling. CompletableFuture chains: non-blocking,
+        sometimes awkward to write. Virtual threads: simplest,
+        Java 21+ only.
+      related_concepts: [fork-join-pool, completable-future, virtual-threads]
+
+  - slug: mutex-vs-semaphore
+    title: What is the difference between a mutex and a semaphore?
+    difficulty: medium
+    tags: [concurrency, synchronization]
+    answer:
+      brief: |
+        A **mutex** is a binary lock with ownership — only the thread that
+        acquired it can release it. A **semaphore** is a counter — `N` units
+        of permission. A binary semaphore (N=1) looks like a mutex but
+        doesn't enforce ownership.
+
+        Use a mutex for protecting a critical section. Use a counting
+        semaphore for limiting concurrency (e.g. "max 10 concurrent DB
+        connections").
+    follow_ups:
+      - What is priority inversion?
+      - What is a reentrant lock?

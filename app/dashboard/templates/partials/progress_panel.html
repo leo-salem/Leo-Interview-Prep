@@ -1,0 +1,32 @@
+<span class="label">Status:</span>
+<div class="status-group">
+  {% set st = progress.status.value if progress else 'new' %}
+  <button class="btn {% if st == 'new' %}btn-primary{% endif %}"
+          hx-post="/q/{{ question.id }}/status/new"
+          hx-target="#progress-panel" hx-swap="innerHTML">New</button>
+  <button class="btn {% if st == 'studying' %}btn-warn{% endif %}"
+          hx-post="/q/{{ question.id }}/status/studying"
+          hx-target="#progress-panel" hx-swap="innerHTML">Studying</button>
+  <button class="btn {% if st == 'mastered' %}btn-green{% endif %}"
+          hx-post="/q/{{ question.id }}/status/mastered"
+          hx-target="#progress-panel" hx-swap="innerHTML">Mastered</button>
+</div>
+
+<span class="label" style="margin-left:14px;">Confidence:</span>
+<div class="conf-group">
+  <div class="conf-stars">
+    {% set conf = (progress.confidence if progress else 0) %}
+    {% for i in range(1, 6) %}
+    <button class="star {% if i <= conf %}active{% endif %}"
+            hx-post="/q/{{ question.id }}/confidence/{{ i }}"
+            hx-target="#progress-panel" hx-swap="innerHTML"
+            title="{{ i }}/5">{{ i }}</button>
+    {% endfor %}
+  </div>
+</div>
+
+{% if progress and progress.review_count %}
+<span class="muted small" style="margin-left:auto;">
+  Reviewed {{ progress.review_count }}x
+</span>
+{% endif %}

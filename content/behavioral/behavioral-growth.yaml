@@ -1,0 +1,1180 @@
+section: behavioral
+topic:
+  slug: behavioral-growth
+  name: Behavioral - Growth Mindset, Learning, Receiving Criticism
+  description: Behavioral prompts about feedback, being wrong, learning under pressure, mentorship, and growth. STAR scaffolds, model answers, common mistakes, and follow-up pressure questions.
+  sort_order: 55
+
+questions:
+  - slug: hard-feedback
+    title: Tell me about the hardest piece of feedback you've ever received.
+    difficulty: medium
+    frequency: high
+    tags: [growth, feedback, humility, learning]
+    companies: [amazon, meta, stripe, google]
+    source_repo: cracking-coding-interview
+    source_url: https://www.crackingthecodinginterview.com/
+    source_section: "Cracking the Coding Interview - feedback behavioral prompts"
+    body: |
+      Almost every senior+ loop asks this. The interviewer
+      wants real, specific feedback that stung, and evidence
+      you actually changed behavior because of it.
+    answer:
+      hint: STAR. Pick real feedback (not a humble-brag). Show the moment it landed, what you did about it, and the durable change.
+      brief: |
+        Situation: In a 1:1 with my tech lead about a year
+        into my first senior role, she told me 'in
+        meetings you cut people off when you think you
+        already know what they're going to say. Two
+        people on the team have stopped trying to bring
+        ideas to you'.
+
+        Task: That was harder to hear than any technical
+        feedback I'd gotten. It implicated my self-image
+        as a good listener.
+
+        Action: My first reaction was defensive - I
+        wanted to argue that I was just trying to be
+        efficient. I asked for specifics and she had
+        three. That made it concrete enough that I
+        couldn't argue. I asked her what she'd suggest;
+        she said try counting to three in my head before
+        responding in any group setting for a month.
+        Felt silly but I did it. The first week was
+        uncomfortable - I noticed how often I'd been
+        starting to speak before the other person was
+        done. By week three, two things had changed.
+        One, I was hearing endings of sentences that
+        sometimes weren't what I'd assumed they were
+        going to say. Two, one of the two people she'd
+        mentioned brought a design idea to me in a
+        1:1 that she said she'd been sitting on for a
+        month. I asked for ongoing feedback from my
+        tech lead every two weeks for the next
+        quarter.
+
+        Result: Six months later in our 360 cycle, two
+        teammates specifically called out that I'd
+        gotten better at listening. The 'count to
+        three' has stuck - I still do it in tense
+        discussions.
+
+        Learning: Asking for specifics was what
+        unlocked the change. Vague feedback like 'be
+        a better listener' wouldn't have produced
+        the same behavior shift; the three specific
+        examples made it impossible to dismiss.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "How did you feel when she told you?" ->
+          Defensive, then embarrassed, then grateful
+          - in that order over about ten minutes.
+          The defensiveness is the dangerous part;
+          if I'd stayed there I'd have rationalized
+          the feedback away. Naming the discomfort
+          internally and choosing to engage with the
+          specifics anyway is the discipline.
+
+        - "What if you'd disagreed with the feedback?"
+          -> I'd have asked for more examples and
+          checked with another trusted colleague.
+          Disagreeing without checking is the trap -
+          maybe the feedback is wrong, but maybe
+          you can't see what others see. The cost
+          of being wrong about it is much higher
+          than the cost of checking.
+
+        - "Have you received hard feedback since?" ->
+          Yes - last year someone told me my
+          written design docs were 'authoritative
+          in a way that shuts down discussion'. I
+          had similar defensive reaction, similar
+          process - asked for examples, made a
+          concrete change (asking for objections
+          explicitly in doc sections), checked back
+          on whether it landed.
+      common_mistakes: |
+        - "Someone said I work too hard" - non-feedback.
+        - Feedback you dismissed - shows you didn't
+          actually engage.
+        - No behavior change - just "I learned to
+          take feedback better".
+        - Vague stories without specific feedback
+          content.
+        - Defensiveness still showing through ("they
+          were partly right but...").
+      tradeoffs: |
+        Amazon LPs: Earn Trust, Learn and Be Curious,
+        Hire and Develop the Best (engage with growth),
+        Are Right A Lot ('seek diverse perspectives
+        and work to disconfirm your beliefs'). Meta:
+        "growth signal".
+      related_concepts: [receiving-feedback, specifics-vs-vague, behavior-change, defensive-reaction]
+    follow_ups:
+      - How did you feel when she told you?
+      - What if you'd disagreed with the feedback?
+      - Have you received hard feedback since?
+      - What's the most recent feedback you've gotten?
+
+  - slug: time-you-were-wrong-publicly
+    title: Tell me about a time you were wrong in front of others.
+    difficulty: medium
+    frequency: high
+    tags: [growth, humility, learning, accountability]
+    companies: [amazon, stripe, google, meta]
+    source_repo: pragmatic-engineer
+    source_url: https://blog.pragmaticengineer.com/
+    source_section: "The Pragmatic Engineer - being wrong gracefully"
+    body: |
+      Tests whether you can correct course publicly without
+      ego, and whether you've internalized 'strong opinions
+      held loosely'.
+    answer:
+      hint: STAR. Pick a real public mistake. Show the moment, your correction, and what changed about how you state opinions now.
+      brief: |
+        Situation: In a design review I argued strongly
+        against using a particular database for our new
+        service. I said it didn't support transactions
+        the way we'd need them. I was wrong about a
+        specific feature of the database - it had added
+        the support in a recent version that I hadn't
+        kept up with.
+
+        Task: The mistake came out in real time -
+        another engineer pulled up the docs and showed
+        the feature existed.
+
+        Action: I had a choice in the moment. I could
+        backpedal slowly, try to find a different
+        objection, or just own it. I said 'you're
+        right, I was wrong about that, I was looking
+        at an older version. That removes one of my
+        objections - let me think about the others'.
+        We continued the discussion. The team picked
+        the database. I committed and implemented well.
+
+        After the meeting I reflected on what had let
+        me state the objection so confidently when
+        my information was out of date. Two things: I
+        had based my view on a strong negative
+        experience with the older version, and I
+        hadn't checked the current state before
+        coming to a meeting where I'd take a strong
+        position. I now have a rule: if I'm going to
+        make a strong technical argument against
+        something in a group setting, I refresh my
+        information first - read the current docs,
+        check the changelog, run a small experiment
+        if needed. Past me wasn't going to convince
+        present them.
+
+        Result: We shipped on the chosen database
+        successfully. The other engineer told me in
+        passing later that she appreciated how
+        quickly I'd updated - it made her more willing
+        to bring up corrections in future meetings.
+
+        Learning: Owning the mistake publicly was
+        cheap compared to defending it. Engineers who
+        won't update in real time get fewer
+        corrections offered, which makes them more
+        wrong over time.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "How did you feel?" -> Embarrassed but not
+          devastated. The trick is recognizing that
+          everyone in the room has made the same
+          kind of mistake; the only differentiator
+          is how you handle it. Defensive engineers
+          eat the social cost of the defense; people
+          who update gracefully get more good
+          information offered to them later.
+
+        - "What if you'd been right about your
+          other objections?" -> I was, on one of
+          them. I raised it again in the next
+          round and it was addressed in the design.
+          Being wrong about one thing doesn't
+          invalidate your other views; pretending
+          you weren't wrong is what damages your
+          credibility.
+
+        - "Has this happened since?" -> Yes, more
+          than once. Each time the cost of owning
+          it has been small. I track it as a
+          calibration signal - if I'm never wrong
+          in meetings I'm either not engaging
+          enough or not noticing my own errors.
+      common_mistakes: |
+        - "I was wrong but it turned out for the
+          best" - sidesteps the question.
+        - Defensive in the retelling - "I was
+          technically not wrong".
+        - No behavior change since.
+        - Stories where you weren't actually wrong.
+        - Backpedaling slowly instead of clean
+          owning.
+      tradeoffs: |
+        Amazon LPs: Earn Trust (clean correction),
+        Are Right A Lot ('work to disconfirm your
+        beliefs'), Have Backbone (still raised
+        other objections). Stripe: "intellectual
+        honesty".
+      related_concepts: [strong-opinions-loosely-held, real-time-correction, calibration, intellectual-honesty]
+    follow_ups:
+      - How did you feel?
+      - What if you'd been right about other things?
+      - Has this happened since?
+      - What's the most recent time you were wrong in public?
+
+  - slug: learned-tech-under-pressure
+    title: Tell me about a time you had to learn a new technology under pressure.
+    difficulty: medium
+    frequency: high
+    tags: [growth, learning, pressure, adaptability]
+    companies: [amazon, meta, stripe, google]
+    source_repo: cracking-coding-interview
+    source_url: https://www.crackingthecodinginterview.com/
+    source_section: "Cracking the Coding Interview - learning fast behavioral prompts"
+    body: |
+      Tests your learning approach (docs vs prototype vs
+      ask), self-awareness about gaps, and whether you can
+      ship in unfamiliar territory.
+    answer:
+      hint: STAR. Show your learning sequence (not just 'I read the docs'), a gotcha you hit, and what you shipped.
+      brief: |
+        Situation: A teammate left mid-project and I had
+        to take over a service written in Go. I'd never
+        written Go in production - my background was
+        Java and Python.
+
+        Task: Ship the in-flight feature he'd been
+        working on within three weeks.
+
+        Action: First three days were structured
+        learning. Day one I worked through the
+        official Tour of Go in the morning, then read
+        Effective Go in the afternoon. Day two I cloned
+        the project and ran the test suite, walked
+        through the existing code with the language
+        reference open, and wrote three trivial
+        modifications just to get the dev loop. Day
+        three I tried to write a small new endpoint
+        end-to-end with tests. By end of day three I
+        had a working dev loop and a model of the
+        language idioms.
+
+        The gotcha I hit: Go's error handling pattern
+        is very different from Java's exception model
+        and I was at first writing very Java-shaped
+        Go - lots of nested defers and panic/recover
+        where the idiom is just explicit error
+        returns. A senior on my team did a 30-minute
+        code-review session with me where she
+        rewrote one of my functions in idiomatic Go
+        and explained the choices. That was the
+        single most useful thing in the three weeks -
+        worth more than another full day of docs.
+
+        I shipped the feature in week three, on time.
+        Two months of subsequent Go work confirmed
+        the patterns I'd internalized.
+
+        Result: Feature shipped on time, ramp continued
+        on Go, no quality regressions in code review
+        once I'd internalized the idioms.
+
+        Learning: My structured sequence works for me
+        - docs first, project walk, small writes,
+        then idiom review with a senior. The idiom
+        review is the part I'd previously
+        underweighted; docs teach syntax but not
+        taste.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "What if you couldn't have shipped in
+          three weeks?" -> I'd have flagged at the
+          end of week one. The first week is when
+          you have enough information to know if
+          the timeline is realistic. Pretending
+          you can ship and missing is worse than
+          surfacing early and renegotiating.
+
+        - "Did you make mistakes in the Go you
+          shipped?" -> A few. I had one
+          concurrency issue that surfaced in
+          load testing - I'd assumed Go channels
+          worked more like Java BlockingQueues
+          than they actually do. Caught in test,
+          not prod. The lesson made me more
+          paranoid about checking my mental model
+          against actual behavior for any new
+          language.
+
+        - "How do you decide when to ask for help
+          vs figure it out?" -> Rough rule: if
+          I'm stuck for more than 30 minutes on
+          a thing where I think someone else
+          would know in five, I ask. The cost of
+          their five minutes is much less than
+          another hour of my flailing. The trap
+          is the embarrassment of asking; the
+          discipline is overriding that.
+      common_mistakes: |
+        - "I just read the docs and figured it out"
+          - no real method.
+        - No gotcha or specific learning moment.
+        - "I learned X in a weekend" - usually
+          oversells.
+        - No mention of asking for help.
+        - Stories that don't show you actually
+          shipped anything.
+      tradeoffs: |
+        Amazon LPs: Learn and Be Curious, Bias for
+        Action, Deliver Results, Are Right A Lot
+        (knew when to ask). Google: "general
+        cognitive ability".
+      related_concepts: [structured-learning, idiom-review, asking-for-help, dev-loop]
+    follow_ups:
+      - What if you couldn't have shipped in three weeks?
+      - Did you make mistakes in the Go you shipped?
+      - How do you decide when to ask for help?
+      - How would you onboard onto a new language today?
+
+  - slug: sought-mentorship
+    title: Tell me about a time you actively sought out mentorship.
+    difficulty: medium
+    frequency: medium
+    tags: [growth, learning, humility, mentorship]
+    companies: [amazon, atlassian, meta]
+    source_repo: pragmatic-engineer
+    source_url: https://blog.pragmaticengineer.com/
+    source_section: "The Pragmatic Engineer - seeking mentorship and sponsorship"
+    body: |
+      Tests whether you take responsibility for your own
+      growth or wait for it to be handed to you, and whether
+      you can be specific about what you needed.
+    answer:
+      hint: STAR. Show that you identified a specific gap, sought out a specific person, made the relationship concrete, and applied what you learned.
+      brief: |
+        Situation: I was a year into a senior IC role
+        and realized I was stuck on the cross-team
+        influence dimension - my technical work was
+        strong but I wasn't shaping decisions outside
+        my immediate team.
+
+        Task: I wanted to learn how to do this and my
+        direct manager wasn't the right model - she
+        was more of a delivery-focused manager than
+        an influence-focused one.
+
+        Action: I identified a staff engineer in our
+        org who was visibly good at cross-team
+        influence. She wasn't on my team and I'd
+        never worked with her. I sent her a short
+        DM: 'I'm working on cross-team influence and
+        I notice you do this really well. Would you
+        be open to a 30-minute conversation about
+        how you approach it?' She said yes. I came
+        to that meeting prepared - three specific
+        situations I'd struggled with, written out,
+        with my best guess at what I should have
+        done. We went through them. Her feedback was
+        sharp: I was waiting for invitations to
+        influence cross-team decisions, when I
+        should have been making the invitations
+        myself. She gave me a concrete pattern -
+        find a cross-team forum (architecture
+        review, planning), prepare a contribution
+        for it BEFORE attending, and post a written
+        proposal in advance. After the first
+        conversation she offered an ongoing monthly
+        30-min if I wanted; I took it for the next
+        six months.
+
+        I applied what she'd taught me - prepared
+        contributions, wrote pre-meeting docs. By
+        the end of the six months I'd been pulled
+        into two cross-team design discussions and
+        had successfully influenced one decision.
+
+        Result: Promoted to staff IC the following
+        year. The mentorship was an explicit factor
+        - my promo doc cited two specific things
+        I'd done that came directly from her
+        coaching.
+
+        Learning: The most useful mentorship I've
+        had was sought, not assigned. Bringing
+        specific situations to discuss, not vague
+        career questions, made the time valuable
+        for both of us.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "What if she had said no?" -> I had two
+          other names on my list as backups. The
+          first ask is the easiest to take a no
+          on because you have no relationship at
+          stake. People are often more available
+          for short, specific asks than for vague
+          'will you mentor me' ones.
+
+        - "How did you make sure you weren't
+          wasting her time?" -> Specifics. Each
+          monthly conversation I came with two or
+          three concrete situations from the
+          previous month with my analysis. She
+          could respond to actual cases, not
+          general questions. She told me at one
+          point this was rare and appreciated -
+          most mentorship requests she got were
+          vague.
+
+        - "Have you mentored someone similarly
+          since?" -> Yes, two people, in the
+          same pattern - they bring specific
+          situations, I respond to those. The
+          structure scales because the prep work
+          is on the mentee, where it belongs.
+      common_mistakes: |
+        - "I was assigned a mentor" - doesn't
+          show you took initiative.
+        - Vague mentorship with no specific
+          learning outcome.
+        - Asking for 'general advice' rather than
+          coming with specifics.
+        - No application of what you learned.
+        - Stories where you don't credit the
+          mentor's contribution.
+      tradeoffs: |
+        Amazon LPs: Learn and Be Curious, Earn
+        Trust (relationship building), Ownership
+        (of your own growth). Meta: "growth"
+        signal.
+      related_concepts: [sought-mentorship, specific-asks, prepared-questions, applied-learning]
+    follow_ups:
+      - What if she had said no?
+      - How did you make sure you weren't wasting her time?
+      - Have you mentored someone similarly since?
+      - What's the most useful mentorship you've gotten lately?
+
+  - slug: changed-mind-based-on-data
+    title: Tell me about a time you changed your mind based on data.
+    difficulty: medium
+    frequency: high
+    tags: [growth, learning, judgment, humility]
+    companies: [amazon, stripe, meta, google]
+    source_repo: amazon-lp
+    source_url: https://www.amazon.jobs/content/en/our-workplace/leadership-principles
+    source_section: "Amazon Leadership Principles - Are Right A Lot, Learn and Be Curious"
+    body: |
+      Tests intellectual honesty and whether you actually
+      update beliefs when evidence comes in, or just defend
+      the original.
+    answer:
+      hint: STAR. Pick a real reversal where you'd been confident, the data that landed, and what you did with the new view.
+      brief: |
+        Situation: I'd been arguing for months that we
+        should rewrite our event-processing pipeline in
+        Rust for performance. The current Java pipeline
+        was hitting GC pauses that I attributed to
+        language overhead.
+
+        Task: My tech lead asked me to actually measure
+        before he'd approve the rewrite.
+
+        Action: I built a benchmark harness that
+        replayed two days of production traffic
+        against both the current pipeline and a
+        prototype I'd written in Rust. The Rust
+        prototype was indeed about 2x faster on raw
+        throughput. But the benchmark also showed
+        something I hadn't expected: about 80% of
+        our GC pauses were from a specific cache we
+        were keeping warm that didn't actually need
+        to be in memory all the time. I disabled
+        that cache in the Java pipeline. Pauses
+        dropped to acceptable levels and throughput
+        improved enough that we were within 30% of
+        the Rust prototype.
+
+        I had a choice. I could have selectively
+        presented the throughput numbers and pushed
+        for the rewrite, or I could update my view.
+        I wrote a memo that explicitly said 'the
+        problem I was solving was the cache, not
+        the language. Rewriting in Rust would still
+        give us ~30% more throughput but with a
+        six-month build cost and a team-skill cost.
+        Recommend we don't rewrite.' I sent it to
+        my tech lead and to the team.
+
+        Result: We didn't rewrite. The cache fix
+        shipped in a week. Throughput improved
+        enough that the original pain went away. A
+        year later we still hadn't needed the Rust
+        rewrite.
+
+        Learning: My original argument had been
+        partially driven by a wish to learn Rust on
+        company time. Recognizing that motive
+        honestly was hard but useful - my future
+        proposals are more credible because of the
+        track record of being willing to kill my
+        own ideas.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "Wasn't it embarrassing to reverse
+          publicly?" -> A little. The discomfort was
+          much smaller than the cost of stubbornly
+          pushing through. Engineers who can't
+          update on data lose credibility over
+          time; engineers who do update build a
+          reputation for honest analysis. The
+          short-term embarrassment buys long-term
+          trust.
+
+        - "What if the benchmark had supported you
+          fully?" -> I'd still have wanted to
+          understand why before pushing the rewrite.
+          Numbers supporting your hypothesis are
+          actually more dangerous than numbers
+          against - you stop investigating. I now
+          look for the surprising signal in any
+          benchmark even when the headline result
+          matches my expectation.
+
+        - "Have you done this since?" -> Yes,
+          smaller stakes. I reversed a position
+          on a caching strategy last quarter
+          after running a small experiment. The
+          pattern of 'measure before committing'
+          has become reflex.
+      common_mistakes: |
+        - Story where you "changed your mind" but
+          the new view conveniently matched what
+          you'd wanted all along.
+        - No data - just "I realized".
+        - Defensive in the retelling.
+        - No public acknowledgment of the
+          reversal.
+        - Stories where data was overwhelming and
+          changing your mind required no courage.
+      tradeoffs: |
+        Amazon LPs: Are Right A Lot ('work to
+        disconfirm your beliefs'), Earn Trust
+        (public reversal), Learn and Be Curious,
+        Frugality (avoided the rewrite). Stripe:
+        "intellectual honesty".
+      related_concepts: [updating-beliefs, benchmark-driven-decisions, killing-your-own-ideas, motivated-reasoning]
+    follow_ups:
+      - Wasn't it embarrassing to reverse publicly?
+      - What if the benchmark had supported you?
+      - Have you done this since?
+      - How do you avoid motivated reasoning?
+
+  - slug: biggest-skill-gap-closed
+    title: Tell me about the biggest skill gap you've closed in the last year.
+    difficulty: medium
+    frequency: medium
+    tags: [growth, learning, self-awareness]
+    companies: [amazon, stripe, meta, google]
+    source_repo: pragmatic-engineer
+    source_url: https://blog.pragmaticengineer.com/
+    source_section: "The Pragmatic Engineer - skill development for engineers"
+    body: |
+      Tests self-awareness about your gaps and whether you
+      take structured action to close them.
+    answer:
+      hint: STAR. Name a specific gap, the structured plan, the practice, and how you measured closure.
+      brief: |
+        Situation: A year ago in performance review
+        feedback I was told my written design docs
+        were 'thorough but hard to act on - the
+        reader has to assemble the decision from
+        scattered detail'.
+
+        Task: I wanted to fix this concretely, not
+        just promise to do better.
+
+        Action: I made a structured plan. One, I
+        studied written technical communication
+        explicitly - read Tyler Cowen on writing
+        for thinking, read Amazon's six-pager
+        culture descriptions, read a dozen public
+        post-mortems from danluu's collection to
+        see good and bad patterns. Two, I changed
+        my structure - every doc now starts with
+        a one-paragraph 'what we'll decide and
+        why' summary, followed by the proposed
+        decision in bold, then context. Three, I
+        practiced - I wrote about one doc per week
+        in the new structure and asked specific
+        people for feedback on the writing, not
+        the technical content. Four, I tracked
+        - I asked my tech lead at six months
+        whether the docs were better.
+
+        Her feedback at six months: 'noticeably
+        better, you've shifted from descriptive
+        to decision-oriented. The thing to keep
+        working on is shortening - your good
+        docs are still a bit long'. I took that
+        and worked on cuts - I now write a
+        first draft then aggressively cut
+        secondary detail before sharing.
+
+        Result: At end of year my docs are
+        consistently in the 'good' bucket per
+        team feedback, two of them got cited as
+        examples in our team handbook, and I'm
+        regularly asked to review other people's
+        design docs - which means the team
+        considers me a credible source on the
+        skill I'd been weak at.
+
+        Learning: The plan-practice-feedback
+        loop worked better than diffuse 'try
+        harder' would have. Specifically asking
+        for feedback on writing rather than
+        technical content forced people to give
+        me the kind of input I needed.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "What if the feedback at six months had
+          been 'no change'?" -> I'd have asked
+          what specifically was missing and
+          adjusted. The structured practice
+          isn't the goal; the change is the goal.
+          If the structure isn't producing
+          change, the structure is wrong.
+
+        - "How did you choose to fix this
+          specifically vs other gaps?" -> It had
+          the highest leverage - design docs are
+          how I influence decisions, and a weak
+          design doc costs me influence on every
+          one. Other gaps were narrower in
+          impact.
+
+        - "What's the next gap you're closing?"
+          -> Public speaking. I tend to over-
+          prepare and read from notes; I want to
+          be more conversational. Same plan
+          shape: study, structure, practice,
+          feedback. I'm three months in.
+      common_mistakes: |
+        - "I learned a new framework" - usually
+          not a real skill gap, just a tool.
+        - Vague learning without measurable
+          outcome.
+        - No feedback loop - you decided you'd
+          gotten better without checking.
+        - Stories where the gap isn't really
+          one (hum-blebrag).
+        - No follow-up gap - shows no ongoing
+          self-development.
+      tradeoffs: |
+        Amazon LPs: Learn and Be Curious, Earn
+        Trust (asked for feedback), Insist on
+        Highest Standards. Meta: "growth"
+        signal.
+      related_concepts: [structured-practice, feedback-loops, skill-development, self-assessment]
+    follow_ups:
+      - What if feedback had been 'no change'?
+      - Why did you pick this gap?
+      - What's the next gap you're closing?
+      - How do you assess your own gaps?
+
+  - slug: outgrew-a-role
+    title: Tell me about a time you outgrew a role and what you did about it.
+    difficulty: medium
+    frequency: medium
+    tags: [growth, learning, judgment, self-awareness]
+    companies: [stripe, meta, amazon]
+    source_repo: pragmatic-engineer
+    source_url: https://blog.pragmaticengineer.com/
+    source_section: "The Pragmatic Engineer - growing past your role"
+    body: |
+      Tests self-awareness about career trajectory, judgment
+      about timing, and whether you handle the transition
+      gracefully (not bitterly).
+    answer:
+      hint: STAR. Show how you noticed, what you tried internally first, and how you handled the eventual transition with grace.
+      brief: |
+        Situation: I'd been at the same mid-sized
+        company for three years. The first two had
+        steep growth - took on increasing scope,
+        learned a lot. The third year I noticed
+        myself coasting - I could do most of my work
+        on autopilot.
+
+        Task: I wanted to decide honestly whether to
+        push for new scope internally or look
+        externally.
+
+        Action: First I tried internal. I had a
+        direct conversation with my manager: 'I'm
+        feeling under-challenged, here are three
+        kinds of work that would stretch me'. We
+        identified two opportunities - leading a
+        cross-team initiative and taking over a
+        struggling adjacent project. I tried both
+        over six months. The cross-team initiative
+        was genuinely stretching and I enjoyed it.
+        The adjacent project was just more of the
+        same kind of work I already did, scaled up.
+
+        After six months I had a more honest read:
+        the company's biggest open problems were in
+        the same shape as what I was already doing,
+        and the next promotion level required a kind
+        of scope (multi-team architectural ownership)
+        that didn't exist on our roadmap for the
+        next year. I started looking externally
+        while continuing to deliver on my current
+        work. I told my manager I was looking
+        before I had an offer in hand, not after -
+        I didn't want to ambush her with a
+        resignation. She appreciated the heads up
+        and we agreed on a transition plan if I
+        accepted something. I got an offer for a
+        staff role at another company, took it,
+        gave six weeks notice, and helped onboard
+        my replacement.
+
+        Result: New role has been a real stretch
+        for the past 18 months. The transition
+        from the old company was clean; my old
+        manager has been a positive reference
+        and I still trade DMs with two former
+        teammates.
+
+        Learning: Telling my manager I was looking
+        before I had an offer was unusual and
+        risky, but the relationship I had with
+        her made it the right call. It avoided
+        the dynamic where she'd find out via
+        Slack rumors or via the offer itself.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "Wasn't it risky to tell your manager
+          you were looking?" -> Yes, in some
+          companies. With this manager and at
+          this company the cultural norm
+          supported it - we'd had several people
+          openly look and either stay or leave
+          gracefully. In a less psychologically
+          safe environment I'd have made a
+          different call. Reading the culture
+          honestly matters.
+
+        - "What if the cross-team initiative had
+          turned out to be enough?" -> I'd have
+          stayed. The internal attempt had to
+          be honest, not theatrical. I gave it
+          six months specifically because three
+          months wouldn't have been a fair test.
+
+        - "How did you handle the offer
+          conversation?" -> I told my manager
+          the day I accepted, before announcing
+          to anyone else, and offered to extend
+          notice if needed for transition. She
+          actually took the extension - we went
+          six weeks instead of the standard
+          two. The relationship was the asset,
+          not the role.
+      common_mistakes: |
+        - Bitter framing - "the company didn't
+          appreciate me".
+        - No internal attempt before leaving.
+        - Ambushing the manager with a
+          resignation.
+        - Stories where you 'outgrew' a role you
+          held for six months - usually means
+          you didn't engage deeply enough.
+        - Burning bridges on the way out.
+      tradeoffs: |
+        Amazon LPs: Ownership (of your own
+        career), Earn Trust (honesty with
+        manager), Learn and Be Curious. Stripe:
+        "growth and career ownership".
+      related_concepts: [career-trajectory, internal-stretch-first, graceful-transition, honest-conversation-with-manager]
+    follow_ups:
+      - Wasn't it risky to tell your manager you were looking?
+      - What if the internal attempt had been enough?
+      - How did you handle the offer conversation?
+      - Have you outgrown a role since?
+
+  - slug: tell-past-self
+    title: What would you tell your past self about a skill you wish you'd developed earlier?
+    difficulty: medium
+    frequency: medium
+    tags: [growth, learning, self-awareness, humility]
+    companies: [stripe, meta, amazon]
+    source_repo: pragmatic-engineer
+    source_url: https://blog.pragmaticengineer.com/
+    source_section: "The Pragmatic Engineer - skills engineers wish they'd learned earlier"
+    body: |
+      Open-ended growth question. Tests reflection capability
+      and ability to articulate a specific durable lesson.
+    answer:
+      hint: Pick ONE specific skill. Name the cost of NOT having it. Be concrete about what you'd have done differently.
+      brief: |
+        I'd tell my past self to invest in written
+        communication earlier and more deliberately.
+
+        For my first three years as an engineer I
+        treated writing as something you do when you
+        have to - design docs because the team
+        required them, retros because the process
+        required them. I optimized my time toward
+        coding because that felt like the 'real
+        work'. The cost showed up gradually. My
+        proposals lost to better-written ones from
+        peers who weren't more technically right -
+        just clearer. I had ideas I couldn't get
+        adopted because I couldn't make them
+        legible to people who weren't in the
+        conversation. In one specific case I lost
+        a project to a peer whose proposal was
+        weaker on the merits but who had a tight
+        one-pager while I had a sprawling
+        document.
+
+        What I would do differently: treat
+        written communication as a deliberate
+        practice from year one. Write something
+        weekly - design doc, postmortem, internal
+        blog post, project update - and ask for
+        feedback specifically on the writing.
+        Read good technical writing on purpose -
+        Amazon six-pagers, post-mortems collected
+        publicly, well-written RFCs. Notice
+        structure patterns: decision-up-front
+        ordering, summary-then-detail, naming the
+        decision being asked for. None of this is
+        natural to most engineers; all of it
+        compounds.
+
+        The cost of not having this skill is
+        invisible - you don't see the proposals
+        you didn't get adopted because they
+        weren't legible. Once I started actively
+        developing it (around year four), my
+        influence radius doubled within 18 months
+        without my technical skills changing
+        much at all.
+
+        Concrete change: I now coach the juniors
+        on my team to start a writing habit
+        immediately. Several have told me later
+        it was the most useful career advice
+        they got early.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "Why didn't you see this at the time?"
+          -> Because the immediate feedback loop
+          on coding is fast and the feedback loop
+          on writing is slow. You see your code
+          merge in days; you see the effect of
+          your writing skill on your career over
+          quarters or years. Optimizing for fast
+          feedback is a common engineer trap.
+
+        - "What other skill would be in second
+          place?" -> Estimation. Same kind of
+          slow-feedback problem - you only learn
+          if your estimates are calibrated by
+          looking back over months. I treated
+          each estimate as a one-off rather than
+          a calibration data point.
+
+        - "How do you help other engineers see
+          this?" -> By naming the invisible cost
+          specifically. 'Your proposal lost to
+          a clearer one' is more motivating than
+          'you should write better'. When I
+          coach juniors I look for a specific
+          recent case where their writing cost
+          them, and we work on that doc
+          together.
+      common_mistakes: |
+        - Vague 'I'd tell myself to learn faster'.
+        - Generic skills (leadership, communication)
+          without specifics.
+        - No story of how the gap cost you.
+        - "I wouldn't change anything" - either
+          dishonest or unreflective.
+        - Listing multiple skills - dilutes the
+          point.
+      tradeoffs: |
+        Amazon LPs: Learn and Be Curious, Earn
+        Trust (legible writing), Hire and Develop
+        the Best (passing it forward). Stripe:
+        "rigor in writing".
+      related_concepts: [written-communication, feedback-loop-speed, invisible-costs, deliberate-practice]
+    follow_ups:
+      - Why didn't you see this at the time?
+      - What other skill would be in second place?
+      - How do you help other engineers see this?
+      - Has this insight changed how you coach juniors?
+
+  - slug: learning-detour
+    title: Tell me about a time you intentionally took a learning detour from your main work.
+    difficulty: medium
+    frequency: medium
+    tags: [growth, learning, judgment, prioritization]
+    companies: [stripe, meta, datadog, amazon]
+    source_repo: pragmatic-engineer
+    source_url: https://blog.pragmaticengineer.com/
+    source_section: "The Pragmatic Engineer - investing in foundational skills"
+    body: |
+      Tests whether you can recognize when slowing down to
+      learn pays off vs when it's procrastination.
+    answer:
+      hint: STAR. Show the detour was deliberate and time-boxed, the cost of taking it, and the payoff afterward.
+      brief: |
+        Situation: I was leading a project to add
+        observability to our service tier. I'd been
+        using OpenTelemetry library APIs but didn't
+        really understand the underlying tracing
+        model - I was copy-pasting patterns from
+        examples.
+
+        Task: My deadline allowed about a week of
+        slack. I could either burn it on safety
+        margin or spend it actually learning the
+        underlying model.
+
+        Action: I made a deliberate call to spend
+        three days learning. Not 'I'll read about
+        it when I have time' - blocked the calendar,
+        told my manager what I was doing, gave the
+        project a status of 'on track but I'm
+        spending three days on foundational
+        learning that should make the rest of the
+        project better'. I read the OpenTelemetry
+        spec, worked through how spans and contexts
+        propagate, built a tiny example to test
+        my mental model against actual behavior.
+
+        On day four I went back to the project work
+        and the difference was immediate. Decisions
+        I'd been making by analogy I now made by
+        principle. I caught two bugs in the
+        existing code that would have shipped
+        otherwise - both relating to context
+        propagation across async boundaries which I
+        hadn't understood until the deep dive.
+
+        Result: Project shipped on time with better
+        quality than my pre-detour trajectory
+        suggested. I've now been the go-to person
+        on the team for observability questions
+        for the year since - the three days of
+        foundational learning compounds every time
+        the topic comes up.
+
+        Learning: The trick to learning detours is
+        making them deliberate and visible -
+        blocking calendar, telling people, naming
+        the payoff. Diffuse 'I'll learn as I go'
+        doesn't compound. The discipline of
+        stopping production for foundational
+        learning feels expensive in the moment
+        and pays off over months.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "What if your manager had pushed back?"
+          -> I'd have made the case in writing -
+          'here's the time, here's the expected
+          payoff in the rest of the project plus
+          on future work'. Most managers
+          appreciate engineers who invest in
+          foundations when the case is concrete.
+          If she'd still said no I'd have
+          adjusted; her judgment about project
+          urgency would have been the real
+          signal.
+
+        - "How do you distinguish detour from
+          procrastination?" -> Time-boxing and a
+          concrete output. A detour has a
+          duration and a 'here's what I learned'
+          deliverable. Procrastination is open-
+          ended exploration with no commitment
+          to come back. The discipline is the
+          time-box.
+
+        - "Have you taken a detour since?" ->
+          Two. One for distributed consensus
+          algorithms when I was working on a
+          state-management system; one for
+          modern C++ memory model when I was
+          touching a concurrent data structure.
+          Both deliberate, both timed, both
+          paid off.
+      common_mistakes: |
+        - "I just kept learning as I went" - no
+          detour, just diffuse.
+        - No time box - turns into procrastination.
+        - No visible decision to manager.
+        - Detour that didn't pay off (or was
+          actually procrastination).
+        - Stories where you skipped the project
+          to learn something unrelated.
+      tradeoffs: |
+        Amazon LPs: Learn and Be Curious, Dive
+        Deep, Are Right A Lot, Insist on Highest
+        Standards. Stripe: "rigor in foundations".
+      related_concepts: [deliberate-learning, time-boxed-detour, foundational-investment, compound-payoff]
+    follow_ups:
+      - What if your manager had pushed back?
+      - How do you distinguish detour from procrastination?
+      - Have you taken a detour since?
+      - When SHOULDN'T you take a learning detour?
+
+  - slug: hardest-thing-learned-this-year
+    title: What's the hardest thing you've learned this year?
+    difficulty: medium
+    frequency: medium
+    tags: [growth, learning, self-awareness, humility]
+    companies: [amazon, stripe, meta, google]
+    source_repo: pragmatic-engineer
+    source_url: https://blog.pragmaticengineer.com/
+    source_section: "The Pragmatic Engineer - recent learnings and growth"
+    body: |
+      Open-ended. The interviewer wants to see what you
+      actually engage with day-to-day and whether you can
+      articulate a specific recent learning.
+    answer:
+      hint: Pick a specific recent thing. The 'hardness' can be technical, interpersonal, or about yourself. Show how you actually closed it.
+      brief: |
+        The hardest thing I've learned this year is
+        how to give critical feedback to a peer in
+        a way that lands.
+
+        Context: I joined a new team about a year
+        ago and quickly noticed a peer was making
+        a pattern of decisions in design reviews
+        that I thought were short-term-optimizing
+        in ways the team would regret. I had three
+        choices: stay quiet, raise it as a public
+        objection each time, or find a way to
+        talk to him about the pattern. The first
+        two were both familiar to me; the third
+        was new.
+
+        I'd had hard feedback before, both giving
+        and receiving, but always in
+        manager-IC or senior-junior dynamics
+        where there was a clear permission
+        structure. Peer-to-peer feedback when
+        you're new to the team and haven't built
+        trust yet is genuinely hard. The
+        temptation to just objection-by-objection
+        was strong; the cost would have been
+        damaging the relationship without
+        addressing the pattern.
+
+        What I did: spent two months building a
+        working relationship first - pairing on
+        a project, having casual coffees, being
+        helpful on his work. Then I asked for a
+        specific 1:1: 'I want to share an
+        observation about a pattern I've noticed
+        in our design conversations - is that
+        okay?' He said yes. I gave a specific
+        example, then a second one, then named
+        the pattern - 'these feel like decisions
+        that solve the immediate problem at the
+        cost of optionality later'. I did not
+        argue I was right; I asked for his read.
+        His read was different from mine in
+        useful ways - some of what I'd
+        interpreted as short-term thinking was
+        actually his reading of the team's
+        roadmap that I hadn't seen. But on two
+        of the cases he agreed with my read.
+
+        We agreed to flag pattern-level concerns
+        in 1:1 going forward, not in public
+        design review. Six months in our design
+        conversations have noticeably more
+        long-term thinking, and our relationship
+        is solid.
+
+        The 'hard' part wasn't the conversation -
+        it was the discipline of building the
+        relationship first. My instinct had been
+        to address the issue earlier; the result
+        of waiting was a much more useful
+        conversation.
+
+        Learning: For peer feedback specifically,
+        relationship comes before content. The
+        content doesn't land until the
+        relationship can hold it.
+      deep: |
+        Pressure follow-ups + model paragraphs:
+
+        - "What if he had reacted badly?" -> I
+          had a fallback - retreat, give it
+          another quarter, try again or escalate
+          to our shared manager. I came in
+          prepared for the conversation not to
+          go well. Most peer feedback
+          conversations go better than feared
+          but the preparation matters.
+
+        - "Why didn't you just escalate to your
+          manager earlier?" -> Two reasons. One,
+          escalation would have made me look
+          like the new person snitching on a
+          peer. Two, the manager would have
+          been less informed than I was and her
+          intervention would have been blunter.
+          Direct peer feedback when possible is
+          better for the team than escalated
+          feedback.
+
+        - "Has this changed how you onboard onto
+          new teams?" -> Yes. I now budget the
+          first three months as relationship-
+          building primarily, with the
+          assumption that any feedback or
+          structural change I want to drive has
+          to wait until I've built trust. Early-
+          tenure capital is real.
+      common_mistakes: |
+        - Vague 'I learned a lot about X'
+          without specifics.
+        - Story that's actually about a technical
+          challenge labeled as 'hard learning'.
+        - No process behind the learning - just
+          'I figured it out'.
+        - No durable change in behavior.
+        - "Nothing has been particularly hard"
+          - either dishonest or unambitious.
+      tradeoffs: |
+        Amazon LPs: Earn Trust, Learn and Be
+        Curious, Have Backbone, Hire and
+        Develop the Best (giving feedback well).
+        Meta: "growth" signal.
+      related_concepts: [peer-feedback, relationship-first, early-tenure-capital, pattern-vs-incident]
+    follow_ups:
+      - What if he had reacted badly?
+      - Why didn't you escalate to your manager?
+      - Has this changed how you onboard?
+      - What's the next hard thing you're working on?

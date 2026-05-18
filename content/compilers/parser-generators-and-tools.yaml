@@ -1,0 +1,350 @@
+section: compilers
+topic:
+  slug: parser-generators-and-tools
+  name: Parser Generators and Tooling
+  description: yacc / bison vs ANTLR, parser combinators, Tree-sitter incremental GLR, hand-written vs generated parsers.
+  sort_order: 100
+
+resources:
+  - title: "Wikipedia: Compiler-compiler"
+    url: https://en.wikipedia.org/wiki/Compiler-compiler
+    description: Parser generators and broader compiler-construction tools - history, examples, metacompilers.
+  - title: "Wikipedia: Yacc"
+    url: https://en.wikipedia.org/wiki/Yacc
+    description: Classic Unix LALR(1) parser generator and its legacy.
+  - title: "Wikipedia: GNU Bison"
+    url: https://en.wikipedia.org/wiki/GNU_Bison
+    description: Modern yacc-compatible generator with LALR, IELR, and GLR backends.
+  - title: "Wikipedia: ANTLR"
+    url: https://en.wikipedia.org/wiki/ANTLR
+    description: LL(*) / ALL(*) top-down parser generator with broad target language support.
+  - title: "Wikipedia: Parser combinator"
+    url: https://en.wikipedia.org/wiki/Parser_combinator
+    description: Higher-order functions for building parsers - executable specifications, left-recursion issues.
+  - title: "Wikipedia: Tree-sitter (parser generator)"
+    url: https://en.wikipedia.org/wiki/Tree-sitter_(parser_generator)
+    description: Incremental GLR parsing library used by editors for live syntax highlighting and code analysis.
+
+questions:
+  - slug: what-is-a-parser-generator
+    title: What is a parser generator (a.k.a. compiler-compiler) and how does it fit into a compiler project?
+    difficulty: easy
+    frequency: high
+    tags: [parser-generator, compiler-compiler, bnf, yacc]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Compiler-compiler
+    source_section: "Definition / How They Work"
+    body: |
+      You are starting a new language project and weighing whether to
+      use a parser generator like ANTLR or write the parser by hand.
+      Explain what a parser generator is, what it produces, and where
+      its responsibility ends.
+    answer:
+      hint: It eats a formal grammar and emits parser source code; semantics and codegen are your problem.
+      brief: |
+        A compiler-compiler is "a programming tool that automatically
+        creates parsers, interpreters, or compilers from formal
+        language descriptions." The most common variant is the parser
+        generator, which handles only syntactic analysis: it accepts a
+        grammar in BNF or EBNF, optionally with embedded actions, and
+        outputs source code for a parser in some host language.
+
+        The output recognizes the language and typically builds a
+        parse tree or AST (or calls user-supplied actions). What the
+        generator does not do, the article says explicitly, is "handle
+        semantics or machine code generation" - type checking, name
+        resolution, IR generation, and the rest of the compiler are on
+        you. Picking a generator buys you a correct, debugged parser
+        for any grammar that fits its supported class.
+      related_concepts: [bnf, ebnf, ast, lex]
+    follow_ups:
+      - What does lex / flex generate, and how does it relate to yacc / bison?
+      - Why doesn't a parser generator handle semantic analysis?
+
+  - slug: yacc-bison-vs-antlr
+    title: How do yacc / bison and ANTLR differ in their parsing approach?
+    difficulty: medium
+    frequency: high
+    tags: [yacc, bison, antlr, lr, ll]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Yacc
+    source_section: "Yacc / GNU Bison / ANTLR"
+    body: |
+      You see two parsers in two different open-source compilers - one
+      uses bison, one uses ANTLR. Explain the fundamental algorithmic
+      difference and how that affects grammar design and error
+      reporting.
+    answer:
+      hint: yacc / bison are bottom-up (LR / LALR); ANTLR is top-down (LL / ALL(*)).
+      brief: |
+        Yacc generates LALR(1) parsers - bottom-up shift-reduce parsers
+        that recognize input by reducing handles to nonterminals. GNU
+        Bison is the yacc-compatible replacement and adds canonical
+        LR, IELR(1), and GLR backends. LR-family parsers accept a
+        wider class of grammars (including most left-recursive ones)
+        and have well-understood shift / reduce and reduce / reduce
+        conflicts.
+
+        ANTLR is a top-down LL(*) / ALL(*) parser generator -
+        recursive-descent with arbitrary lookahead. Top-down parsers
+        naturally produce parse trees that mirror the grammar, give
+        better error messages (the call stack tells you what was
+        being parsed), and are easier to debug because the generated
+        code is recognizable as a hand-coded recursive descent. The
+        cost is grammar restrictions: classical LL cannot handle
+        left recursion (ANTLR 4 lifts this with grammar rewriting).
+      tradeoffs: |
+        LR / bison: broader grammar class, harder to debug, denser
+        conflicts. LL / ANTLR: easier debugging and error reporting,
+        more grammar rewriting required.
+      related_concepts: [lalr, ll, ast, error-recovery]
+    follow_ups:
+      - Why are shift / reduce conflicts harder to debug than LL ambiguities?
+      - How did ANTLR 4 handle left recursion that ANTLR 3 could not?
+
+  - slug: parser-combinators
+    title: What are parser combinators and how do they compare to generated parsers?
+    difficulty: medium
+    frequency: medium
+    tags: [parser-combinators, functional, recursive-descent]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Parser_combinator
+    source_section: "Definition / Practical Challenges"
+    body: |
+      A Haskell teammate suggests using a parser combinator library
+      (parsec) for a new DSL instead of running ANTLR. Explain what
+      parser combinators are and the tradeoffs against a generated
+      parser.
+    answer:
+      hint: Build parsers by composing higher-order functions; no separate code-generation step but you inherit the host language's limits.
+      brief: |
+        A parser combinator is "a higher-order function that accepts
+        several parsers as input and returns a new parser as its
+        output." You compose small primitive parsers (matching a
+        token, succeeding, failing) with combinators like sequence and
+        alternative to build up parsers for full languages. The result
+        is recursive descent expressed as host-language functions
+        rather than as generated code.
+
+        Against generated parsers, combinators win on integration:
+        they are normal library code, fully type-checked by the host
+        language, with no separate build step. The article emphasizes
+        they are "executable specifications" - the parser reads like
+        the grammar. They lose on a few axes: naive implementations
+        have exponential worst case (memoization fixes this), they
+        struggle with left recursion (the article notes Frost-Hafiz-
+        Callaghan solved this in 2008), and they cannot detect
+        ambiguity statically the way an LL / LR generator can.
+      tradeoffs: |
+        Combinators: composable, integrated, great for DSLs and small
+        languages. Generated parsers: faster for big grammars, static
+        ambiguity reports, separate from host language.
+      related_concepts: [recursive-descent, packrat, peg, left-recursion]
+    follow_ups:
+      - How does packrat parsing avoid the exponential blowup?
+      - Why is left recursion difficult for parser combinators?
+
+  - slug: tree-sitter-incremental
+    title: What problem does Tree-sitter solve that traditional parser generators do not?
+    difficulty: medium
+    frequency: medium
+    tags: [tree-sitter, incremental-parsing, glr, editors]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Tree-sitter_(parser_generator)
+    source_section: "Key Features"
+    body: |
+      Modern code editors like Neovim, Helix, and Zed use Tree-sitter
+      for syntax highlighting. Explain what makes it different from
+      yacc / bison or ANTLR and why editors care.
+    answer:
+      hint: Incremental GLR parsing - reparse only the changed region while keeping the rest of the tree intact.
+      brief: |
+        Tree-sitter is a "free and open-source parser generator and
+        incremental parsing library" written in Rust and C. Two
+        features distinguish it. First, it uses a Generalized LR (GLR)
+        parser, which handles ambiguous and locally non-deterministic
+        grammars that strict LALR cannot - useful for real-world
+        languages with edge cases. Second, and more importantly, it
+        does incremental parsing: when the user edits a small region
+        of source, Tree-sitter reparses only the affected subtrees
+        and reuses the rest, producing a fresh concrete syntax tree
+        on every keystroke without re-parsing the whole file.
+
+        Editors care because they want a live syntax tree for
+        highlighting, indentation, structural navigation, and folding
+        - all updated in real time. Tree-sitter also has built-in
+        error recovery and an S-expression query system, so editors
+        can write declarative queries against the tree (which token
+        is a function definition, which is a string literal). GitHub
+        uses it for in-browser code navigation in repositories.
+      tradeoffs: |
+        Tree-sitter prioritizes incremental updates and robust error
+        recovery over the strictness of a traditional compiler
+        parser. For a one-shot batch compiler the incremental
+        machinery is wasted; for an editor it is essential.
+      related_concepts: [glr, incremental-parsing, syntax-highlighting, cst]
+    follow_ups:
+      - Why is error recovery especially important for editor parsers?
+      - How does Tree-sitter differ from LSP-based syntax services?
+
+  - slug: hand-written-vs-generated-parser
+    title: When should you write a parser by hand instead of using a generator?
+    difficulty: medium
+    frequency: high
+    tags: [hand-written-parser, recursive-descent, error-messages]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Compiler-compiler
+    source_section: "Definition"
+    body: |
+      Major production compilers - GCC, Clang, Roslyn, the Go compiler,
+      the Rust compiler - all use hand-written recursive-descent
+      parsers, not parser generators. Explain why a serious project
+      would skip the generator.
+    answer:
+      hint: Error messages, recovery, debuggability, and full control over the AST shape.
+      brief: |
+        Parser generators do exactly one thing well - recognize a
+        grammar. Real compilers care about much more. Error messages
+        are first-class: production compilers want "expected ; after
+        expression, found }" with a precise location, a snippet, and
+        a fix suggestion. Generators give you "syntax error" by
+        default and need extensive hand-coding to produce anything
+        better. Error recovery (resyncing after a missing brace so the
+        rest of the file can still be parsed) is similarly nuanced.
+
+        A hand-written recursive-descent parser is just code. You can
+        step through it, set breakpoints, and reason about the AST
+        shape directly. You control performance (no generated
+        dispatch tables), and you can shape the AST to match the rest
+        of the compiler exactly. The cost is that you commit to
+        writing and maintaining the parser yourself, including any
+        ambiguity disambiguation the language requires.
+      tradeoffs: |
+        Generator: fast to bootstrap, great for small / experimental
+        languages and DSLs. Hand-written: more upfront work, but
+        better error messages, easier debugging, more control - the
+        right choice once a language is established.
+      related_concepts: [recursive-descent, error-recovery, ast, pratt-parsing]
+    follow_ups:
+      - What is Pratt parsing and where does it fit relative to LL and LR?
+      - How does Clang structure its hand-written parser?
+
+  - slug: parser-generator-debuggability
+    title: Why are parser generators sometimes called a "black box" for debugging?
+    difficulty: medium
+    frequency: medium
+    tags: [parser-generator, debuggability, lalr, shift-reduce]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/GNU_Bison
+    source_section: "Notable Features Beyond Yacc"
+    body: |
+      Your grammar suddenly has a shift / reduce conflict and bison
+      tells you it picked "shift by default." Explain why generated
+      parsers are notoriously hard to debug and what tooling bison
+      offers to help.
+    answer:
+      hint: The generated code is a state-machine table, not human-readable; conflicts arise from grammar interactions far from the rule you changed.
+      brief: |
+        A bison-generated LALR parser is a big state table and a
+        driver loop. When something goes wrong the generated code
+        does not map cleanly to your grammar rules, so a debugger
+        only shows you state transitions whose meaning lives in the
+        grammar. Conflicts (shift / reduce, reduce / reduce) are
+        worse: they emerge from how rules combine, often far from
+        the rule you just edited. The defaults bison picks ("shift
+        by default") usually do the right thing but silently mask
+        real ambiguities.
+
+        Modern bison addresses this in the ways the Wikipedia
+        article lists: automatic counterexample generation for
+        conflicts (it shows you two parses that explain the
+        ambiguity), location tracking, more informative error
+        messages, and graphical / XML reports. These help but do not
+        eliminate the basic problem - the parser is generated, the
+        grammar is the source, and the gap between them is where
+        bugs hide.
+      common_mistakes: |
+        - Suppressing %expect conflicts without understanding them.
+        - Editing the generated .c file instead of the .y source.
+      related_concepts: [shift-reduce, lalr, ambiguity, error-recovery]
+    follow_ups:
+      - What is a shift / reduce conflict and how do you typically resolve it?
+      - Why does ANTLR have an easier time producing good error messages?
+
+  - slug: grammar-testing-strategies
+    title: How do you test a grammar / parser to catch ambiguities and regressions?
+    difficulty: medium
+    frequency: medium
+    tags: [grammar-testing, fuzzing, ambiguity, corpus]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Compiler-compiler
+    source_section: "How They Work"
+    body: |
+      You added a new statement form to your language's grammar. What
+      is your testing strategy to make sure (a) the new form parses,
+      (b) you have not broken existing programs, and (c) you have not
+      introduced ambiguity?
+    answer:
+      hint: Positive examples, negative examples, regression corpus, generator-reported conflicts, fuzzing.
+      brief: |
+        A robust grammar test plan has several layers. Positive tests
+        accept minimal and complex examples of the new form. Negative
+        tests assert that malformed examples are rejected with the
+        right error. A regression corpus - ideally a large body of
+        real programs in the language - is reparsed on every change;
+        if any previously parsing file fails (or any previously
+        failing file now parses), that is the signal.
+
+        For ambiguity, use the generator's own analysis. The
+        Wikipedia bison article highlights automatic counterexample
+        generation: bison can produce two distinct parses that
+        explain a conflict, making it actionable. ANTLR has similar
+        diagnostics through its analysis output. Beyond static
+        analysis, fuzzing the parser with random strings (and random
+        edits of valid programs) catches crashes and unexpected
+        accepts that a small test set would miss.
+      common_mistakes: |
+        - Only testing the happy path. Negative tests catch regressions
+          where you accidentally accept invalid input.
+        - Ignoring "1 shift / reduce conflict" warnings. Each one is a
+          potential ambiguity.
+      related_concepts: [fuzzing, regression-testing, ambiguity, lalr]
+    follow_ups:
+      - What is a good source of a real-world parsing corpus?
+      - How would you set up fuzzing for a parser?
+
+  - slug: lex-yacc-pipeline
+    title: How do lex / flex and yacc / bison fit together in the classic compiler pipeline?
+    difficulty: easy
+    frequency: medium
+    tags: [lex, flex, yacc, bison, tokens]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Yacc
+    source_section: "Core Functionality / Historical Background"
+    body: |
+      The classic Unix compiler workflow pairs lex with yacc. Explain
+      the division of labor between the two tools and why they are
+      generated separately.
+    answer:
+      hint: lex produces tokens from characters; yacc consumes tokens and produces structure.
+      brief: |
+        lex (and its GNU clone flex) is a lexer generator: you give it
+        regular expressions for each token kind, and it emits a C
+        scanner that reads characters and produces a stream of tokens.
+        yacc / bison is a parser generator: you give it a grammar over
+        token kinds, and it emits a parser that reads tokens and
+        produces a parse tree or invokes your actions.
+
+        The two are separated because regular languages and
+        context-free languages have very different recognition
+        machinery - finite automata for one, pushdown automata for
+        the other. Splitting also lets you reuse a lexer (or replace
+        it with a hand-written one) without touching the grammar, and
+        keeps the grammar from drowning in character-level details.
+        The Wikipedia yacc article notes the tool was created at Bell
+        Labs in the early 1970s alongside lex; modern projects pair
+        flex with bison.
+      related_concepts: [regular-language, context-free, finite-automaton, tokens]
+    follow_ups:
+      - Why doesn't yacc parse characters directly?
+      - When would you replace flex with a hand-written lexer?

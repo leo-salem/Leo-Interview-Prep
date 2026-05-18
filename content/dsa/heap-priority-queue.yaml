@@ -1,0 +1,623 @@
+section: dsa
+topic:
+  slug: heap-priority-queue
+  name: Heap and Priority Queue
+  description: Top-K, k-way merge, streaming median, scheduling - everything where a priority queue is the right tool.
+  sort_order: 70
+
+resources: []
+
+questions:
+  - slug: kth-largest-element-array
+    title: Kth Largest Element in an Array.
+    difficulty: medium
+    frequency: high
+    tags: [heap, quickselect, top-k]
+    companies: [amazon, meta, google, microsoft]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/kth-largest-element-in-an-array/
+    source_section: "Kth Largest Element in an Array"
+    body: |
+      Given an integer array `nums` and an integer `k`, return the
+      `k`-th largest element. Note this is the `k`-th largest in
+      sorted order, not the `k`-th distinct element.
+    answer:
+      hint: Maintain a min-heap of size K - the root is the kth largest seen.
+      brief: |
+        Two standard approaches:
+
+        1. **Min-heap of size k**: push each element; if size exceeds
+           k, pop. After the scan, the root is the kth largest.
+           Time: O(n log k). Space: O(k).
+        2. **Quickselect**: partition around a pivot until the pivot
+           lands at index `n - k`. Average O(n), worst O(n^2)
+           (mitigated by randomised pivots).
+      deep: |
+        Heap version is the go-to interview answer — predictable
+        complexity, easy to implement.
+
+        Quickselect is the "interesting" answer for follow-ups about
+        memory or true linear-time. A randomly-shuffled pivot brings
+        the expected cost down to O(n); without shuffling, sorted
+        input degrades to O(n^2).
+
+        For very large streams you can keep a min-heap of size k as
+        the stream flows — at any time the root reflects the running
+        kth largest.
+      common_mistakes: |
+        - Using a max-heap of all n elements then popping k times —
+          O(n + k log n), but uses O(n) space (worse than heap-of-k).
+        - Quickselect without random pivot on adversarial input.
+        - Confusing kth largest (return value) with index `n - k`
+          (zero-based) when sorted.
+      tradeoffs: |
+        Heap: deterministic and stream-friendly. Quickselect: lower
+        average time, higher variance, in-place.
+      related_concepts: [heap, quickselect, top-k, partition]
+      code_snippets:
+        - language: java
+          caption: Min-heap of size k
+          code: |
+            public int findKthLargest(int[] nums, int k) {
+              PriorityQueue<Integer> pq = new PriorityQueue<>();
+              for (int n : nums) {
+                pq.offer(n);
+                if (pq.size() > k) pq.poll();
+              }
+              return pq.peek();
+            }
+    follow_ups:
+      - K largest elements (return them all).
+      - Quickselect implementation with random pivot.
+      - Streaming kth largest (Kth Largest Element in a Stream).
+
+  - slug: top-k-frequent-elements
+    title: Top K Frequent Elements.
+    difficulty: medium
+    frequency: high
+    tags: [heap, bucket-sort, hashing, top-k]
+    companies: [amazon, meta, google]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/top-k-frequent-elements/
+    source_section: "Top K Frequent Elements"
+    body: |
+      Given an integer array `nums` and an integer `k`, return the `k`
+      most frequent elements (in any order). Must run faster than
+      O(n log n).
+    answer:
+      hint: Count frequencies, then either a heap of size k or bucket sort by count.
+      brief: |
+        Count frequencies in a HashMap. Then:
+
+        - **Min-heap of size k** keyed by frequency: O(n log k).
+        - **Bucket sort**: an array of buckets indexed by frequency
+          (0..n). Walk from high to low to collect the top k.
+          O(n) time.
+
+        Space: O(n) for either.
+      deep: |
+        Bucket sort works because frequencies are bounded by `n`
+        (an element can appear at most `n` times). So an array of size
+        `n + 1` exhaustively covers all possible counts.
+
+        Heap-of-k generalises easily to streaming (one-pass with bounded
+        memory). Bucket sort is more cache-friendly but harder to adapt
+        when k or n grow online.
+      common_mistakes: |
+        - Sorting the entire frequency map (O(n log n) — too slow under
+          the stated constraint).
+        - Heap of size `n` instead of size `k` — same answer but worse
+          complexity.
+        - Mixing up element values and frequencies inside the heap
+          comparator.
+      related_concepts: [heap, bucket-sort, hashing, frequency-counting]
+      code_snippets:
+        - language: java
+          caption: Min-heap by frequency
+          code: |
+            public int[] topKFrequent(int[] nums, int k) {
+              Map<Integer, Integer> freq = new HashMap<>();
+              for (int n : nums) freq.merge(n, 1, Integer::sum);
+              PriorityQueue<int[]> pq =
+                new PriorityQueue<>((a, b) -> a[1] - b[1]);
+              for (var e : freq.entrySet()) {
+                pq.offer(new int[]{e.getKey(), e.getValue()});
+                if (pq.size() > k) pq.poll();
+              }
+              int[] out = new int[k];
+              for (int i = k - 1; i >= 0; i--) out[i] = pq.poll()[0];
+              return out;
+            }
+    follow_ups:
+      - Top K Frequent Words (tie-break alphabetically).
+      - Streaming top-k with bounded memory.
+
+  - slug: merge-k-sorted-lists
+    title: Merge K Sorted Linked Lists.
+    difficulty: hard
+    frequency: high
+    tags: [heap, linked-list, k-way-merge]
+    companies: [amazon, meta, google, microsoft]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/merge-k-sorted-lists/
+    source_section: "Merge k Sorted Lists"
+    body: |
+      You are given `k` sorted singly linked lists. Merge them into
+      one sorted list and return its head. Let `N` be the total number
+      of nodes across all lists.
+    answer:
+      hint: Min-heap keyed on each list's current head.
+      brief: |
+        Push the head of each non-null list into a min-heap (compared
+        by node value). Repeatedly pop the smallest, append it to the
+        merged tail, and push its `next` if non-null.
+
+        Time: O(N log k). Space: O(k).
+      deep: |
+        The heap holds at most one node per list at any time, hence
+        size k. Each of the N nodes is pushed and popped exactly once;
+        each heap op is O(log k).
+
+        Alternative: divide-and-conquer pairwise merging
+        (`mergeTwoLists` log k times). Same O(N log k) and uses no
+        extra heap memory, but recursion depth is O(log k).
+      common_mistakes: |
+        - Pushing all N nodes into a heap up front — O(N log N) instead
+          of O(N log k).
+        - Forgetting the null check before pushing `next`.
+        - Comparator that throws when node values are equal — use
+          `Integer.compare(a.val, b.val)`.
+      tradeoffs: |
+        Heap: clear and incremental. Pairwise merge: no PQ dependency,
+        slightly better constants in practice.
+      related_concepts: [heap, k-way-merge, linked-list]
+      code_snippets:
+        - language: java
+          caption: K-way merge with min-heap
+          code: |
+            public ListNode mergeKLists(ListNode[] lists) {
+              PriorityQueue<ListNode> pq =
+                new PriorityQueue<>((a, b) -> Integer.compare(a.val, b.val));
+              for (ListNode head : lists) if (head != null) pq.offer(head);
+              ListNode dummy = new ListNode(0), tail = dummy;
+              while (!pq.isEmpty()) {
+                ListNode n = pq.poll();
+                tail.next = n;
+                tail = n;
+                if (n.next != null) pq.offer(n.next);
+              }
+              return dummy.next;
+            }
+    follow_ups:
+      - Merge k sorted arrays into one sorted array.
+      - External-memory k-way merge for files larger than RAM.
+
+  - slug: find-median-from-data-stream
+    title: Find Median from Data Stream.
+    difficulty: hard
+    frequency: high
+    tags: [heap, two-heaps, streaming]
+    companies: [amazon, google, meta]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/find-median-from-data-stream/
+    source_section: "Find Median from Data Stream"
+    body: |
+      Design a data structure that supports two operations on a stream
+      of integers: `addNum(int)` and `findMedian()`. Median is the
+      middle value if the count is odd, otherwise the average of the
+      two middles.
+    answer:
+      hint: A max-heap for the lower half and a min-heap for the upper half.
+      brief: |
+        Two heaps:
+        - `lo` (max-heap) holds the smaller half.
+        - `hi` (min-heap) holds the larger half.
+
+        Invariants: `lo.size() == hi.size()` or
+        `lo.size() == hi.size() + 1`, and `lo.peek() <= hi.peek()`.
+
+        addNum: push into `lo`, move `lo.poll()` into `hi`, then
+        rebalance if `hi` got bigger.
+        findMedian: if sizes equal, `(lo.peek() + hi.peek()) / 2.0`;
+        else `lo.peek()`.
+
+        Time: O(log n) per add, O(1) per findMedian. Space: O(n).
+      deep: |
+        The "push then poll-into-the-other-side" trick guarantees the
+        cross-heap ordering without an explicit comparison: a new
+        element first joins the lower half, then the largest element
+        of the lower half migrates upward — which preserves
+        `max(lo) <= min(hi)`.
+
+        For huge streams with a bounded range, a TreeMap of counts can
+        answer median queries in O(log n) but with O(distinct) memory.
+      common_mistakes: |
+        - Allowing `hi` to grow larger than `lo` permanently — the
+          findMedian formula for odd-size streams will fail.
+        - Not casting to `double` in the average — integer overflow
+          and integer division both lurk.
+        - Skipping the rebalance step on every add.
+      related_concepts: [two-heaps, streaming, balanced-bst]
+      code_snippets:
+        - language: java
+          caption: Two-heap median tracker
+          code: |
+            class MedianFinder {
+              private final PriorityQueue<Integer> lo =
+                new PriorityQueue<>(Comparator.reverseOrder());
+              private final PriorityQueue<Integer> hi = new PriorityQueue<>();
+
+              public void addNum(int num) {
+                lo.offer(num);
+                hi.offer(lo.poll());
+                if (hi.size() > lo.size()) lo.offer(hi.poll());
+              }
+              public double findMedian() {
+                if (lo.size() > hi.size()) return lo.peek();
+                return (lo.peek() + hi.peek()) / 2.0;
+              }
+            }
+    follow_ups:
+      - Bounded value range — can you use a counting array?
+      - Sliding-window median (different problem, harder).
+
+  - slug: k-closest-points-to-origin
+    title: K Closest Points to Origin.
+    difficulty: medium
+    frequency: high
+    tags: [heap, quickselect, top-k]
+    companies: [amazon, meta, google]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/k-closest-points-to-origin/
+    source_section: "K Closest Points to Origin"
+    body: |
+      Given an array of points on the plane and an integer `k`, return
+      the `k` points closest to the origin in Euclidean distance. The
+      answer is unique up to order.
+    answer:
+      hint: Max-heap of size K on distance squared.
+      brief: |
+        Compute squared distance (no need to sqrt — preserves ordering).
+        Push each point into a max-heap keyed by distance. Pop when the
+        heap exceeds size `k`. At the end, drain the heap.
+
+        Time: O(n log k). Space: O(k).
+      deep: |
+        Skip the square root — `sqrt` is monotonic, so comparing
+        `x^2 + y^2` gives the same ranking and avoids floating-point
+        operations.
+
+        Quickselect again provides O(n) average: partition the array
+        around a randomly chosen pivot until the kth smallest distance
+        lands at index `k - 1`, then return the prefix.
+      common_mistakes: |
+        - Using a min-heap of all n points and popping k times — works
+          but allocates O(n) memory.
+        - Calling `Math.sqrt` inside the comparator — slower and
+          prone to floating-point quirks.
+        - Comparator bugs that subtract distances and overflow
+          (use `Integer.compare`).
+      related_concepts: [heap, quickselect, top-k, distance]
+      code_snippets:
+        - language: java
+          caption: Max-heap of size k
+          code: |
+            public int[][] kClosest(int[][] points, int k) {
+              PriorityQueue<int[]> pq =
+                new PriorityQueue<>((a, b) -> Integer.compare(
+                    b[0]*b[0] + b[1]*b[1], a[0]*a[0] + a[1]*a[1]));
+              for (int[] p : points) {
+                pq.offer(p);
+                if (pq.size() > k) pq.poll();
+              }
+              int[][] out = new int[k][];
+              for (int i = 0; i < k; i++) out[i] = pq.poll();
+              return out;
+            }
+    follow_ups:
+      - Quickselect by distance for true O(n) average.
+      - K closest points to a query point that changes over time.
+
+  - slug: task-scheduler
+    title: Task Scheduler with cooldown between identical tasks.
+    difficulty: medium
+    frequency: high
+    tags: [heap, greedy, scheduling]
+    companies: [amazon, meta, google]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/task-scheduler/
+    source_section: "Task Scheduler"
+    body: |
+      Given an array `tasks` of CPU tasks (each a char) and an integer
+      `n`, return the minimum number of time units to finish all tasks.
+      Two identical tasks must be separated by at least `n` idle slots
+      (you can run different tasks during the gap).
+    answer:
+      hint: Always schedule the highest-remaining-frequency task next, respecting cooldowns.
+      brief: |
+        Count task frequencies. Use a max-heap of remaining counts. At
+        each tick, pop up to `n + 1` tasks (a "frame"), decrement each,
+        and push back those still positive. If you can't fill a frame
+        and there are still pending tasks, you idle. Add `frameSize` to
+        the time tally.
+
+        Time: O(T log 26) ≈ O(T). Space: O(26).
+      deep: |
+        Closed-form math also works: let `maxFreq` be the largest task
+        count and `tieCount` the number of tasks tied at `maxFreq`.
+        The answer is
+        `max(tasks.length, (maxFreq - 1) * (n + 1) + tieCount)`.
+        Equivalent to the heap simulation but skips the work.
+
+        The intuition: arrange the most-frequent task in a column with
+        spacing `n + 1`, then fill the rest of the grid; tied
+        most-frequent tasks become the "tieCount" tail of the last row.
+      common_mistakes: |
+        - Filling cooldowns with idles when other distinct tasks are
+          available — wastes cycles.
+        - Assuming you can run a different identical task during a
+          cooldown.
+        - Using a min-heap by mistake.
+      related_concepts: [greedy, heap, scheduling, reorganize-string]
+      code_snippets:
+        - language: java
+          caption: Closed-form formula
+          code: |
+            public int leastInterval(char[] tasks, int n) {
+              int[] freq = new int[26];
+              for (char c : tasks) freq[c - 'A']++;
+              int max = 0, ties = 0;
+              for (int f : freq) {
+                if (f > max) { max = f; ties = 1; }
+                else if (f == max) ties++;
+              }
+              return Math.max(tasks.length, (max - 1) * (n + 1) + ties);
+            }
+    follow_ups:
+      - Return the actual schedule, not just the length.
+      - Variant with tasks of different durations.
+
+  - slug: reorganize-string
+    title: Reorganize String so no two adjacent chars are the same.
+    difficulty: medium
+    frequency: medium
+    tags: [heap, greedy, strings]
+    companies: [amazon, google, meta]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/reorganize-string/
+    source_section: "Reorganize String"
+    body: |
+      Given a string `s`, rearrange its characters so that no two
+      adjacent characters are equal. Return any valid rearrangement,
+      or "" if no such rearrangement exists.
+    answer:
+      hint: Repeatedly place the most frequent letter that isn't equal to the previous one.
+      brief: |
+        Count frequencies; reject if any letter exceeds `(n + 1) / 2`.
+        Push `(count, char)` into a max-heap. Repeatedly pop the most
+        frequent letter, append it, decrement, and place it in a
+        "held aside" buffer for one step before pushing back into the
+        heap. This guarantees the prior letter is never adjacent.
+
+        Time: O(n log 26) ≈ O(n). Space: O(26).
+      deep: |
+        The "held aside" trick (also called a one-step delay queue) is
+        what enforces non-adjacency. After each pop, you keep the
+        letter out for exactly one iteration before reinserting,
+        guaranteeing it can't be chosen again immediately.
+
+        Feasibility check: if any character occurs more than
+        `(n + 1) / 2` times, the pigeonhole principle says no valid
+        arrangement exists. Done up front for clarity.
+      common_mistakes: |
+        - Skipping the feasibility check and entering an infinite loop.
+        - Pushing the previous char back into the heap immediately
+          (allows it to be picked twice in a row).
+        - Tie-breaking inconsistently in the comparator.
+      related_concepts: [heap, greedy, task-scheduler]
+      code_snippets:
+        - language: java
+          caption: Max-heap with one-step delay
+          code: |
+            public String reorganizeString(String s) {
+              int[] freq = new int[26];
+              for (char c : s.toCharArray()) freq[c - 'a']++;
+              int n = s.length();
+              for (int f : freq) if (f > (n + 1) / 2) return "";
+              PriorityQueue<int[]> pq =
+                new PriorityQueue<>((a, b) -> b[1] - a[1]);
+              for (int i = 0; i < 26; i++) if (freq[i] > 0) pq.offer(new int[]{i, freq[i]});
+              StringBuilder sb = new StringBuilder();
+              int[] hold = null;
+              while (!pq.isEmpty()) {
+                int[] cur = pq.poll();
+                sb.append((char) ('a' + cur[0]));
+                cur[1]--;
+                if (hold != null && hold[1] > 0) pq.offer(hold);
+                hold = cur;
+              }
+              return sb.length() == n ? sb.toString() : "";
+            }
+    follow_ups:
+      - Generalise to "at least k apart" instead of "not adjacent".
+      - Lex-smallest valid arrangement.
+
+  - slug: last-stone-weight
+    title: Last Stone Weight - smash heaviest pair until one remains.
+    difficulty: easy
+    frequency: medium
+    tags: [heap, simulation]
+    companies: [amazon, microsoft]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/last-stone-weight/
+    source_section: "Last Stone Weight"
+    body: |
+      Given an array `stones` of positive integers (their weights), at
+      each step take the two heaviest. If equal, both vanish; if not,
+      they become one stone of weight `|x - y|`. Repeat until one or
+      zero stones remain and return the weight of the last stone (0 if
+      none).
+    answer:
+      hint: A max-heap makes "take two heaviest" O(log n).
+      brief: |
+        Insert all stones into a max-heap. While there are at least two
+        stones, pop the two heaviest. If they differ, push the
+        difference back. Return the remaining element, or 0 if empty.
+
+        Time: O(n log n). Space: O(n).
+      deep: |
+        Java's `PriorityQueue` defaults to min-heap; pass
+        `Comparator.reverseOrder()` or negate the values for max-heap
+        behaviour.
+
+        Edge case: when the difference is 0, do NOT push 0 — the
+        problem treats equal stones as fully destroyed.
+      common_mistakes: |
+        - Sorting the array each round — O(n^2 log n).
+        - Pushing 0 when the two stones tie.
+        - Forgetting the empty-array return value (0).
+      related_concepts: [heap, simulation, priority-queue]
+      code_snippets:
+        - language: java
+          caption: Max-heap simulation
+          code: |
+            public int lastStoneWeight(int[] stones) {
+              PriorityQueue<Integer> pq =
+                new PriorityQueue<>(Comparator.reverseOrder());
+              for (int s : stones) pq.offer(s);
+              while (pq.size() > 1) {
+                int a = pq.poll(), b = pq.poll();
+                if (a != b) pq.offer(a - b);
+              }
+              return pq.isEmpty() ? 0 : pq.peek();
+            }
+    follow_ups:
+      - Last Stone Weight II (partition into two subsets, DP).
+      - Same problem with a streaming input.
+
+  - slug: meeting-rooms-ii
+    title: Meeting Rooms II - minimum rooms to host all meetings.
+    difficulty: medium
+    frequency: high
+    tags: [heap, intervals, sweep-line]
+    companies: [amazon, meta, google, microsoft]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/meeting-rooms-ii/
+    source_section: "Meeting Rooms II"
+    body: |
+      Given an array of meeting time intervals `[start, end)`, return
+      the minimum number of conference rooms required so that all
+      meetings can be scheduled without conflict.
+    answer:
+      hint: Sort by start; a min-heap of end times tracks active rooms.
+      brief: |
+        Sort meetings by start time. Use a min-heap of end times. For
+        each meeting, if the earliest-ending room has freed up
+        (`heap.peek() <= start`), pop it (reuse the room). Push the
+        current meeting's end time. The heap size after processing all
+        meetings is the answer.
+
+        Time: O(n log n). Space: O(n).
+      deep: |
+        Equivalent sweep-line solution: separate start and end events
+        into two sorted arrays. Use two pointers; increment a counter
+        on a start, decrement on an end. The max counter ever seen is
+        the answer. Same asymptotic cost, no heap needed.
+
+        The heap version is more intuitive: each element in the heap
+        represents a currently-occupied room, indexed by when it
+        becomes free.
+      common_mistakes: |
+        - Using `<` instead of `<=` for the reuse check when intervals
+          are half-open `[start, end)`.
+        - Sorting by end instead of start — gives wrong answer.
+        - Off-by-one when end == start of the next meeting (treat as
+          free under half-open semantics).
+      related_concepts: [heap, intervals, sweep-line, scheduling]
+      code_snippets:
+        - language: java
+          caption: Sort by start + min-heap by end
+          code: |
+            public int minMeetingRooms(int[][] intervals) {
+              Arrays.sort(intervals, (a, b) -> Integer.compare(a[0], b[0]));
+              PriorityQueue<Integer> ends = new PriorityQueue<>();
+              for (int[] m : intervals) {
+                if (!ends.isEmpty() && ends.peek() <= m[0]) ends.poll();
+                ends.offer(m[1]);
+              }
+              return ends.size();
+            }
+    follow_ups:
+      - Sweep-line version (two sorted event arrays).
+      - Variant where each meeting has a "room type" requirement.
+
+  - slug: smallest-range-k-lists
+    title: Smallest Range Covering Elements from K Lists.
+    difficulty: hard
+    frequency: medium
+    tags: [heap, sliding-window, k-way-merge]
+    companies: [google, amazon]
+    source_repo: leetcode
+    source_url: https://leetcode.com/problems/smallest-range-covering-elements-from-k-lists/
+    source_section: "Smallest Range Covering Elements from K Lists"
+    body: |
+      You have `k` sorted lists of integers. Find the smallest range
+      `[a, b]` (smallest by `b - a`, ties broken by `a`) such that
+      at least one element from each list lies inside it.
+    answer:
+      hint: Min-heap with one element from each list; track running max.
+      brief: |
+        Push the first element of every list into a min-heap, tagged
+        with its list index. Track the current max across the heap.
+        The current heap covers all `k` lists, so `[heap.peek(),
+        currentMax]` is a candidate range. Pop the min, advance in
+        that list, push the next element, and update `currentMax`.
+        Stop when a list is exhausted. Track the smallest range.
+
+        Time: O(N log k) where N is the total number of elements.
+        Space: O(k).
+      deep: |
+        Reframing: this is "smallest window containing at least one
+        element from every list" across the merged sequence. The heap
+        gives a fast way to find the current minimum across all lists
+        while incrementally sliding the per-list pointers.
+
+        Stop the moment a list is exhausted: any further advance would
+        drop that list from coverage entirely, so no smaller covering
+        range exists past that point.
+      common_mistakes: |
+        - Forgetting to update `currentMax` when pushing the next element.
+        - Continuing after a list is exhausted — coverage is broken.
+        - Tie-break bugs in the "smaller range, then smaller start"
+          comparison.
+      related_concepts: [heap, k-way-merge, sliding-window]
+      code_snippets:
+        - language: java
+          caption: K-pointer min-heap
+          code: |
+            public int[] smallestRange(List<List<Integer>> nums) {
+              PriorityQueue<int[]> pq = new PriorityQueue<>(
+                (a, b) -> Integer.compare(a[0], b[0]));   // [value, listIdx, elemIdx]
+              int curMax = Integer.MIN_VALUE;
+              for (int i = 0; i < nums.size(); i++) {
+                int v = nums.get(i).get(0);
+                pq.offer(new int[]{v, i, 0});
+                curMax = Math.max(curMax, v);
+              }
+              int[] best = {0, Integer.MAX_VALUE};
+              while (true) {
+                int[] cur = pq.poll();
+                if (curMax - cur[0] < best[1] - best[0]) {
+                  best[0] = cur[0];
+                  best[1] = curMax;
+                }
+                if (cur[2] + 1 == nums.get(cur[1]).size()) break;
+                int next = nums.get(cur[1]).get(cur[2] + 1);
+                curMax = Math.max(curMax, next);
+                pq.offer(new int[]{next, cur[1], cur[2] + 1});
+              }
+              return best;
+            }
+    follow_ups:
+      - Smallest range covering at least M of the K lists.
+      - Median across K sorted lists.

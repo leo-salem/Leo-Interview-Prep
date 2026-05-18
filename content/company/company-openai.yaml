@@ -1,0 +1,460 @@
+section: company
+topic:
+  slug: company-openai
+  name: OpenAI - Systems Thinking, Infra Reliability, Scaling ML
+  description: OpenAI's open-ended systems interviews for non-research roles, the infra-reliability and ML-serving focus, and the mission-fit signal that recurs across the loop.
+  sort_order: 70
+
+resources:
+  - title: OpenAI Blog
+    url: https://openai.com/blog/
+    description: OpenAI's official blog. Engineering posts on training infra, inference systems, scaling, and product launches.
+  - title: OpenAI Careers
+    url: https://openai.com/careers/
+    description: OpenAI's careers page; team descriptions and engineering values.
+  - title: OpenAI Platform Docs
+    url: https://platform.openai.com/docs
+    description: API reference (chat completions, embeddings, streaming, function/tool calls, rate limits, batches). The product surface OpenAI engineers work on.
+  - title: OpenAI Research
+    url: https://openai.com/research/
+    description: Research papers; relevant to infra interviews via training/inference scaling content.
+
+questions:
+  - slug: openai-interview-style-overview
+    title: What's distinctive about OpenAI engineering interviews?
+    difficulty: medium
+    frequency: high
+    tags: [openai, interview-style]
+    source_repo: openai-blog
+    source_url: https://openai.com/careers/
+    source_section: Engineering interview process
+    body: |
+      OpenAI runs a markedly different loop from FAANG
+      for non-research SWE roles. What should you
+      expect?
+    answer:
+      hint: Practical engineering > LeetCode; open-ended systems thinking; code-review/debugging round on real code; explicit mission-fit signal.
+      brief: |
+        Typical OpenAI SWE loop (infra / product side):
+
+        - Recruiter / TA screen.
+        - Coding rounds - more practical than algorithmic.
+          Data pipelines, throughput tuning, parsing,
+          building small services. Less "invert a binary
+          tree", more "parse this stream and produce
+          counts."
+        - System design - infrastructure for inference or
+          training if the role is in that area; otherwise
+          product systems. Heavy emphasis on systems
+          thinking under ambiguity - the prompt is often
+          deliberately open-ended.
+        - Code review / debugging - they hand you real
+          code and ask you to read, critique, find bugs,
+          or extend.
+        - Behavioral + mission-fit - "why this, why now?"
+          is a real evaluative signal, not a formality.
+
+        The vibe: OpenAI is building something that
+        didn't exist five years ago at a pace that
+        breaks normal engineering. They look for
+        engineers who can operate without the FAANG
+        scaffolding.
+      common_mistakes: |
+        - Treating it like a Google loop and grinding
+          LeetCode.
+        - Treating the mission question as small talk.
+        - Reciting a generic "scale" architecture in
+          system design without engaging with the
+          ambiguity.
+      related_concepts: [practical-engineering, systems-thinking, mission-fit, code-review]
+    follow_ups:
+      - How heavy is the algorithmic component really?
+      - What's the typical loop length end-to-end?
+
+  - slug: openai-engineering-culture
+    title: What is OpenAI's engineering culture and what do interviewers reward?
+    difficulty: easy
+    frequency: high
+    tags: [openai, culture, mission]
+    source_repo: openai-blog
+    source_url: https://openai.com/careers/
+    source_section: Engineering culture
+    body: |
+      "Build safe AGI that benefits all of humanity" is
+      OpenAI's stated mission. What does that translate
+      to engineering-culturally and what should you
+      signal in an interview?
+    answer:
+      hint: Bias to action under uncertainty, comfort with ambiguous specs, sharp prioritization (the build/buy/skip judgment), genuine mission alignment.
+      brief: |
+        Cultural themes that show up in interviews:
+
+        - Bias to action under uncertainty - the right
+          architecture for a system you've never built
+          is unknown; engineers who can ship something
+          and learn beat engineers who design for a year.
+        - Sharp prioritization - the gap between "what
+          we could build" and "what we have headcount to
+          build" is enormous. Engineers who can SKIP
+          things without anxiety thrive.
+        - Reliability mindset transferred from FAANG -
+          many infra engineers come from Stripe, Google,
+          Meta. The bar for ML-serving uptime is the
+          same as the bar for payments.
+        - Curiosity about the product - engineers who
+          actually USE the model, are familiar with the
+          API surface, and have intuitions about its
+          failure modes have an edge.
+        - Mission alignment - "why this, why now" is a
+          first-class signal. Engineers who would be
+          happy at any well-paying job are a worse fit
+          than engineers who specifically chose this.
+
+        Interview signal: candidates who name a real
+        sub-problem in OpenAI's domain they want to work
+        on, with informed reasoning about why it's hard
+        and important.
+      common_mistakes: |
+        - Generic "I want to work at OpenAI because AI is
+          exciting."
+        - Treating the mission as bullet-point fodder.
+        - Pretending you're a researcher when you're
+          interviewing for infra.
+      related_concepts: [mission-fit, ambiguity, prioritization, builders-not-perfectionists]
+    follow_ups:
+      - How important is the mission-fit signal in practice?
+      - Do non-research engineers get to influence research direction?
+
+  - slug: openai-tech-inference-infra
+    title: "OpenAI system design - design an inference-serving system for a large language model."
+    difficulty: hard
+    frequency: high
+    tags: [openai, tech, system-design, ml-serving]
+    source_repo: openai-blog
+    source_url: https://openai.com/blog/
+    source_section: Inference and serving infrastructure
+    related_to: ["system-design/scalability/scaling-reads-vs-writes"]
+    body: |
+      Walk through how you'd serve a billion+ requests
+      per day against an LLM that requires multi-GPU
+      inference. What are the load-bearing decisions?
+    answer:
+      hint: KV-cache reuse, continuous batching, GPU scheduling at the token level, streaming responses, careful tail-latency management, autoscaling on GPUs (which is slow).
+      brief: |
+        Sketch:
+
+        - Model sharding - the model itself is split
+          across multiple GPUs (tensor parallel for
+          a single instance + pipeline parallel for
+          throughput). Each replica of the model is N
+          GPUs working in concert.
+        - KV cache - the per-request attention KV state
+          is the biggest memory consumer. Reusing prefix
+          KV (system prompt, few-shot context) across
+          requests dramatically improves throughput.
+        - Continuous batching - rather than padding all
+          requests in a batch to the max length, the
+          scheduler interleaves prefill and decode
+          steps from many requests at the token level
+          (vLLM/Triton-style). This is the biggest
+          single throughput win over naive batching.
+        - Streaming responses - tokens stream back as
+          they are decoded; first-token-latency and
+          inter-token-latency are the user-visible SLOs.
+        - Tail latency - a slow request can hold a slot
+          and starve others; preemption, timeouts and
+          fair scheduling matter.
+        - Autoscaling - GPU capacity takes minutes to
+          warm; you cannot autoscale like CPU. Over-
+          provision + smart admission control during
+          spikes.
+        - Multi-tenancy - per-customer rate limits
+          (RPM/TPM), quotas, and isolation.
+
+        Failure modes the interviewer will probe:
+        - GPU node failure mid-stream - retry on
+          another replica, but the KV cache is gone, so
+          re-prefill costs latency.
+        - Hot prompt (e.g. every request shares a long
+          system prompt) - prefix-cache it.
+        - Bursty traffic - degrade gracefully via
+          admission control, not crash.
+      common_mistakes: |
+        - Treating GPUs like CPU autoscale targets.
+        - Forgetting continuous batching - the most
+          important win in modern LLM serving.
+        - Ignoring streaming and the token-level SLOs.
+      tradeoffs: |
+        Throughput vs latency vs per-customer fairness:
+        bigger batches give more throughput but worse
+        first-token-latency; per-customer fairness adds
+        scheduling overhead.
+      related_concepts: [kv-cache, continuous-batching, tensor-parallelism, streaming, admission-control]
+    follow_ups:
+      - What happens to a request if its GPU dies mid-stream?
+      - How do you handle a customer with a 100K-token system prompt?
+
+  - slug: openai-tech-rate-limiting
+    title: "OpenAI tech - how would you design per-customer rate limits in TPM (tokens per minute) and RPM (requests per minute)?"
+    difficulty: medium
+    frequency: medium
+    tags: [openai, tech, rate-limiting]
+    source_repo: openai-blog
+    source_url: https://platform.openai.com/docs
+    source_section: Rate limits
+    related_to: ["backend-engineer/rate-limiting-throttling/token-bucket-algorithm"]
+    body: |
+      OpenAI's public API limits each customer in both
+      requests-per-minute and tokens-per-minute (input +
+      output). How would you build this?
+    answer:
+      hint: Token bucket per dimension per tenant; estimate token cost up front; reconcile after with actual; sliding window for accuracy; per-region edge with periodic central sync.
+      brief: |
+        Design:
+
+        - Two parallel limits per customer per model:
+          RPM and TPM (sometimes also TPD).
+        - Token-bucket per dimension - refill at the
+          allowed rate, allow short bursts up to the
+          bucket size.
+        - Pre-charge: when a request arrives, ESTIMATE
+          its token cost (input tokens you can count
+          exactly; output tokens you must estimate from
+          max_tokens). Reject if the estimated cost
+          would exceed the bucket.
+        - Post-reconcile: when the response finishes,
+          credit back any difference between estimate
+          and actual.
+        - Per-region edges with periodic central sync
+          (same hybrid pattern as classic distributed
+          rate limiting) so customers can be served from
+          any region with consistent limits.
+        - Return Retry-After + X-RateLimit-* headers so
+          good clients can self-throttle.
+
+        The non-obvious challenge: streaming responses
+        produce tokens over seconds; the TPM bucket
+        debit has to track the running total, not just
+        the final count.
+      common_mistakes: |
+        - Limiting only RPM (cheap requests vs giant
+          requests are very different).
+        - Not pre-charging - lets a single oversized
+          request blow the budget.
+        - Returning 429 with no retry guidance.
+      related_concepts: [token-bucket, tpm-rpm, pre-charge, post-reconcile, retry-after]
+    follow_ups:
+      - How do you handle streaming token-cost accounting?
+      - What's the right header set for a 429?
+
+  - slug: openai-tech-training-throughput
+    title: "OpenAI tech - what do you optimize when scaling distributed training across thousands of GPUs?"
+    difficulty: hard
+    frequency: medium
+    tags: [openai, tech, training, distributed]
+    source_repo: openai-blog
+    source_url: https://openai.com/research/
+    source_section: Scaling laws and training infrastructure
+    body: |
+      For infra-side training roles. What are the load-
+      bearing concepts when training a foundation model
+      on thousands of GPUs - not the math of the model,
+      the systems?
+    answer:
+      hint: 3D parallelism (data/tensor/pipeline), network fabric and collective ops, checkpointing for failure recovery, MFU as the headline metric, hot-spare GPU pools.
+      brief: |
+        Concepts that recur:
+
+        - 3D parallelism:
+          - Data parallel - each replica sees a different
+            batch slice; gradients all-reduced across
+            replicas.
+          - Tensor parallel - a single matmul split
+            across multiple GPUs within a node.
+          - Pipeline parallel - different layers on
+            different GPUs in a pipelined schedule
+            (GPipe/PipeDream-style with micro-batches).
+        - Network fabric - all-reduce throughput is
+          bottlenecked by the slowest link. NVLink within
+          a node, InfiniBand / RoCE across nodes;
+          collective communication libraries (NCCL).
+        - MFU (model FLOPs utilization) - the headline
+          efficiency metric: actual achieved FLOPs over
+          peak hardware FLOPs. 30-50% is good for large
+          training jobs; 70% is exceptional.
+        - Checkpointing - failures are frequent at scale
+          (GPU dies, NIC flaps, host crashes). Frequent
+          asynchronous checkpoints, fast recovery,
+          deterministic resume.
+        - Hot-spare GPUs - elastic recovery: if a GPU
+          dies, swap in a spare without restarting the
+          whole job.
+        - Determinism - reproducible training runs help
+          you reason about regressions.
+
+        The interviewer is looking for whether you've
+        thought about why a thousand GPUs aren't a
+        thousand times faster than one, and what the
+        actual bottlenecks are.
+      common_mistakes: |
+        - "Just add more GPUs."
+        - Ignoring the network fabric.
+        - Treating failures as exceptional rather than
+          frequent at this scale.
+      related_concepts: [data-parallel, tensor-parallel, pipeline-parallel, mfu, checkpointing, all-reduce]
+    follow_ups:
+      - What's the typical MFU on a 1000-GPU run?
+      - How often does a GPU fail at this scale?
+
+  - slug: openai-behavioral-mission
+    title: "OpenAI behavioral - why OpenAI, why now?"
+    difficulty: medium
+    frequency: high
+    tags: [openai, behavioral, mission-fit]
+    source_repo: openai-blog
+    source_url: https://openai.com/careers/
+    source_section: Mission and values
+    body: |
+      Not small talk. OpenAI explicitly evaluates
+      mission alignment as a hiring signal. How do you
+      answer it well?
+    answer:
+      hint: Specific sub-problem you want to work on, informed reasoning about why it matters now, honest assessment of the tradeoffs of choosing this work.
+      brief: |
+        Pattern that lands:
+
+        - Specific - "I want to work on inference
+          reliability at the API layer" beats "I'm
+          excited about AGI."
+        - Informed - cite real things you've observed
+          using the product / reading the blog / using
+          the API. Demonstrate that you've engaged with
+          the actual work.
+        - Honest tradeoff - acknowledge that you're
+          giving something up (research depth, equity
+          predictability, work-life predictability) and
+          why this is still the right call for you.
+        - Personal stake - what is it about THIS
+          problem at THIS time in your career that
+          aligns.
+
+        Anti-patterns:
+        - "I want to be at the frontier" - vague.
+        - "I want to do AI safety" with no specific
+          opinion on what that means.
+        - "I'd work on anything" - reads as low signal.
+      common_mistakes: |
+        - Generic mission talk.
+        - Pretending the choice has no tradeoffs.
+        - Reciting OpenAI's marketing material back to
+          them.
+      related_concepts: [mission-fit, specificity, honest-tradeoff]
+    follow_ups:
+      - What are you giving up to work here?
+      - What part of OpenAI's mission do you have reservations about?
+
+  - slug: openai-behavioral-ambiguity
+    title: "OpenAI behavioral - tell me about a time you shipped something with no clear playbook."
+    difficulty: medium
+    frequency: high
+    tags: [openai, behavioral, ambiguity]
+    source_repo: openai-blog
+    source_url: https://openai.com/careers/
+    source_section: Behavioral signals
+    body: |
+      OpenAI ships systems that have not existed before.
+      Engineers who need a playbook stall. They want to
+      see you build the playbook as you go.
+    answer:
+      hint: A specific project with no prior art on your team, the structure you imposed yourself, the experiments you ran, what you shipped and what you killed.
+      brief: |
+        Strong pattern:
+
+        - S: a project where there was no internal or
+          industry playbook to copy from.
+        - T: your role - you stepped into it without
+          someone else mapping the route.
+        - A:
+          1. You decomposed it into experiments small
+             enough to learn from in days, not quarters.
+          2. You set explicit kill / pivot criteria up
+             front so you weren't sunk-cost trapped.
+          3. You wrote down what you learned at each step
+             so the team had institutional knowledge by
+             the end.
+        - R: what shipped, what was killed, what the
+          team now knows.
+
+        OpenAI especially likes engineers who can
+        articulate WHY they killed things - that signals
+        the prioritization muscle that matters at a
+        company doing more than it can ship.
+      common_mistakes: |
+        - "It was clear once we broke it down" - misses
+          the prompt.
+        - Stories where you waited for direction.
+        - No kill / pivot moments.
+      related_concepts: [ambiguity, kill-criteria, decomposition, institutional-knowledge]
+    follow_ups:
+      - What's the smallest experiment you ran first?
+      - What did you decide NOT to do?
+
+  - slug: openai-curveball-open-ended-systems-prompt
+    title: "OpenAI curveball - design a system to evaluate model outputs at scale (very open-ended)."
+    difficulty: hard
+    frequency: medium
+    tags: [openai, tech, system-design, surprise]
+    source_repo: openai-blog
+    source_url: https://openai.com/blog/
+    source_section: Evaluation infrastructure
+    body: |
+      A signature OpenAI interview shape: the prompt is
+      DELIBERATELY open ("design a system to evaluate
+      model outputs at scale" - what kind of evaluation?
+      what models? what scale?). They watch how you
+      structure the unknown.
+    answer:
+      hint: Don't try to design everything. Pick a scope, name your assumptions out loud, ship a minimal end-to-end version, then iterate.
+      brief: |
+        How to handle it:
+
+        1. Ask 4-6 clarifying questions to define a
+           tractable slice. ("Are we evaluating
+           correctness, safety, latency, all of the
+           above? Is this offline batch eval or live A/B
+           in production? Who reads the result?")
+        2. Pick ONE concrete sub-problem and state your
+           assumptions out loud. ("I'll design a system
+           that runs a fixed eval suite against a model
+           candidate before promotion, scoring on
+           correctness via held-out test sets and on
+           safety via a classifier.")
+        3. Sketch the minimum viable end-to-end: input
+           dataset, batch runner against the model,
+           scoring pipeline, dashboard, alerting on
+           regressions.
+        4. Identify the bottleneck and go deep on it.
+           ("Cost - we are calling the model millions
+           of times per eval run; here's how to make
+           that affordable.")
+        5. State explicit extensions you would NOT
+           build now and why.
+
+        The signal: you can scope ambiguity, ship a
+        coherent slice end-to-end, and reason about
+        what to defer. OpenAI engineers do this
+        constantly.
+
+        Anti-pattern: trying to design "the whole
+        evaluation platform" and producing a shallow
+        architecture diagram with no depth on any one
+        piece.
+      common_mistakes: |
+        - Not scoping; trying to cover everything.
+        - Refusing to commit to assumptions ("it
+          depends...").
+        - No moment of going deep on the bottleneck.
+      related_concepts: [scoping, explicit-assumptions, mvp-design, depth-on-bottleneck]
+    follow_ups:
+      - How would you handle a regression that the eval missed?
+      - What would you defer and why?

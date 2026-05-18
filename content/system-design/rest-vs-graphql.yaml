@@ -1,0 +1,594 @@
+section: system-design
+topic:
+  slug: rest-vs-graphql
+  name: REST vs GraphQL
+  description: Philosophical difference, over/under-fetching, N+1 in GraphQL, query complexity attacks, when to choose each, BFF (backend-for-frontend) pattern.
+  sort_order: 170
+
+resources:
+  - title: "GraphQL (Wikipedia)"
+    url: https://en.wikipedia.org/wiki/GraphQL
+    description: Origin at Facebook 2012/2015, schema/type system, queries/mutations/subscriptions, versioning approach, limitations.
+  - title: "System Design Primer - REST and HTTP methods"
+    url: https://github.com/donnemartin/system-design-primer
+    description: REST recap and HTTP verb properties table.
+  - title: "API (Wikipedia)"
+    url: https://en.wikipedia.org/wiki/API
+    description: Background on REST vs RPC and Web API types.
+
+questions:
+  - slug: rest-vs-graphql-philosophy
+    title: What's the philosophical difference between REST and GraphQL?
+    difficulty: medium
+    frequency: high
+    tags: [rest, graphql, api-design, philosophy]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/GraphQL
+    source_section: "What Is GraphQL"
+    body: |
+      Your team is deciding whether the new mobile API should be
+      REST or GraphQL. Strip away the syntax and explain the
+      underlying mental model each one imposes.
+    answer:
+      hint: REST = server defines a fixed set of endpoints/resources. GraphQL = client describes the shape of data it wants from a typed graph.
+      brief: |
+        Per Wikipedia, GraphQL is "a data query and manipulation
+        language that allows specifying what data is to be
+        retrieved ('declarative data fetching') or modified."
+
+        The mental models differ:
+        - REST: the server publishes a fixed menu of resources at
+          fixed URLs. The client picks items from the menu;
+          shape of each response is server-defined. The client
+          adapts to whatever the server returns.
+        - GraphQL: the server publishes a typed schema (a graph
+          of types and fields). The client writes a query naming
+          exactly the fields it wants. "A GraphQL query defines
+          the exact shape of the data needed by the client" and
+          the server returns matching JSON.
+
+        Consequence: GraphQL pushes shape-decisions to the client.
+        REST keeps shape-decisions on the server. That's the
+        fundamental tradeoff - everything else follows from it.
+      deep: |
+        Where this difference shows up:
+
+        - Iteration speed: in REST, adding a screen that needs
+          "orders + the customer + last 3 items per order"
+          often means a new endpoint or a backend change. In
+          GraphQL the client writes the query directly; backend
+          unchanged.
+
+        - Versioning: Wikipedia notes GraphQL "promotes avoiding
+          traditional API versioning... since new capabilities
+          can be added via new types or new fields on existing
+          types without creating a breaking change." Use
+          @deprecated to mark old fields. REST traditionally
+          uses /v1/ /v2/ URL prefixes or media-type versioning.
+
+        - Caching: REST gets HTTP caching for free (CDN, ETag,
+          Cache-Control). GraphQL goes through one POST /graphql,
+          so HTTP caches don't help; you need client-side caches
+          like Apollo or Relay.
+
+        - Discoverability: GraphQL introspection lets clients
+          query the schema itself. REST relies on OpenAPI.
+
+        - Server complexity: GraphQL servers need resolvers,
+          dataloader-style batching, query depth limits, cost
+          analysis - much more machinery than a REST handler.
+      tradeoffs: |
+        GraphQL trades server simplicity and HTTP-cache
+        compatibility for client flexibility and rapid product
+        iteration. REST trades client flexibility for operational
+        simplicity and battle-tested infrastructure.
+      related_concepts: [rest, graphql, schema, api-versioning]
+    follow_ups:
+      - How does this change for B2B integrations versus mobile apps?
+      - Why does Wikipedia note GraphQL "lacks full graph query capabilities comparable to SPARQL"?
+
+  - slug: over-fetching-under-fetching
+    title: What are over-fetching and under-fetching, and how does GraphQL solve them?
+    difficulty: easy
+    frequency: high
+    tags: [graphql, rest, over-fetching, under-fetching, mobile]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/GraphQL
+    source_section: "Queries"
+    body: |
+      A mobile dev complains that the iOS app does 7 API round
+      trips to render the order screen and each response contains
+      fields the screen ignores. Define over-fetching and
+      under-fetching, and explain GraphQL's pitch.
+    answer:
+      hint: Over-fetching = server returns more fields than needed. Under-fetching = client must make many round trips to assemble one view.
+      brief: |
+        - Over-fetching: a REST endpoint returns a fixed shape
+          (the full Order with 30 fields), but the screen only
+          needs id, total, and status. The extra bytes are
+          wasted, especially on mobile.
+
+        - Under-fetching: a REST endpoint returns a partial
+          shape (just the Order with a customerId), and the
+          client must call /customers/{id} and
+          /orders/{id}/items separately. N round trips per
+          screen.
+
+        Both are baked into REST because endpoint shapes are
+        defined server-side. Real-world workarounds: ?fields=
+        sparse fieldsets, ?include= compound documents, custom
+        BFF endpoints per screen.
+
+        GraphQL's pitch: "A GraphQL query defines the exact
+        shape of the data needed by the client" (Wikipedia). One
+        request, exactly the fields the screen needs, no
+        over/under-fetch.
+      deep: |
+        Example contrast for an order screen:
+
+        REST (under-fetch): GET /orders/42, GET /customers/7,
+        GET /orders/42/items, GET /items/.../images. 4 round
+        trips, ~150KB of unused fields.
+
+        GraphQL: one POST /graphql with
+          query {
+            order(id: 42) {
+              total
+              status
+              customer { name }
+              items { name, qty, image { thumb } }
+            }
+          }
+        One round trip, ~5KB of exactly-needed JSON.
+
+        Caveats:
+        - The savings only materialize when the BFF/edge is
+          slow or mobile bandwidth matters. On a fast intranet
+          they're invisible.
+        - REST can fight back with HTTP/2 multiplexing
+          (cheaper round trips) and BFF endpoints tailored per
+          screen.
+        - GraphQL has its own perf risks: deep nested queries
+          can trigger N+1 on the server.
+      related_concepts: [graphql, rest, bff, mobile, performance]
+    follow_ups:
+      - How does HTTP/2 reduce the cost of under-fetching in REST?
+      - Are sparse fieldsets in REST a real solution or a hack?
+
+  - slug: graphql-n-plus-one
+    title: "What is the N+1 problem in GraphQL, and how is it solved?"
+    difficulty: medium
+    frequency: high
+    tags: [graphql, n-plus-one, dataloader, performance, resolvers]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/GraphQL
+    source_section: "Notable Limitations / Core Concepts"
+    body: |
+      A new GraphQL endpoint melts the database. Logs show one
+      query like `posts { id, author { name } }` fans out into
+      hundreds of `SELECT * FROM users WHERE id = ?`. Explain
+      what's happening and the standard fix.
+    answer:
+      hint: Each child field resolves independently. N parents -> N child lookups. Solve with batching (DataLoader) and caching per request.
+      brief: |
+        GraphQL resolves each field independently. Given
+        `posts { author { name } }`:
+
+        1. Top-level resolver fetches N posts (1 query).
+        2. For each post, the author resolver runs and fetches
+           that post's author (N queries).
+        3. Total: 1 + N queries instead of 1 join.
+
+        This is the classic ORM N+1, surfaced anew because
+        GraphQL's natural style of "one resolver per field"
+        doesn't see the batch.
+
+        Standard fix: DataLoader (Facebook's pattern). Within
+        one request:
+        - Each author() call queues an ID instead of querying.
+        - A tick later, all queued IDs are batched into ONE
+          SELECT WHERE id IN (...).
+        - Results are demuxed back to each waiting resolver.
+        - Per-request memoization avoids duplicate fetches.
+      deep: |
+        Why GraphQL makes this worse than REST: a REST endpoint
+        author can write one hand-optimized JOIN for the
+        /posts-with-authors endpoint. In GraphQL the schema
+        doesn't know which combinations clients will request -
+        you must make every field cheap independently.
+
+        DataLoader mechanics:
+        - One instance per request (NOT shared across requests
+          - the per-request cache is the point).
+        - Wraps an async batch function: keys[] -> values[].
+        - Resolvers call loader.load(id); loader collects keys
+          across the tick; runs one batched fetch.
+
+        Beyond DataLoader:
+        - Persisted queries: clients pre-register query strings.
+          Server can pre-analyze each one and inline optimal
+          fetches.
+        - Schema-aware ORMs (Hasura, PostGraphile) generate
+          single SQL queries from the GraphQL AST.
+        - Field-level caching: heavy fields can be cached
+          separately from the parent.
+
+        Subtle: N+1 isn't unique to SQL. It happens any time
+        children are fetched per-parent: per-user permission
+        checks, per-item pricing lookups via a remote service,
+        etc.
+      common_mistakes: |
+        - Sharing a DataLoader across requests (causes stale
+          data + memory leaks).
+        - Forgetting DataLoader for less-obvious fetches like
+          authorization checks ("does this user own this post?"
+          per item).
+        - Trusting that "ORMs solve N+1" - they don't, unless
+          you explicitly tell them which relations to eager-load.
+      related_concepts: [n-plus-one, dataloader, batching, graphql, orm]
+    follow_ups:
+      - How would DataLoader help with REST as well?
+      - When does persisted queries help vs. ad-hoc client queries?
+
+  - slug: graphql-query-complexity-attacks
+    title: How can attackers exploit GraphQL's flexibility, and what defenses help?
+    difficulty: medium
+    frequency: medium
+    tags: [graphql, security, dos, query-complexity]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/GraphQL
+    source_section: "Notable Limitations"
+    body: |
+      A security review flags your new public GraphQL endpoint
+      as a potential DoS vector. Explain how query-complexity
+      attacks work and what mitigations exist.
+    answer:
+      hint: Adversarial deep/nested queries can multiply server work exponentially. Defend with depth limits, cost analysis, persisted queries, and timeouts.
+      brief: |
+        GraphQL's flexibility cuts both ways: a small query
+        string can request a huge amount of work. Examples:
+
+        - Deep nesting: `users { friends { friends { friends
+          { friends { name }}}}}` - each level fans out N times.
+        - Wide selection: requesting every field on every type.
+        - Aliasing: same expensive field requested under
+          dozens of aliases in one query (`a: search(...) b:
+          search(...) c: ...`).
+
+        Defenses (used in combination):
+        - Max query depth (e.g., reject queries > 10 levels).
+        - Max query complexity ("cost" assigned per field;
+          reject queries above a budget).
+        - Timeouts on resolver execution.
+        - Rate limiting by complexity, not request count.
+        - Persisted queries: only allow pre-registered queries
+          for production clients.
+        - Disable introspection in production for non-trusted
+          clients (limits reconnaissance).
+      deep: |
+        Why this is worse than REST: REST has a fixed catalogue
+        of endpoints, each capacity-planned by hand. With
+        GraphQL, you've shipped a query interpreter to the
+        internet; any caller can author novel queries.
+
+        Cost analysis libraries (graphql-cost-analysis,
+        graphql-validation-complexity) walk the query AST and
+        assign weights:
+        - Each scalar field: 1
+        - Each object: 5
+        - Each list (multiplier): n
+        - Custom weights for expensive fields (e.g., full-text
+          search = 100)
+
+        Reject anything over the budget BEFORE execution. This
+        is cheap (AST analysis) and catches the obvious cases.
+
+        Persisted queries flip the model: clients send a hash;
+        server looks up the pre-approved query text. Now you
+        know the exact set of queries that can hit production
+        and can performance-test each.
+
+        Wikipedia notes GraphQL has design limits ("Complex
+        queries requiring ancestor relationships cannot be
+        resolved in single requests") - but those are
+        capability limits, not security. Capacity limits you
+        impose yourself.
+      common_mistakes: |
+        - Trusting auth-only as DoS defense. An authenticated
+          user can still send expensive queries.
+        - Setting only request-count rate limits. A single
+          query can do the work of 10,000 cheap queries.
+      related_concepts: [dos, query-complexity, persisted-queries, introspection, rate-limiting]
+    follow_ups:
+      - How would you assign cost weights in a real schema?
+      - Why do production GraphQL APIs (GitHub, Shopify) restrict introspection?
+
+  - slug: graphql-mutations-subscriptions
+    title: "What are GraphQL mutations and subscriptions?"
+    difficulty: easy
+    frequency: medium
+    tags: [graphql, mutations, subscriptions, websockets]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/GraphQL
+    source_section: "Core Concepts - Mutations / Subscriptions"
+    body: |
+      Queries are "read." What are GraphQL's other two top-level
+      operations, and when would you use each?
+    answer:
+      hint: Mutations = writes (create/update/delete). Subscriptions = real-time push, typically over WebSockets.
+      brief: |
+        Per Wikipedia:
+        - Mutations "enable data creation, updates, and deletion.
+          Variables allow clients to pass parameters to the
+          server, with mutations defining the response structure."
+        - Subscriptions: "GraphQL supports real-time updates via
+          subscriptions, commonly implemented using WebSockets.
+          Clients define their data shape, receiving updates
+          whenever relevant mutations occur."
+
+        So the three GraphQL operation types:
+        - query: read.
+        - mutation: write. Same syntax, but semantically
+          changes state; servers should run mutations in the
+          order specified (one at a time).
+        - subscription: long-lived connection; server pushes
+          when relevant events happen.
+      deep: |
+        Mutations in practice:
+        - Conventionally named like a verb: createOrder,
+          cancelOrder, updateProfile.
+        - Returning the mutated object (or an envelope with
+          object + errors) lets the client refresh its cache
+          without an extra query.
+        - Mutations run serially in the order written; queries
+          can be parallelized. This matters when one mutation's
+          output is another's input.
+
+        Subscriptions in practice:
+        - Transport is usually WebSocket (the graphql-ws
+          protocol).
+        - Server pushes payload conforming to the subscription's
+          shape every time the event fires.
+        - Statefulness: subscriptions break REST's statelessness
+          (the server holds open connections).
+        - Scaling: needs a pub/sub backbone (Redis pub/sub,
+          Kafka, NATS) so any server instance can deliver to
+          any subscribed client.
+
+        Many teams skip subscriptions and use a separate push
+        channel (Pusher, Firebase, raw WebSockets) since
+        GraphQL subscriptions are operationally heavier than
+        queries/mutations.
+      related_concepts: [graphql, mutations, subscriptions, websockets, pubsub]
+    follow_ups:
+      - When would you avoid subscriptions and use server-sent events instead?
+      - Why are mutations serial but queries parallel?
+
+  - slug: when-to-choose-rest-vs-graphql
+    title: When should you reach for REST vs GraphQL?
+    difficulty: medium
+    frequency: high
+    tags: [rest, graphql, api-design, decision-making]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/GraphQL
+    source_section: "Versioning Strategy / Notable Limitations"
+    body: |
+      A staff engineer asks you for a 60-second decision
+      framework. When is REST clearly the right call, when is
+      GraphQL clearly right, and where is it actually a coin flip?
+    answer:
+      hint: REST for public/long-lived/cacheable APIs. GraphQL for product UIs with diverse data needs and a single first-party client team.
+      brief: |
+        Heuristics:
+
+        REST wins when:
+        - The API is public and long-lived (Stripe, Twilio,
+          GitHub - clients you'll never coordinate with again).
+        - HTTP caching matters (catalog APIs, CDN-fronted reads).
+        - You need streaming or large file transfer (HTTP
+          semantics handle it; GraphQL doesn't natively).
+        - Consumers are tooling that already speaks HTTP
+          (Terraform, curl, browsers).
+
+        GraphQL wins when:
+        - One product team controls both client and server,
+          iterates fast, and ships diverse screens with
+          overlapping but distinct data needs.
+        - The frontend is mobile (round-trip cost matters) or
+          a single-page app with deeply-linked data.
+        - Multiple frontends share the same backend; each
+          frontend wants its own shape without backend changes.
+
+        Coin flip:
+        - Public APIs with two or three big customers - either
+          works; pick by team familiarity.
+        - Internal microservice-to-microservice - usually
+          REST or gRPC; GraphQL is overkill.
+      deep: |
+        Big factors people underweight:
+
+        - Operational cost: GraphQL servers need DataLoader,
+          query complexity analysis, persisted queries, schema
+          governance, more careful monitoring. A team of 2
+          should NOT pick GraphQL.
+
+        - Backward compatibility: Wikipedia notes GraphQL
+          promotes "avoiding traditional API versioning" by
+          adding new fields and using @deprecated. Powerful,
+          but requires discipline. A naive team will still
+          break clients (e.g., changing a field's type).
+
+        - Observability: REST per-endpoint metrics are
+          straightforward (latency per route). GraphQL: one
+          endpoint, many query shapes. You need per-field or
+          per-operation instrumentation.
+
+        - Tooling: REST has a 20-year head start on HTTP
+          intermediaries (Postman, curl, browsers, CDNs,
+          WAFs). GraphQL has a richer client-side ecosystem
+          (Apollo, Relay, code generators).
+
+        Industry hybrid pattern:
+        - Public API: REST.
+        - Internal mobile/web API (BFF): GraphQL.
+        - Service-to-service: gRPC.
+
+        Same company can run all three.
+      tradeoffs: |
+        Picking GraphQL for a small, simple, mostly-public API
+        is a common mistake - you pay all the operational cost
+        for none of the client-flexibility benefit. Picking
+        REST for a complex multi-screen mobile product can
+        leave you building per-screen endpoints forever.
+      related_concepts: [rest, graphql, grpc, api-strategy, bff]
+    follow_ups:
+      - How does the org structure (Conway's law) affect this choice?
+      - When would you migrate from REST to GraphQL incrementally?
+
+  - slug: bff-pattern
+    title: "What is the BFF (backend-for-frontend) pattern?"
+    difficulty: medium
+    frequency: medium
+    tags: [bff, api-gateway, microservices, architecture]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/API
+    source_section: "Web APIs (frontend integration)"
+    body: |
+      Your iOS, Android, and Web teams keep arguing about whether
+      the shared API should expose a field one of them needs but
+      bloats responses for the others. A senior engineer
+      suggests "BFF." Explain the pattern and how it relates to
+      REST/GraphQL.
+    answer:
+      hint: Give each frontend its own dedicated backend layer that aggregates and reshapes underlying services for that one consumer.
+      brief: |
+        BFF (Backend-for-Frontend) puts a dedicated backend per
+        client type:
+        - iOS app -> iOS BFF.
+        - Android app -> Android BFF.
+        - Web app -> Web BFF.
+
+        Each BFF talks to the same downstream services
+        (orders, users, catalog) but composes responses tailored
+        to its one consumer. That eliminates "the shared API
+        compromise" where neither client gets the perfect shape.
+
+        BFFs can be REST or GraphQL. GraphQL is especially
+        natural here: the BFF schema is exactly what the
+        frontend wants, and resolvers fan out to downstream
+        services.
+
+        Distinguish from API gateway: a gateway is one
+        cross-cutting concern (auth, rate limit, routing). A BFF
+        is a per-client business-aware service layer. Often
+        they sit together - gateway in front, BFFs behind.
+      deep: |
+        Why teams adopt BFF:
+
+        - End of "shared API arguments." Each frontend team owns
+          their BFF; can ship changes without coordinating
+          with other frontend teams.
+
+        - Aggregation: one screen needs orders + users +
+          inventory. BFF fans out to 3 services in parallel
+          and returns one composed response. Mobile sees one
+          round trip.
+
+        - Translation: downstream services speak gRPC; BFF
+          exposes REST or GraphQL to the client.
+
+        - Security boundary: BFF can handle auth/session,
+          downstream services trust the BFF.
+
+        Costs:
+        - More services to operate (3 BFFs + N domain
+          services).
+        - Risk of business logic leaking into the BFF instead
+          of staying in domain services.
+        - Per-screen endpoints can proliferate (you set out to
+          fix shared-API bloat and end up with /screens/
+          /home, /screens/cart, /screens/profile/v3).
+
+        Pattern works best with:
+        - Distinct client types with very different needs.
+        - Teams large enough to own a BFF per frontend.
+        - A mature domain-service layer to compose from.
+
+        Anti-pattern: a single BFF shared by all frontends -
+        that's just an API gateway with a fancier name.
+      related_concepts: [bff, api-gateway, microservices, conways-law, graphql]
+    follow_ups:
+      - How does BFF interact with edge caching / CDN?
+      - When does a BFF become a microservice in its own right?
+
+  - slug: graphql-versioning-vs-rest
+    title: How does GraphQL handle versioning differently from REST?
+    difficulty: medium
+    frequency: medium
+    tags: [graphql, rest, versioning, api-evolution]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/GraphQL
+    source_section: "Versioning Strategy"
+    body: |
+      A REST API on /v1/ is finally being deprecated in favor of
+      /v2/. Your colleague says GraphQL avoids this whole pattern.
+      Explain what GraphQL does instead and where it actually
+      helps vs. just hides the problem.
+    answer:
+      hint: GraphQL adds fields/types without breaking existing queries; uses @deprecated to retire fields. Schema evolves continuously instead of jumping versions.
+      brief: |
+        Per Wikipedia: GraphQL "promotes avoiding traditional
+        API versioning" because "new capabilities can be added
+        via new types or new fields on existing types without
+        creating a breaking change." The @deprecated directive
+        marks obsolete schema elements.
+
+        Why this works: clients only receive the fields they
+        explicitly request. Adding a field doesn't break old
+        clients (they don't ask for it). Adding a type doesn't
+        break old clients (they don't query it).
+
+        In REST, adding a field to a JSON response usually IS
+        safe for clients that ignore unknown fields - but adding
+        endpoints, changing pagination, or restructuring nested
+        objects often forces a /v2/.
+      deep: |
+        Where GraphQL evolution genuinely helps:
+        - Additive changes are free.
+        - Splitting a field is feasible: introduce newField,
+          @deprecated oldField, monitor usage of oldField (you
+          have telemetry on which clients query it), retire it
+          when usage hits zero.
+
+        Where it just hides the problem:
+        - Type changes still break: changing a String to an
+          Int, changing a non-null to nullable (or vice versa),
+          removing an enum value.
+        - Semantic changes are invisible: if you change what
+          "status: ACTIVE" means, no schema change, all clients
+          silently misinterpret.
+        - Required arguments are breaking: adding a required
+          argument to an existing field breaks anyone calling
+          without it.
+
+        Schema governance practices:
+        - Schema registry (Apollo Studio, Hasura, GraphQL
+          Inspector): CI checks every proposed change against
+          known breaking-change rules.
+        - Client telemetry: track which clients use which
+          fields so you can deprecate safely.
+        - Operation safelisting/persisted queries: production
+          only runs queries you've pre-approved.
+
+        REST's /v1/ /v2/ is heavier but more honest - it forces
+        a decision and a migration. GraphQL's continuous
+        evolution requires more discipline; the cost is hidden
+        until you ship a silent breaking change.
+      tradeoffs: |
+        Continuous evolution = less ceremony, more discipline
+        required. URL versioning = more ceremony, easier to
+        reason about what each client gets.
+      related_concepts: [versioning, schema-evolution, deprecation, breaking-changes]
+    follow_ups:
+      - How does Apollo Studio or GraphQL Inspector help catch breaking changes?
+      - What's the equivalent of "field usage telemetry" in REST?

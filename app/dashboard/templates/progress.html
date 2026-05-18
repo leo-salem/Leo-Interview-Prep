@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}Progress · Interview Prep{% endblock %}
+
+{% block crumbs %}
+<a href="/">Home</a><span class="sep">/</span><strong>Progress</strong>
+{% endblock %}
+
+{% block content %}
+<h1>Your progress</h1>
+
+<div class="progress-panel">
+  <div>
+    <div class="label">Streak (days)</div>
+    <strong style="font-size:1.4rem;">{{ streak }}</strong>
+  </div>
+  <div>
+    <div class="label">Total questions</div>
+    <strong style="font-size:1.4rem;">{{ totals.total }}</strong>
+  </div>
+  <div>
+    <div class="label">Studying</div>
+    <strong style="font-size:1.4rem;color:var(--warn);">{{ totals.studying }}</strong>
+  </div>
+  <div>
+    <div class="label">Mastered</div>
+    <strong style="font-size:1.4rem;color:var(--green);">{{ totals.mastered }}</strong>
+  </div>
+  <div>
+    <div class="label">Bookmarked</div>
+    <strong style="font-size:1.4rem;color:var(--accent);">{{ totals.bookmarks }}</strong>
+  </div>
+</div>
+
+<h2 style="margin-top:32px;">By section</h2>
+<div class="topics-list">
+  {% for row in by_section %}
+  <a class="topic-card" href="/section/{{ row.section_slug }}">
+    <div class="topic-body">
+      <h3>{{ row.section_name }}</h3>
+      <p class="muted small" style="margin:0;">
+        {{ row.mastered or 0 }} mastered &middot;
+        {{ row.studying or 0 }} studying &middot;
+        {{ row.total }} total
+      </p>
+    </div>
+    <div class="stats">
+      {% set pct = ((row.mastered or 0) * 100 / row.total) if row.total else 0 %}
+      <span class="stat-pill {% if pct >= 80 %}green{% elif pct >= 30 %}warn{% endif %}">
+        {{ pct | round(0, 'floor') }}% mastered
+      </span>
+    </div>
+  </a>
+  {% endfor %}
+</div>
+
+{% if weak %}
+<h2 style="margin-top:32px;">Weakest topics</h2>
+<p class="muted">Topics where your reviewed questions have low average confidence. Spend time here first.</p>
+<div class="topics-list">
+  {% for w in weak %}
+  <a class="topic-card" href="/section/{{ w.section_slug }}/{{ w.slug }}">
+    <div class="topic-body">
+      <h3>{{ w.name }}</h3>
+      <p class="muted small" style="margin:0;">
+        {{ w.section_name }} - {{ w.reviewed }} reviewed - avg confidence {{ w.avg_conf | round(1) }}/5
+      </p>
+    </div>
+    <div class="stats">
+      <span class="stat-pill warn">{{ w.avg_conf | round(1) }}/5 conf</span>
+    </div>
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if recent %}
+<h2 style="margin-top:32px;">Recently studied</h2>
+<div class="qlist">
+  {% for p in recent %}
+  <a class="qlist-row" href="/section/{{ p.question.topic.section.slug }}/{{ p.question.topic.slug }}/{{ p.question.slug }}">
+    <span class="status-dot {{ p.status.value }}"></span>
+    <span class="qtitle">
+      {{ p.question.title }}
+      <div class="muted small">
+        {{ p.question.topic.section.name }} / {{ p.question.topic.name }} -
+        reviewed {{ p.last_reviewed_at.strftime('%Y-%m-%d %H:%M') }}
+      </div>
+    </span>
+    <span class="qmeta">
+      {% if p.confidence %}<span class="stat-pill warn">{{ p.confidence }}/5</span>{% endif %}
+      <span class="diff diff-{{ p.question.difficulty.value }}">{{ p.question.difficulty.value }}</span>
+    </span>
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,498 @@
+section: company
+topic:
+  slug: company-meta
+  name: Meta - Speed, Product Sense, Scalability
+  description: Meta's fast-paced coding loop, product-flavored system design, and the engineering culture themes (move fast, monorepo, GraphQL, Hack/PHP heritage, mobile-first) that shape its interview signals.
+  sort_order: 40
+
+resources:
+  - title: Meta Engineering Blog
+    url: https://engineering.fb.com/
+    description: Meta's official engineering blog. Posts on TAO, News Feed, Hack/HHVM, React, PyTorch, infrastructure, observability and ML systems.
+  - title: Meta - SWE onsite prep
+    url: https://www.metacareers.com/swe-prep-onsite
+    description: Meta's official prep guide for software-engineering onsite interviews; lists the rounds and signals.
+  - title: Interviewing.io - Facebook software engineer interview
+    url: https://www.interviewing.io/blog/facebook-software-engineer-interview
+    description: Anonymized reports on Meta loops, pacing, and the "two questions per coding round" format.
+  - title: About Meta - Engineering
+    url: https://about.meta.com/engineering/
+    description: High-level overview of Meta engineering organization and values.
+
+questions:
+  - slug: meta-interview-style-overview
+    title: What's distinctive about Meta's interview loop?
+    difficulty: medium
+    frequency: high
+    tags: [meta, interview-style]
+    source_repo: interviewing-io
+    source_url: https://www.interviewing.io/blog/facebook-software-engineer-interview
+    source_section: Facebook software engineer interview process
+    body: |
+      Meta is famous for fast-paced coding rounds and
+      product-flavored system design. What does the loop
+      look like and how does its pacing compare to other
+      FAANG companies?
+    answer:
+      hint: Two-questions-per-coding-round pacing; product-flavored system design; "Jedi" behavioral round; less script than Amazon, less algorithmic than Google.
+      brief: |
+        Standard Meta SWE loop (E4/E5):
+
+        - Phone screen - 45 min, typically 2 coding
+          questions sharing the time.
+        - Onsite Coding round 1 - 45 min, 2 LeetCode-style
+          questions. High pace - need pattern recognition
+          AND clean, working code.
+        - Onsite Coding round 2 - same format.
+        - System Design (E5+) - product-flavored ("design
+          Instagram", "design a news feed", "design
+          Messenger"). Less infra-bare-metal than Google;
+          more product-engineering thinking.
+        - Behavioral / "Jedi" round - collaboration,
+          self-awareness, conflict, "tell me about a
+          project you're proud of." Less LP-scripted than
+          Amazon.
+
+        Pacing pressure is the most cited surprise: you
+        need to clarify, code, test and discuss complexity
+        for TWO questions in 45 minutes - so ~20 min per
+        question. Most candidates underestimate this.
+      common_mistakes: |
+        - Treating coding rounds like Google (40 minutes
+          on one hard problem) - you will fail the second
+          question.
+        - Doing infra-heavy system design (Kafka, Spanner)
+          instead of product-flavored design.
+        - Treating the Jedi round as a formality.
+      related_concepts: [two-question-coding, product-system-design, jedi-round]
+    follow_ups:
+      - How strict is the two-question-per-round rule?
+      - What's the bar between E4 and E5?
+
+  - slug: meta-engineering-culture
+    title: What's Meta's engineering culture and how does it show up in interviews?
+    difficulty: easy
+    frequency: high
+    tags: [meta, culture]
+    source_repo: meta-engineering
+    source_url: https://engineering.fb.com/
+    source_section: Meta engineering values and posts
+    body: |
+      "Move fast", monorepo, internal mobility, heavy
+      product-engineering culture. How do these shape
+      what interviewers reward?
+    answer:
+      hint: Speed + impact orientation, comfort in a giant monorepo, product sense beyond the spec, and willingness to ship and iterate over perfecting.
+      brief: |
+        Cultural themes that show up in interviews:
+
+        - Move fast - Meta values shipping iterations
+          and using feature flags / gradual rollouts. In
+          system design they reward "what's the smallest
+          thing we ship to learn", not "the complete
+          architecture for year 5".
+        - Monorepo + internal tooling - everything in one
+          tree (fbsource / www). Engineers move between
+          teams easily; "bootcamp" rotates new hires
+          across several teams.
+        - Product sense - Meta engineers are expected to
+          push back on a half-specified product ask. In
+          system design they reward "who is the user, what
+          metric does this move" before drawing boxes.
+        - Mobile-first thinking - Meta's user base is
+          mobile-heavy; network constraints, battery,
+          offline behavior matter.
+        - Data-driven - A/B testing is the default; opinions
+          are tie-broken by experiment results.
+
+        Interviewers reward candidates who say "let me
+        define the metric this design is optimizing for"
+        and "what's the simplest version we could ship to
+        an A/B test next week?"
+      common_mistakes: |
+        - Treating product clarification as wasted time.
+        - Designing for "perfect" instead of "shippable
+          this quarter".
+        - Ignoring mobile / network constraints in
+          consumer-product design rounds.
+      related_concepts: [move-fast, monorepo, ab-testing, product-sense, bootcamp]
+    follow_ups:
+      - Is "move fast and break things" still the motto?
+      - What is bootcamp and how does team matching work?
+
+  - slug: meta-tech-news-feed-scale
+    title: "Meta system design - design the News Feed ranking pipeline at Meta scale."
+    difficulty: hard
+    frequency: high
+    tags: [meta, tech, system-design]
+    source_repo: meta-engineering
+    source_url: https://engineering.fb.com/
+    source_section: News Feed and ranking infrastructure posts
+    related_to: ["system-design/scalability/horizontal-vs-vertical"]
+    body: |
+      Meta serves a personalized News Feed to billions of
+      users with sub-second latency. Walk through how you
+      would design the ranking pipeline, balancing fan-out
+      cost, freshness and ranking model latency.
+    answer:
+      hint: Hybrid push/pull (fan-out-on-write for normal users, pull for celebrities), candidate retrieval + ranking model + final filter, per-user feed cache; talk about A/B and metrics.
+      brief: |
+        Canonical sketch:
+
+        1. Sources - posts, photos, reels, comments, reactions
+           land in write-optimized storage (TAO + log-structured
+           store + photo CDN paths).
+        2. Candidate retrieval - per user, build a candidate
+           set of ~thousands of posts they MIGHT see (from
+           friends, groups, pages, recommended creators).
+        3. Ranking - a learned model scores each candidate
+           for that user; features include affinity,
+           recency, content type, prior engagement.
+        4. Filter / dedupe / diversity rules.
+        5. Final feed cached per-user for a short TTL,
+           re-ranked on pagination / refresh.
+
+        Fan-out tradeoff: pure fan-out-on-write is great
+        for normal users but explodes for celebrities
+        with millions of followers. Solution: hybrid -
+        push for low-fanout authors, pull at read time
+        for high-fanout authors, merge.
+
+        Things Meta interviewers want to hear:
+        - The product metric the ranker is optimizing
+          (meaningful interactions, time-spent,
+          satisfaction surveys).
+        - How you'd A/B test ranker changes.
+        - Cost: ranking model latency dominates; pre-compute
+          embeddings, batch GPU inference.
+        - Mobile: payload size, image format selection
+          (WebP/AV1), prefetching the next N items.
+      common_mistakes: |
+        - Pure fan-out-on-write without celebrity handling.
+        - Skipping the ranking model and just talking
+          chronological feed.
+        - Ignoring mobile / network cost.
+      tradeoffs: |
+        Freshness vs cost vs personalization quality.
+        Meta historically pays more for personalization
+        quality (engagement metrics) at the cost of more
+        compute per impression.
+      related_concepts: [fan-out, candidate-generation, ranking-model, ab-testing, tao]
+    follow_ups:
+      - How do you handle the celebrity fan-out problem?
+      - How would you A/B test a new ranking feature?
+
+  - slug: meta-tech-graphql-origin
+    title: Why did Meta build GraphQL, and what's it good (and bad) at?
+    difficulty: medium
+    frequency: medium
+    tags: [meta, tech, graphql, api-design]
+    source_repo: meta-engineering
+    source_url: https://engineering.fb.com/
+    source_section: GraphQL origin
+    related_to: ["system-design/rest-vs-graphql/rest-vs-graphql-philosophy", "system-design/rest-vs-graphql/over-fetching-under-fetching"]
+    body: |
+      GraphQL came out of Meta's mobile News Feed rewrite
+      circa 2012. Why did they invent it instead of using
+      REST, and where does it actually shine vs hurt?
+    answer:
+      hint: Mobile networks were terrible; News Feed needed deeply nested data; REST forced multiple round trips and over-fetching; GraphQL lets the client declare what it wants.
+      brief: |
+        Origin story: Meta's iOS News Feed was making 10+
+        REST round trips for one screen, each round trip
+        costing a packet on a 3G network. They built
+        GraphQL so the mobile client could send ONE query
+        describing the exact shape it needed and get back
+        exactly that.
+
+        What GraphQL is good at:
+        - Mobile / high-latency clients where round trips
+          are expensive.
+        - Deeply nested, polymorphic data (a post has
+          comments has authors has photos).
+        - One API serving many client surfaces (iOS,
+          Android, web, watch) with different field needs.
+
+        What GraphQL is bad at:
+        - Simple CRUD - REST is fine and simpler.
+        - Caching - HTTP caching doesn't naturally work
+          on POST /graphql; you need persistent queries
+          or APQ.
+        - Authorization - has to be field-level, harder
+          than endpoint-level REST auth.
+        - N+1 queries on the server if you do not use a
+          DataLoader / batching layer.
+
+        Meta runs GraphQL via Relay on the client and a
+        Hack-based server with extensive batching and
+        persisted queries.
+      related_concepts: [graphql, relay, persisted-queries, dataloader]
+    follow_ups:
+      - What is a persisted query and why does Meta use them?
+      - How do you do auth in GraphQL?
+
+  - slug: meta-tech-hack-monorepo
+    title: Why does Meta still run Hack/HHVM and what does the monorepo mean for an engineer day-to-day?
+    difficulty: medium
+    frequency: low
+    tags: [meta, tech, culture, hack]
+    source_repo: meta-engineering
+    source_url: https://engineering.fb.com/
+    source_section: Hack and HHVM
+    body: |
+      Meta's www codebase is famously a giant Hack
+      monorepo (Hack being Meta's gradually-typed
+      descendant of PHP, running on HHVM). Why didn't
+      they migrate to Java/Go/Rust, and what does this
+      mean for engineers?
+    answer:
+      hint: Migration cost vs benefit; HHVM is fast; gradual typing migrated PHP safely; monorepo enables huge codemods and fearless refactors.
+      brief: |
+        Why Hack/HHVM:
+
+        - PHP was Meta's original language; rewriting the
+          entire product surface was never a sensible
+          investment.
+        - HHVM (Meta's PHP runtime) achieves performance
+          competitive with JIT'd Java/Go for their
+          workload after years of work.
+        - Hack added gradual typing, async/await, generics
+          and many modern features to the same codebase
+          so engineers could keep moving while the language
+          modernized underneath them.
+
+        Monorepo effects:
+
+        - One commit can change thousands of files atomically
+          (codemods). Refactors that would take quarters in
+          a polyrepo happen in days.
+        - Strong dependency analysis - build systems
+          (Buck/Buck2) only rebuild what changed.
+        - Internal mobility is easy - no per-repo onboarding.
+        - Trunk-based development with feature flags is the
+          norm; long-lived branches are rare.
+
+        Interview signal: Meta values engineers comfortable
+        in a huge unfamiliar codebase, who use codemods
+        and tooling rather than greenfielding.
+      related_concepts: [hack, hhvm, monorepo, codemods, buck]
+    follow_ups:
+      - How do you onboard to a multi-million-line monorepo?
+      - Do Meta engineers also write a lot of C++/Python?
+
+  - slug: meta-behavioral-ambiguous-project
+    title: "Meta behavioral - tell me about a time you worked on an ambiguous project."
+    difficulty: medium
+    frequency: high
+    tags: [meta, behavioral, jedi]
+    source_repo: meta-engineering
+    source_url: https://www.metacareers.com/swe-prep-onsite
+    source_section: Behavioral signals
+    body: |
+      A signature Meta behavioral prompt. They want to
+      see how you operate when the spec is half-written
+      and the team doesn't agree on the goal.
+    answer:
+      hint: Concrete project, what was ambiguous, how you decomposed it into shippable pieces, how you aligned stakeholders, what you actually shipped.
+      brief: |
+        Strong STAR pattern:
+
+        - S: a project that started with vague goals or
+          conflicting stakeholder asks.
+        - T: why you - your role and why this was yours
+          to clarify.
+        - A: how you reduced ambiguity. Concretely:
+          1. Wrote down the metric you would move and got
+             stakeholders to agree.
+          2. Defined the smallest end-to-end thing you
+             could ship to learn.
+          3. Set checkpoints with explicit kill / pivot
+             criteria.
+        - R: what you shipped, what the metric did, what
+          you killed or kept.
+
+        Meta's "Jedi" round especially rewards:
+        - You acted in the face of ambiguity (didn't wait
+          for spec).
+        - You drove ALIGNMENT (didn't just plow ahead).
+        - You shipped iteratively (didn't disappear for
+          a quarter).
+        - You were honest about what didn't work.
+      common_mistakes: |
+        - Story where everything was clear and you
+          executed - misses the prompt.
+        - Stories where you "led" without naming the
+          metric or the shipped artifact.
+        - Blaming PM for the ambiguity.
+      related_concepts: [ambiguity, alignment, ship-iteratively, kill-criteria]
+    follow_ups:
+      - What's the smallest thing you shipped to learn?
+      - Did you ever decide to kill the project?
+
+  - slug: meta-behavioral-conflict
+    title: "Meta behavioral - tell me about a conflict with a peer and how you resolved it."
+    difficulty: medium
+    frequency: high
+    tags: [meta, behavioral, jedi]
+    source_repo: meta-engineering
+    source_url: https://www.metacareers.com/swe-prep-onsite
+    source_section: Behavioral signals
+    body: |
+      Meta's Jedi round consistently includes a conflict
+      question. They want self-awareness and the ability
+      to disagree without damaging trust.
+    answer:
+      hint: Concrete technical/process conflict; specific things you tried; what you learned about yourself.
+      brief: |
+        Things Meta listens for:
+
+        - You can describe the OTHER person's view
+          accurately and charitably.
+        - You name a concrete action you took to resolve
+          it (1:1, escalation, shared experiment).
+        - You owned your part of the conflict.
+        - You learned something durable about your own
+          collaboration style.
+
+        Anti-patterns:
+        - "We had no conflicts on my team" - red flag.
+        - "They were just wrong" - fails self-awareness.
+        - "I escalated to my manager" - fine, but only as
+          one of several actions, and only after direct
+          conversation.
+      common_mistakes: |
+        - Choosing a low-stakes conflict.
+        - Throwing the peer under the bus.
+        - No lasting behavior change.
+      related_concepts: [conflict-resolution, self-awareness, charitable-framing]
+    follow_ups:
+      - What did you learn about yourself?
+      - How is your relationship with that person now?
+
+  - slug: meta-followup-ab-testing
+    title: "Meta follow-up - how would you A/B test a controversial product change?"
+    difficulty: medium
+    frequency: medium
+    tags: [meta, tech, ab-testing]
+    source_repo: meta-engineering
+    source_url: https://engineering.fb.com/
+    source_section: Experimentation infrastructure
+    body: |
+      A common Meta system-design follow-up: you've
+      designed feature X; how do you measure whether to
+      ship it? They want to hear experiment design,
+      metrics, guardrails.
+    answer:
+      hint: Pick a primary metric, define guardrail metrics, allocate a hold-out, talk power and duration, watch novelty and network effects.
+      brief: |
+        Framework:
+
+        - Primary metric - the one thing this change is
+          supposed to move (e.g. meaningful interactions
+          per session).
+        - Guardrail metrics - things that must NOT
+          degrade (latency, crash rate, time spent,
+          reports per user).
+        - Allocation - typical Meta ramp: 1% -> 10% -> 50%
+          -> 100% over days/weeks. Always keep a long-term
+          hold-out (~1%) to measure compound effects.
+        - Power and duration - compute the sample size
+          needed to detect the smallest interesting effect;
+          run at least one full weekly cycle.
+        - Network effects - changes to messaging/social
+          features need cluster-randomized experiments
+          (whole friend graphs treated together) or you
+          will mis-measure.
+        - Novelty effects - the first week of any change
+          shows fake lift; trust the steady state.
+
+        Meta interviewers love when you mention long-term
+        hold-outs and network effects unprompted.
+      related_concepts: [ab-testing, guardrail-metrics, holdout, network-effects, novelty]
+    follow_ups:
+      - When is an A/B test not appropriate?
+      - How long do you keep the long-term hold-out?
+
+  - slug: meta-followup-mobile-constraints
+    title: "Meta follow-up - what mobile-specific constraints did you consider in this design?"
+    difficulty: medium
+    frequency: medium
+    tags: [meta, tech, mobile]
+    source_repo: meta-engineering
+    source_url: https://engineering.fb.com/
+    source_section: Mobile engineering
+    body: |
+      Almost every Meta consumer-product system design
+      includes "what about mobile?" Candidates who only
+      think about backend get marked down.
+    answer:
+      hint: Network round trips, payload size, battery, offline behavior, app size, prefetching, image/video format choice.
+      brief: |
+        Mobile constraints worth naming:
+
+        - Network: round trips are expensive on 3G/4G; one
+          batched request beats five small ones; use
+          GraphQL persisted queries or batched REST.
+        - Payload size: gzip/brotli on the wire; choose
+          image formats (WebP/AV1) and resize server-side.
+        - Battery: avoid frequent wakeups; coalesce
+          background work; respect Doze / low-power modes.
+        - Offline: optimistic UI, local cache, queue
+          mutations and replay on reconnect with
+          idempotency.
+        - App size: every MB of binary size costs install
+          rate in emerging markets; lazy-load features.
+        - Prefetching: predict the next screen and warm
+          the cache during idle time.
+
+        Meta engineers think about emerging-market users
+        on low-end Android devices as a real constraint,
+        not a footnote.
+      related_concepts: [mobile-first, prefetching, optimistic-ui, payload-size, battery]
+    follow_ups:
+      - How do you handle offline writes safely?
+      - What's the cost of an extra MB in your APK?
+
+  - slug: meta-curveball-bootcamp-team-matching
+    title: "Meta curveball - which team do you want to join, and why now?"
+    difficulty: medium
+    frequency: medium
+    tags: [meta, behavioral, surprise, bootcamp]
+    source_repo: meta-engineering
+    source_url: https://www.metacareers.com/swe-prep-onsite
+    source_section: Bootcamp and team matching
+    body: |
+      Meta hires generalists, sends new hires through
+      bootcamp, and only after that matches them to a
+      team. So they ask about team interest LATER and
+      more openly than other companies. Candidates who
+      treat it as a "pick one" trap often miss the
+      signal.
+    answer:
+      hint: Show genuine interest in a couple of areas, frame yourself as a generalist who would thrive in bootcamp, name the kind of problem you want to work on (not the team name).
+      brief: |
+        How to handle it:
+
+        - Don't commit hard to one team - bootcamp will
+          re-match you anyway.
+        - Express genuine interest in 2-3 problem domains
+          ("ranking", "messaging infra", "developer
+          tools", "AI inference infra").
+        - Talk about what you want to LEARN, not just
+          what you already know.
+        - Show that you are comfortable with the bootcamp
+          model - rotating across teams and meeting people
+          before picking.
+
+        Meta is hiring you for adaptability across a giant
+        company over a decade, not for one team's needs
+        next quarter. The bootcamp question tests fit
+        with that model.
+      common_mistakes: |
+        - "I will only join the X team" - mismatched with
+          how matching works.
+        - "I have no preferences" - reads as low signal.
+      related_concepts: [bootcamp, team-matching, generalist]
+    follow_ups:
+      - How does bootcamp team matching actually work?
+      - What if I end up not loving my match?

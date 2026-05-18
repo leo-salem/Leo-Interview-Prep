@@ -1,0 +1,301 @@
+section: system-design
+topic:
+  slug: database-sharding
+  name: Database Sharding
+  description: Splitting a dataset across nodes - strategies, shard keys, and the pain of resharding.
+  sort_order: 140
+
+resources:
+  - title: "System Design Primer - Sharding"
+    url: https://github.com/donnemartin/system-design-primer
+    description: Donne Martin's notes on sharding strategies, hot spots, and operational drawbacks.
+  - title: "Shard (database architecture) - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Shard_(database_architecture)
+    description: General overview of horizontal partitioning, shared-nothing architecture, and known disadvantages.
+
+questions:
+  - slug: what-is-sharding
+    title: What is database sharding and how is it different from partitioning?
+    difficulty: easy
+    frequency: high
+    tags: [sharding, partitioning, scalability]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Shard_(database_architecture)
+    source_section: "Database architecture"
+    body: |
+      Define sharding for an interviewer and contrast it with the related but distinct
+      idea of partitioning a single database.
+    answer:
+      hint: Partitioning splits a table; sharding splits across servers.
+      brief: |
+        A shard is a horizontal partition of data inside a database or search engine,
+        and each shard typically lives on a separate server. Sharding extends horizontal
+        partitioning by spreading those partitions across multiple physical instances,
+        rather than keeping them on the same machine.
+
+        Partitioning by itself is a single-server optimization - it lets the engine prune
+        irrelevant rows from queries. Sharding is a scaling strategy - it lets you handle
+        a dataset or write throughput that no single machine can serve. Every shard runs
+        a full database engine and the application or a proxy chooses which shard to
+        query.
+      related_concepts: [horizontal-partitioning, vertical-partitioning, federation]
+    follow_ups:
+      - What is vertical partitioning and when would you use it?
+      - Why is sharding considered a shared-nothing architecture?
+
+  - slug: sharding-strategies
+    title: Compare range, hash, and directory-based sharding strategies.
+    difficulty: medium
+    frequency: high
+    tags: [sharding, range, hash, directory]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "Sharding"
+    body: |
+      Walk through the three classic ways to decide which shard a row lives on. Cover
+      the access pattern that fits each one best and the failure mode to watch for.
+    answer:
+      hint: Range scans well but skews; hash spreads well but kills range queries; directory is flexible but adds a hop.
+      brief: |
+        Range sharding splits the keyspace into ordered intervals - e.g. users A-F on
+        shard 1, G-M on shard 2. Range queries are efficient because consecutive keys
+        live together, but a popular prefix or a monotonically increasing key (like a
+        timestamp) creates a hot shard.
+
+        Hash sharding applies a hash function to the shard key and uses the result to
+        pick a shard. This spreads load evenly even with skewed inputs, but destroys any
+        range or ordering query - you cannot ask for "all users with last name M-N" in
+        one shard.
+
+        Directory or lookup sharding keeps a separate lookup table that maps shard key to
+        shard id. This is the most flexible (you can rebalance one key at a time) but the
+        directory itself becomes a bottleneck and a point of failure that must be
+        replicated and cached.
+      tradeoffs: |
+        Locality vs distribution vs flexibility. You cannot win all three.
+      related_concepts: [consistent-hashing, hot-shard]
+    follow_ups:
+      - Why is consistent hashing a particularly good hash-sharding scheme?
+      - How does a directory-based scheme handle the failure of the directory itself?
+
+  - slug: choosing-shard-key
+    title: How do you choose a good shard key?
+    difficulty: hard
+    frequency: high
+    tags: [shard-key, design, hot-spot]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "Sharding - Disadvantages"
+    body: |
+      You are sharding a multi-tenant SaaS database. Should you shard by tenant_id,
+      user_id, or something else? Walk through the criteria.
+    answer:
+      hint: High cardinality, even distribution, and aligned with your dominant query.
+      brief: |
+        A good shard key has three properties. First, high cardinality so the data can
+        actually be split into many shards. Second, an even access distribution so no
+        single shard becomes a hot spot. Third, alignment with your dominant query
+        pattern, so most reads and writes hit one shard.
+
+        For multi-tenant SaaS, tenant_id usually wins because almost every query is
+        scoped to one tenant, so a single shard serves the whole request. The catch is
+        whale tenants: one customer with 1000x the activity of others creates an
+        unbalanced shard. Mitigations include splitting whales onto dedicated shards or
+        using a composite key like (tenant_id, user_id).
+      deep: |
+        The shard key is one of the hardest things to change later - once data is placed,
+        moving it requires resharding. So the cost of a wrong choice compounds. The
+        primer specifically calls out that a set of power users on a shard can result in
+        increased load to that shard compared to others, which is the textbook failure
+        mode.
+
+        It also matters that the shard key is present on every read. If a frequent query
+        cannot supply the shard key, the routing layer has to fan the query out to every
+        shard (scatter-gather), which scales poorly.
+      common_mistakes: |
+        Using auto-incrementing primary keys as the shard key - all new writes land on
+        one shard.
+      tradeoffs: |
+        Query locality (favor a coarse key like tenant_id) vs load balance (favor a fine
+        key like a hashed user_id).
+      related_concepts: [hot-shard, scatter-gather, composite-keys]
+    follow_ups:
+      - What is a scatter-gather query and why is it expensive?
+      - How would you handle a single tenant that outgrows one shard?
+
+  - slug: hot-shard-problem
+    title: What is a hot shard and how do you mitigate it?
+    difficulty: medium
+    frequency: high
+    tags: [hot-shard, skew, load-balancing]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "Sharding - Disadvantages"
+    body: |
+      Two of your ten shards are running at 90% CPU while the rest sit at 20%.
+      Diagnose and propose fixes.
+    answer:
+      hint: Look for skewed keys, viral content, or time-based partitioning gone wrong.
+      brief: |
+        A hot shard is one that gets disproportionately more reads or writes than its
+        peers. Common causes are a low-cardinality shard key (so a few values dominate),
+        a viral resource (celebrity user, trending article), or a time-based key where
+        all new writes land on today's shard.
+
+        Mitigations include picking a higher-cardinality or hashed key, splitting the hot
+        partition further (sub-sharding by user_id within tenant_id), caching the hot
+        objects in front of the shard, or pinning the hot key to a dedicated, more
+        powerful shard.
+      tradeoffs: |
+        Most mitigations either change the shard key (expensive resharding) or add
+        machinery (cache layer, dedicated shards) that increases operational cost.
+      related_concepts: [skew, caching, shard-key]
+    follow_ups:
+      - How would you detect a hot shard before it goes critical?
+      - When would you add a cache instead of resharding?
+
+  - slug: resharding-pain
+    title: Why is resharding so painful, and how can you minimize it?
+    difficulty: hard
+    frequency: medium
+    tags: [resharding, rebalancing, operations]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "Sharding - Disadvantages"
+    body: |
+      Your business has 10x'd in a year and the existing 8-shard cluster is saturated.
+      You need to move to 16 or 32 shards. Why is this hard?
+    answer:
+      hint: You're rewriting most of your data while serving live traffic.
+      brief: |
+        Resharding moves data between physical machines, usually while production traffic
+        keeps writing. With naive modulo hashing, doubling the shard count moves roughly
+        half the data; cutovers must coordinate so no row is read from the old shard
+        after it has been written to the new one. Mistakes show up as silent data loss.
+
+        Consistent hashing reduces the volume moved on a topology change to roughly K/N
+        keys per added node, instead of half the dataset. Other tactics include
+        double-writing to old and new shards during a transition, using a vnodes scheme
+        so movement happens at a fine grain, and pre-splitting partitions so growth is
+        just node addition rather than re-keying.
+      deep: |
+        The primer explicitly notes that consistent hashing can reduce the amount of
+        transferred data when resharding. In a Cassandra or Dynamo-style cluster, each
+        physical node owns many virtual nodes on the ring, and adding a node steals
+        ranges from existing peers without disturbing the rest of the keyspace.
+
+        Even with good tooling, the operational risk is real: throughput drops while the
+        cluster is moving bytes, replication backlogs grow, and a bug in the cutover can
+        corrupt data in ways that are hard to detect quickly. This is why teams
+        over-provision shard counts up front and try to delay sharding until they truly
+        need it.
+      common_mistakes: |
+        Believing modulo hashing is fine because "we'll just double". The cutover is the
+        problem, not the hash function.
+      tradeoffs: |
+        Up-front complexity (pre-splitting, consistent hashing, vnodes) vs the certainty
+        of a painful resharding later.
+      related_concepts: [consistent-hashing, vnodes, double-writes]
+    follow_ups:
+      - How do vnodes change the resharding story?
+      - What does Vitess's "VReplication" do during a reshard?
+
+  - slug: cross-shard-queries
+    title: How do you handle queries that span multiple shards?
+    difficulty: hard
+    frequency: medium
+    tags: [cross-shard, joins, scatter-gather]
+    source_repo: donnemartin/system-design-primer
+    source_url: https://github.com/donnemartin/system-design-primer
+    source_section: "Sharding - Disadvantages"
+    body: |
+      Most of your queries hit one shard, but the analytics dashboard needs "top 10
+      products across all tenants by revenue". How do you serve it?
+    answer:
+      hint: Scatter-gather, denormalize, or use a separate analytical store.
+      brief: |
+        Cross-shard queries break the locality assumption that makes sharding fast. You
+        have three options: scatter-gather (send the query to every shard and merge
+        results in the routing layer), denormalize (maintain a global summary table that
+        is updated on every write), or copy the data into an analytical store (warehouse
+        or OLAP engine) and run the query there.
+
+        Scatter-gather works for low-cardinality result sets but its latency is bounded
+        by the slowest shard and it adds load to every shard for every query.
+        Denormalization is efficient but moves the consistency problem into the
+        application. Offloading to a warehouse is the common choice for true analytics
+        because it isolates the workload from operational traffic.
+      tradeoffs: |
+        Real-time accuracy vs operational impact. Most teams accept stale analytics in
+        exchange for not crushing the operational cluster.
+      related_concepts: [scatter-gather, cqrs, data-warehouse]
+    follow_ups:
+      - Why is scatter-gather latency bounded by the slowest shard?
+      - How does CQRS interact with a sharded write store?
+
+  - slug: failover-and-replication-per-shard
+    title: How do replication and failover work when the database is sharded?
+    difficulty: medium
+    frequency: medium
+    tags: [replication, failover, availability]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Shard_(database_architecture)
+    source_section: "Disadvantages"
+    body: |
+      Sharding splits writes across machines. How do you make the resulting cluster
+      survive node failures?
+    answer:
+      hint: Replicate each shard, not the cluster as a whole.
+      brief: |
+        Each shard needs its own replicas, just as a single unsharded database would.
+        Typical setups have a primary and one or two replicas per shard, with automatic
+        failover scoped to that shard. The Wikipedia article notes that failover servers
+        must maintain copies of all shards they may take over, and backup coordination
+        across shards is significantly harder than for a single database.
+
+        The challenge is operational scale: ten shards with two replicas each is 30
+        machines and 10 independent failover stories. Tools like Vitess, Citus, or
+        cloud-managed sharded services exist mainly to take that operational burden off
+        the application team.
+      common_mistakes: |
+        Forgetting that a single shard failure can take down a portion of the application
+        even when the rest of the cluster is healthy.
+      related_concepts: [replication, primary-replica, vitess]
+    follow_ups:
+      - What does it mean for a shard to be "in degraded mode" during failover?
+      - Why is taking a consistent backup across shards hard?
+
+  - slug: when-not-to-shard
+    title: When should you NOT shard?
+    difficulty: medium
+    frequency: high
+    tags: [sharding, premature-optimization, scaling]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Shard_(database_architecture)
+    source_section: "Practical considerations"
+    body: |
+      A team is planning to shard their 50GB Postgres because traffic is growing. Argue
+      against sharding too early.
+    answer:
+      hint: Replicas, bigger boxes, and read caches buy a lot of headroom first.
+      brief: |
+        The Wikipedia article on sharding warns explicitly that sharding a table before
+        it has been optimized locally introduces unnecessary complexity, and recommends
+        sharding only after other strategies prove insufficient. 50GB is well within the
+        comfort zone of a single primary, especially when the hot working set fits in
+        RAM.
+
+        Cheaper alternatives to try first: vertical scaling (bigger CPU and SSD), read
+        replicas for read-heavy workloads, federation (splitting unrelated tables into
+        their own databases), aggressive caching with Redis, and query tuning. Each of
+        these is reversible; sharding usually is not.
+      common_mistakes: |
+        Sharding because the database might be slow someday, instead of measuring what is
+        actually slow today.
+      tradeoffs: |
+        Buying more single-node capacity costs more dollars; sharding costs more
+        engineering. Pick the cheaper resource.
+      related_concepts: [federation, replication, caching, query-tuning]
+    follow_ups:
+      - What is federation and how does it differ from sharding?
+      - At what dataset size do most teams find sharding unavoidable?

@@ -1,0 +1,626 @@
+section: system-design
+topic:
+  slug: proxy-vs-reverse-proxy
+  name: Proxy vs Reverse Proxy
+  description: Forward proxy vs reverse proxy, common reverse-proxy roles (TLS termination, caching, load balancing, auth), CONNECT method, transparent proxies, and comparison to API gateway.
+  sort_order: 175
+
+resources:
+  - title: "Reverse proxy (Wikipedia)"
+    url: https://en.wikipedia.org/wiki/Reverse_proxy
+    description: Definition, common uses (load balancing, TLS termination, caching, compression, content routing, auth), risks.
+  - title: "Proxy server (Wikipedia)"
+    url: https://en.wikipedia.org/wiki/Proxy_server
+    description: Forward proxy types (anonymous, transparent), filtering/monitoring, caching, CONNECT method, comparison with reverse proxies.
+  - title: "HTTP tunnel (Wikipedia)"
+    url: https://en.wikipedia.org/wiki/HTTP_tunnel
+    description: HTTP CONNECT method for TCP tunneling through proxies; HTTPS usage.
+  - title: "API gateway (Wikipedia)"
+    url: https://en.wikipedia.org/wiki/API
+    description: API gateway responsibilities (routing, auth, throttling, transformation).
+
+questions:
+  - slug: forward-vs-reverse-proxy
+    title: What's the difference between a forward proxy and a reverse proxy?
+    difficulty: easy
+    frequency: high
+    tags: [proxy, reverse-proxy, networking, fundamentals]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Reverse_proxy
+    source_section: "Reverse proxy - introduction / comparison"
+    body: |
+      A new hire asks why your company uses Nginx in two places -
+      once on employees' laptops to filter outbound traffic, and
+      once in front of the production cluster. Explain the
+      difference between a forward proxy and a reverse proxy.
+    answer:
+      hint: Forward proxy hides/serves clients (sits next to the client). Reverse proxy hides/serves servers (sits next to the server).
+      brief: |
+        Per Wikipedia:
+        - A proxy server is "a server application that acts as
+          an intermediary between a client requesting a
+          resource and the server then providing that resource."
+        - A reverse proxy "appears to any client to be an
+          ordinary web server, but in reality merely acts as an
+          intermediary that forwards the client's requests to
+          one or more ordinary web servers."
+
+        Forward proxy:
+        - Sits between clients and the open internet.
+        - Configured on the client side (browser proxy
+          settings, OS proxy config, corporate MITM appliance).
+        - Used for: outbound filtering, caching, anonymity,
+          access control, content scanning.
+
+        Reverse proxy:
+        - Sits between the open internet and a pool of backend
+          servers.
+        - Configured on the server side; clients are unaware.
+        - Used for: TLS termination, load balancing, caching,
+          compression, content routing, auth, DDoS protection.
+
+        Direction is the key: forward = "protects the client";
+        reverse = "protects the server."
+      deep: |
+        Per Wikipedia's proxy-server article: "Transparent
+        proxies intercept communications without special client
+        configuration, while reverse proxies accept external
+        requests and forward them to internal servers,
+        protecting backend infrastructure rather than clients."
+
+        Mental model:
+        - Forward proxy: 100 employees -> 1 corporate proxy ->
+          internet. The proxy sees who in the company is
+          accessing what.
+        - Reverse proxy: 1M internet users -> 1 Nginx -> 50
+          backend app servers. The Nginx hides how many
+          backends there are.
+
+        Same Nginx binary; opposite role depending on config.
+
+        Concrete examples:
+        - Forward proxy: Squid in a corporate network; a
+          school's web filter; a VPN exit node; the proxy
+          configured in your browser to debug with Charles or
+          Fiddler.
+        - Reverse proxy: Cloudflare in front of your site;
+          Nginx in front of multiple Tomcats; ALB in front of
+          ECS tasks; Envoy as a service-mesh sidecar.
+
+        Some products do both: Squid can act as either; Nginx
+        is famous for both modes.
+      related_concepts: [proxy, reverse-proxy, nginx, intermediaries, network-architecture]
+    follow_ups:
+      - Why doesn't the client need to know about a reverse proxy?
+      - When does a VPN qualify as a forward proxy?
+
+  - slug: reverse-proxy-roles
+    title: What are the common roles of a reverse proxy in production?
+    difficulty: medium
+    frequency: high
+    tags: [reverse-proxy, nginx, tls, load-balancing, caching]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Reverse_proxy
+    source_section: "Common Uses (Load Balancing, TLS Termination, Caching, Content Routing, Authentication)"
+    body: |
+      Your team is putting Nginx in front of a fleet of app
+      servers. List the responsibilities a reverse proxy
+      typically takes on, with one-sentence rationale for each.
+    answer:
+      hint: TLS termination, load balancing, caching, compression, content routing, auth, DDoS protection.
+      brief: |
+        Per Wikipedia, common reverse-proxy uses:
+
+        - Load balancing: "Large websites deploy reverse proxies
+          to balance the load between internal servers."
+        - TLS termination: handle encryption "that web servers
+          might otherwise manage." Some use specialized
+          hardware to "offload the task" of encryption
+          processing.
+        - Caching and compression: "Reduce latency by caching
+          content and implementing compression in order to
+          speed up loading times." Called "web acceleration."
+        - Content routing: "Inspect HTTP headers" and URLs to
+          direct requests to appropriate backend servers,
+          allowing one public IP to serve multiple
+          applications.
+        - Authentication: "Add access authentication to a web
+          server that does not have any."
+        - Attack protection: "Protect against attacks like
+          DDoS through application firewall capabilities."
+
+        So in production a single Nginx might do TLS, log every
+        request, gzip responses, cache static assets, round-
+        robin to 10 app servers, route /api/ to the API service
+        and /static/ to an object store, and reject obvious
+        attack patterns.
+      deep: |
+        Why centralize all this in the reverse proxy?
+
+        - TLS in one place: certificates and private keys live
+          on the reverse proxy. Backend app servers get plain
+          HTTP. Easier rotation, easier hardware acceleration,
+          one place to patch.
+
+        - Backend independence: backends can run any language/
+          framework and don't worry about gzip, HTTP/2, TLS, or
+          client headers. They just speak boring HTTP/1.1 on
+          the loopback.
+
+        - Single point of policy: rate limits, geo blocks, WAF
+          rules apply at the edge. Backends trust the proxy.
+
+        - Single point of observability: every request flows
+          through the proxy, so its access log is the system's
+          authoritative request log.
+
+        Tradeoffs Wikipedia notes: "Security concerns include
+        potential vulnerabilities when decrypting traffic, the
+        possibility of becoming a single point of failure, and
+        exposure risks if third parties access private
+        encryption keys."
+
+        Mitigation: run reverse proxies in HA pairs (active/
+        passive or active/active), put the TLS keys in an HSM
+        or secret manager, and ensure backends can serve
+        directly in an emergency (escape hatch).
+      related_concepts: [tls-termination, load-balancing, caching, compression, waf]
+    follow_ups:
+      - Why do CDNs essentially act as reverse proxies?
+      - When should TLS NOT be terminated at the edge?
+
+  - slug: http-connect-method
+    title: What does the HTTP CONNECT method do, and why is it needed?
+    difficulty: medium
+    frequency: medium
+    tags: [http, connect, proxy, https, tunneling]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/HTTP_tunnel
+    source_section: "HTTP CONNECT method - How TCP Tunneling Works"
+    body: |
+      Your browser is configured to use a forward proxy at work.
+      When you visit https://stripe.com, what HTTP method does
+      the browser send to the proxy first, and why?
+    answer:
+      hint: CONNECT - asks the proxy to set up a raw TCP tunnel so end-to-end TLS works.
+      brief: |
+        Per Wikipedia's HTTP tunnel article: CONNECT is "the
+        standardized" approach to HTTP tunneling. The client
+        uses CONNECT to "ask an HTTP proxy server to forward
+        the TCP connection to the desired destination." The
+        proxy establishes the TCP connection, and after that
+        "only the initial connection request is HTTP - after
+        that, the server simply proxies the established TCP
+        connection."
+
+        For HTTPS:
+        - Browser sends `CONNECT stripe.com:443 HTTP/1.1` to
+          the forward proxy.
+        - Proxy opens a TCP socket to stripe.com:443.
+        - Proxy replies `HTTP/1.1 200 OK`.
+        - Browser does TLS handshake with stripe.com THROUGH
+          the proxy. Proxy sees only encrypted bytes.
+
+        Without CONNECT, the proxy would either have to MITM
+        the TLS handshake (re-encrypt with its own cert,
+        breaking end-to-end TLS) or refuse HTTPS entirely.
+      deep: |
+        Wikipedia notes "this is how a client behind an HTTP
+        proxy can access websites using SSL or TLS." Without
+        CONNECT, HTTPS through a proxy is fundamentally broken:
+        TLS requires a direct TCP path so cert validation, key
+        exchange, and stream encryption work end to end.
+
+        Limits:
+        - "The HTTP CONNECT method can not forward UDP
+          connection, unless the MASQUE method is used for QUIC."
+          That matters now that HTTP/3 over QUIC (UDP) is
+          rolling out - traditional CONNECT can't tunnel it.
+        - Proxies can restrict CONNECT - "port limitations,
+          host whitelisting, or traffic inspection to verify
+          SSL usage." Most corporate proxies allow CONNECT only
+          to port 443.
+
+        Corporate MITM proxies bypass this by installing the
+        proxy's own root CA on every employee's machine, then
+        terminating TLS at the proxy and re-encrypting with a
+        cert chained to that internal root. The browser sees a
+        valid cert (the internal root is trusted). This is
+        common in regulated industries; it's also why visiting
+        a personal banking site from a work laptop should be
+        treated as fully visible to the employer.
+
+        Reverse proxies don't usually involve CONNECT - clients
+        send normal GET/POST to the reverse proxy, which is
+        terminating TLS itself.
+      common_mistakes: |
+        Thinking the forward proxy "reads" HTTPS traffic with
+        CONNECT. With plain CONNECT it only sees the hostname
+        and encrypted bytes. To read the body, the proxy would
+        have to actively MITM with a trusted cert.
+      related_concepts: [tls, https, proxy, tunneling, quic, masque]
+    follow_ups:
+      - How does QUIC complicate corporate proxying?
+      - What information does a forward proxy still see when it can't decrypt?
+
+  - slug: transparent-proxies
+    title: What is a transparent proxy?
+    difficulty: easy
+    frequency: medium
+    tags: [proxy, transparent, networking, caching]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Proxy_server
+    source_section: "Transparent proxies"
+    body: |
+      Your home ISP is suspected of intercepting and caching web
+      traffic without any setting in your browser. What kind of
+      proxy is that, and how does it work?
+    answer:
+      hint: Transparent proxy = intercepts traffic at the network layer; no client configuration; user often doesn't know it's there.
+      brief: |
+        Per Wikipedia: "Transparent proxies identify themselves
+        as proxies and can retrieve originating IP information
+        through HTTP headers like X-Forwarded-For, primarily
+        benefiting website caching." More broadly, transparent
+        proxies "intercept communications without special
+        client configuration."
+
+        A typical setup:
+        - Network gear (ISP router, corporate firewall) is
+          configured to redirect outbound port-80 traffic to a
+          proxy.
+        - The client thinks it's connecting directly to the
+          server.
+        - The proxy responds (or fetches from origin) and
+          returns the result.
+        - The client never set a proxy in its config.
+
+        Common uses:
+        - ISP-level caching of popular static content.
+        - Corporate content filtering ("you didn't set a proxy,
+          but you can't reach Facebook").
+        - Captive portals (your laptop tries to load a webpage,
+          gets redirected to a "Accept terms" page).
+      deep: |
+        Why transparent matters:
+        - Pro: no client config, works for every device on the
+          network (phones, IoT, guest laptops).
+        - Pro: simpler rollout (one network change vs. pushing
+          settings to thousands of clients).
+        - Con: surprises users - the experience is "the
+          internet broke" rather than "the proxy rejected
+          this."
+        - Con: HTTPS is largely opaque to it (without
+          installing a MITM root cert on every device, which
+          isn't an option for an ISP).
+        - Con: violates the principle of least surprise; some
+          jurisdictions regulate it.
+
+        Why HTTPS killed most transparent proxies' usefulness:
+        - Pre-2015 most web traffic was HTTP; transparent
+          caches saved real bandwidth.
+        - Now most traffic is HTTPS; transparent proxies can
+          see destination IPs and (via SNI) hostnames, but not
+          URLs, cookies, or content.
+        - Compression, caching, content modification - all
+          impossible without breaking TLS.
+
+        X-Forwarded-For header: a transparent proxy may add it
+        so the origin server still sees the original client IP.
+        Same convention reverse proxies follow.
+      related_concepts: [proxy, isp, caching, captive-portal, https, sni]
+    follow_ups:
+      - Why don't transparent proxies work well for modern HTTPS-heavy traffic?
+      - What's the difference between a transparent proxy and a Layer 4 load balancer?
+
+  - slug: reverse-proxy-vs-load-balancer
+    title: What's the difference between a reverse proxy and a load balancer?
+    difficulty: medium
+    frequency: high
+    tags: [reverse-proxy, load-balancer, nginx, haproxy, networking]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Reverse_proxy
+    source_section: "Common Uses - Load Balancing & Performance"
+    body: |
+      A teammate uses "reverse proxy" and "load balancer"
+      interchangeably. Push back on that - what's the actual
+      relationship?
+    answer:
+      hint: Load balancing is one role of a reverse proxy. Load balancers can also work at L4 (TCP) where reverse proxies typically work at L7 (HTTP).
+      brief: |
+        Wikipedia describes load balancing as one of the
+        reverse proxy's common uses ("balance the load between
+        internal servers"). So:
+
+        - Every L7 reverse proxy CAN load balance (Nginx, Envoy,
+          HAProxy in HTTP mode, Apache HTTPD).
+        - Not every load balancer is a reverse proxy:
+          - L4 (TCP/UDP) load balancers (HAProxy in TCP mode,
+            AWS NLB, Linux IPVS) forward packets without
+            understanding HTTP. They can load balance any TCP
+            protocol (databases, SMTP, custom binary), but
+            can't do HTTP-aware things (path routing, header
+            inspection, caching).
+          - L7 reverse proxies parse HTTP, can route by URL,
+            terminate TLS, cache, compress.
+
+        Practical takeaway: when you say "reverse proxy" most
+        people picture L7 with full HTTP awareness. When you
+        say "load balancer" it could be either L4 or L7.
+      deep: |
+        Layered topology in many companies:
+        - L4 LB (AWS NLB / hardware) -> reverse proxy fleet
+          (Nginx / Envoy) -> application servers.
+        - L4 LB handles raw TCP, terminates nothing, just
+          distributes connections. Massively scalable.
+        - L7 reverse proxy handles TLS, routes by URL, caches,
+          applies WAF rules. More CPU-heavy per request but
+          smarter.
+
+        When you'd want pure L4 LB without L7 in front:
+        - Non-HTTP protocols (Postgres connection pool, gRPC
+          where you don't need HTTP-level features, raw TCP
+          services).
+        - Performance-critical where the LB shouldn't terminate
+          TLS (e.g., end-to-end TLS to the backend).
+
+        When you'd want L7 reverse proxy without separate L4:
+        - Small/medium HTTP service. Nginx alone happily
+          fronts a few backend servers and does everything.
+
+        Common confusion: AWS ALB is an L7 LB (= reverse proxy
+        with extras). AWS NLB is an L4 LB (= not really a
+        reverse proxy in the strict sense - it doesn't proxy
+        HTTP semantics, it forwards TCP).
+      related_concepts: [reverse-proxy, l4-vs-l7, load-balancing, haproxy, nginx, envoy]
+    follow_ups:
+      - Why might you want L4 in front of L7?
+      - Where does service mesh fit in this picture?
+
+  - slug: reverse-proxy-vs-api-gateway
+    title: What's the difference between a reverse proxy and an API gateway?
+    difficulty: medium
+    frequency: high
+    tags: [reverse-proxy, api-gateway, microservices, nginx]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/API
+    source_section: "API gateway responsibilities"
+    body: |
+      Your team is choosing between "just put Nginx in front" and
+      "deploy an API gateway like Kong or AWS API Gateway." What
+      do you actually get from a gateway that a vanilla reverse
+      proxy doesn't give you?
+    answer:
+      hint: API gateway = reverse proxy + API-specific features (auth, rate limit, throttling, transformation, API analytics, developer portal).
+      brief: |
+        Per Wikipedia, an API gateway is "a server that acts as
+        an API front-end [that] receives API requests, enforces
+        throttling and security policies, passes requests to
+        the back-end service and then passes the response back
+        to the requester."
+
+        Wikipedia lists its responsibilities:
+        - Request routing & transformation: "orchestrate and
+          modify requests and responses dynamically."
+        - Security & access control: "authentication,
+          authorization, security controls, and audit."
+        - Performance management: "enforces throttling policies
+          to control API usage rates."
+        - Analytics & monitoring: "collects analytics data and
+          provides caching."
+
+        Wikipedia notes gateways "can be implemented using
+        technologies such as Nginx or HAProxy" - the
+        implementation may be a reverse proxy. The difference
+        is the feature set: API key management, OAuth/JWT
+        validation, per-consumer rate limits, request/response
+        transformation, developer portals, analytics
+        dashboards - all out of the box.
+
+        Reverse proxy = transport-layer concerns. API gateway =
+        API-product concerns.
+      deep: |
+        Practical decision matrix:
+
+        Just a reverse proxy is enough when:
+        - You serve a website and one or two services.
+        - Auth lives in the app.
+        - You don't expose APIs to third parties.
+        - Rate limiting is uniform and simple.
+
+        Reach for an API gateway when:
+        - You have many microservices and want one unified
+          public API surface.
+        - You're publishing APIs to external developers (need
+          API keys, plans, portals, usage analytics).
+        - Per-consumer policies matter (gold-tier customers get
+          higher rate limits).
+        - You need request/response transformation between
+          public API shape and internal service shape.
+        - You want auth enforced consistently before requests
+          touch services.
+
+        Layered topology:
+        - CDN -> WAF -> API gateway -> service mesh -> service.
+        - Each layer is a kind of reverse proxy, with
+          progressively more semantic awareness.
+
+        Examples:
+        - Reverse proxies: Nginx, Apache, HAProxy, Caddy.
+        - API gateways: Kong, AWS API Gateway, Apigee, Tyk,
+          Azure API Management, KrakenD.
+        - Some overlap: Nginx Plus and Envoy ship API-gateway
+          features; Kong is built on top of Nginx.
+
+        Anti-pattern: building an API gateway in your own code
+        ("ApplicationController checks auth, then proxies to
+        the right service"). Reinvents a battle-tested wheel
+        badly.
+      tradeoffs: |
+        API gateways add operational complexity and another
+        thing to scale; small services don't need them. Without
+        a gateway, you'll likely reimplement auth, rate limits,
+        and analytics in every service.
+      related_concepts: [api-gateway, reverse-proxy, microservices, kong, aws-api-gateway]
+    follow_ups:
+      - Where does a service mesh's sidecar proxy fit relative to an API gateway?
+      - When does "build vs buy" tip toward a managed API gateway?
+
+  - slug: forward-proxy-uses
+    title: What are common uses of forward proxies?
+    difficulty: easy
+    frequency: medium
+    tags: [forward-proxy, filtering, caching, anonymity, networking]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Proxy_server
+    source_section: "Key Uses (Filtering and Monitoring, Caching, Anonymity)"
+    body: |
+      Outside of "your company filters Facebook," what do
+      organizations actually use forward proxies for? Pull from
+      Wikipedia's catalog.
+    answer:
+      hint: Content filtering & access control, malware scanning, caching, anonymity, logging/audit, bandwidth management.
+      brief: |
+        Wikipedia's catalogue of forward-proxy uses:
+
+        - Filtering & monitoring: "Content-filtering proxies
+          enforce acceptable use policies in organizations and
+          schools. They support user authentication, produce
+          access logs, and may scan for malware before content
+          enters networks."
+
+        - Caching: "Caching proxy servers accelerate service
+          requests by retrieving content saved from previous
+          requests... reduce upstream bandwidth costs while
+          improving performance for large organizations and
+          ISPs."
+
+        - Anonymity: "Anonymous proxies reveal themselves as
+          proxies but conceal the client's originating IP
+          address, beneficial for hiding user identity while
+          remaining detectable."
+
+        - Access control: some proxies "require logon
+          credentials to track usage."
+
+        - HTTPS tunneling: "Web proxies support the HTTP
+          CONNECT method to forward arbitrary data, commonly
+          allowing port 443 traffic for secure connections."
+      deep: |
+        How the same forward proxy can serve different goals:
+
+        Corporate IT: filter what employees can reach (no
+        gambling, no malware C2), scan downloads for malware,
+        log everything for compliance, optionally MITM HTTPS
+        with an internal root cert for deeper inspection.
+
+        School/library: block adult/gambling categories, allow
+        Google for research, log per-student usage tied to
+        login.
+
+        ISP: cache YouTube/Netflix/CDN content (in the HTTP
+        era; less effective now due to HTTPS), enforce
+        compliance with court orders.
+
+        Privacy users: route through anonymizing proxies (Tor
+        is essentially a chain of forward proxies with onion
+        encryption), masking client IP from destinations.
+
+        Cloud egress: enterprises route all outbound traffic
+        through a managed forward proxy in their VPC so DLP
+        (data loss prevention) can scan for sensitive data
+        leaving the network.
+
+        Cost of forward proxies:
+        - HTTPS limits inspection (without MITM root cert
+          installed on every endpoint).
+        - Latency: every request adds a hop.
+        - Single point of failure (mitigated with HA pairs).
+        - Privacy: users may consent to monitoring; in some
+          jurisdictions explicit notice is required.
+      related_concepts: [forward-proxy, content-filtering, dlp, mitm, anonymity, tor]
+    follow_ups:
+      - Why is corporate HTTPS inspection ethically and legally fraught?
+      - How does Tor differ from a single anonymous proxy?
+
+  - slug: x-forwarded-for-and-proxy-chains
+    title: "How do servers know the real client IP when behind a proxy chain?"
+    difficulty: medium
+    frequency: medium
+    tags: [proxy, x-forwarded-for, client-ip, networking, security]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Proxy_server
+    source_section: "Transparent proxies / X-Forwarded-For"
+    body: |
+      Your app's audit log records the requester's IP as the IP
+      of your reverse proxy, not the actual user. Walk through
+      how X-Forwarded-For is supposed to work and why you can't
+      always trust it.
+    answer:
+      hint: Each proxy in the chain appends the client IP it saw to X-Forwarded-For. Only trust it as far back as your own trusted proxies.
+      brief: |
+        Per Wikipedia's proxy-server article, transparent
+        proxies "can retrieve originating IP information
+        through HTTP headers like X-Forwarded-For." The pattern
+        generalizes to non-transparent reverse proxies too.
+
+        How it works:
+        - Client IP=1.2.3.4 connects to reverse proxy A.
+        - Proxy A appends `X-Forwarded-For: 1.2.3.4` and
+          forwards to proxy B.
+        - Proxy B appends A's IP and forwards to app: header
+          becomes `X-Forwarded-For: 1.2.3.4, <A's IP>`.
+        - App reads the leftmost IP as "the original client."
+
+        Why you can't blindly trust it: the client can send any
+        X-Forwarded-For header it wants. If your edge proxy
+        doesn't OVERWRITE or sanitize it, an attacker can
+        inject `X-Forwarded-For: 127.0.0.1` and bypass IP-
+        based access controls.
+
+        Right pattern: configure your trusted edge proxy to
+        strip incoming X-Forwarded-For and set its own. Then
+        trust the header inside your trusted boundary.
+      deep: |
+        Modern variants:
+        - X-Forwarded-For: original; comma-separated list as
+          the request traverses proxies.
+        - X-Real-IP: Nginx convention - set by the proxy to
+          just the immediate client.
+        - Forwarded (RFC 7239): standardized replacement;
+          structured: `Forwarded: for=1.2.3.4;by=10.0.0.1;
+          proto=https`.
+
+        How to count back through proxies you trust:
+        - You know your own setup: client -> CDN -> ALB -> app.
+        - The header arrives at the app with 3 IPs: client,
+          CDN exit, ALB.
+        - Your "trust depth" is 2 (CDN, ALB). Walk the header
+          from the right, skipping 2 trusted hops, the next IP
+          to the left is the user's real IP.
+        - If the header has fewer entries than your trusted
+          depth, that's an error - someone bypassed your edge.
+
+        Frameworks that get this wrong:
+        - Express by default reads req.ip from raw connection.
+          You must enable `trust proxy` with a CIDR or hop count.
+        - Rails `request.remote_ip` similarly needs config.
+
+        Security implications:
+        - Rate limiting by "client IP" via untrusted XFF lets
+          attackers bypass limits by spoofing a different IP
+          per request.
+        - Audit logs become unreliable if you log spoofed
+          headers.
+        - Geo-blocking can be bypassed.
+      common_mistakes: |
+        - Trusting XFF on services exposed directly to the
+          internet without a sanitizing edge.
+        - Logging XFF verbatim without noting the trust
+          boundary.
+        - Using XFF for rate limiting in an internet-facing
+          service without an authoritative edge.
+      related_concepts: [x-forwarded-for, reverse-proxy, ip-spoofing, rate-limiting, audit-logs]
+    follow_ups:
+      - Why does RFC 7239's Forwarded header exist if XFF works?
+      - How would you implement "trust depth" in Nginx?

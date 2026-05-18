@@ -1,0 +1,666 @@
+section: production-incidents
+topic:
+  slug: incidents-primer
+  name: Incident-Debugging Methodology Primer
+  description: Methodology foundations interviewers expect before any incident war-story - USE/RED, hypothesis-driven debugging, blameless postmortems, incident command.
+  sort_order: 10
+
+# DO-NOT-DUPLICATE (already authored in backend-engineer/production-debugging.yaml):
+#   kafka-consumer-lag-after-rebalance, latency-spike-after-deploy,
+#   database-deadlock-investigation, memory-leak-investigation,
+#   cascading-timeout-failure, stale-cache-after-deploy,
+#   thundering-herd-on-cache-expiry, out-of-order-events,
+#   high-cpu-investigation, idempotency-mistakes.
+# Use related_to to link, do NOT re-author.
+
+resources:
+  - title: "Brendan Gregg - The USE Method (page denied at fetch; concepts well-documented in Systems Performance, 2nd ed., 2021)"
+    url: https://www.brendangregg.com/usemethod.html
+    description: Canonical write-up of the Utilization / Saturation / Errors method for every resource. Fetch was permission-blocked in this session; USE is also defined in Gregg's Systems Performance book (Chapter 2).
+  - title: "Google SRE Book - Effective Troubleshooting (page denied at fetch; concepts referenced from Wikipedia's Site reliability engineering article)"
+    url: https://sre.google/sre-book/effective-troubleshooting/
+    description: Google's troubleshooting model - problem report, triage, examine, diagnose, test, treat, cure. Fetch blocked; cross-referenced via the SRE Wikipedia summary.
+  - title: "Google SRE Workbook - Postmortem Culture (page denied at fetch; related Wikipedia Postmortem documentation page used)"
+    url: https://sre.google/workbook/postmortem-culture/
+    description: Blameless postmortems, the trap of single-root-cause thinking, common postmortem failure modes. Fetch blocked; cross-referenced from Postmortem documentation and Five Whys Wikipedia articles.
+  - title: AWS Builders Library - Avoiding Overload in Distributed Systems
+    url: https://aws.amazon.com/builders-library/avoiding-overload-in-distributed-systems-by-putting-the-smaller-service-in-control/
+    description: How small control planes get destroyed by large data planes - retry storms, load shedding, putting the smaller service in control.
+  - title: Wikipedia - Site Reliability Engineering
+    url: https://en.wikipedia.org/wiki/Site_reliability_engineering
+    description: SRE practice areas - incident management, error budgets, observability, change management, chaos engineering.
+  - title: Wikipedia - OODA loop
+    url: https://en.wikipedia.org/wiki/OODA_loop
+    description: Observe-Orient-Decide-Act decision cycle from John Boyd, now used in incident response and security operations.
+  - title: Wikipedia - Five Whys
+    url: https://en.wikipedia.org/wiki/Five_whys
+    description: Toyota's iterative why-asking technique and its documented criticisms - including a Toyota director calling it too basic to find true root causes.
+  - title: Wikipedia - Incident Command System
+    url: https://en.wikipedia.org/wiki/Incident_Command_System
+    description: Roles and structure (Incident Commander, Operations, Communications) - the model SRE incident response borrows from.
+  - title: Wikipedia - Postmortem documentation
+    url: https://en.wikipedia.org/wiki/Postmortem_documentation
+    description: Definition, quantitative vs qualitative data, relationship to lessons-learned.
+
+questions:
+  - slug: use-method-walkthrough
+    title: "Apply Brendan Gregg's USE method to a server that feels slow but you have no idea where to look."
+    difficulty: medium
+    frequency: high
+    tags: [incident, methodology, use-method, performance]
+    source_repo: brendan-gregg
+    source_url: https://www.brendangregg.com/usemethod.html
+    source_section: "The USE Method"
+    body: |
+      You SSH into a production host that's "slow." You don't know
+      what's wrong - CPU, disk, network, memory, all suspect. The
+      interviewer says "show me a methodology, not a flailing list
+      of commands." Walk through the USE method on this box.
+    answer:
+      hint: "USE = Utilization, Saturation, Errors - for every resource, in order."
+      brief: |
+        The USE method is: for every resource, check Utilization,
+        Saturation, and Errors.
+
+        1. Enumerate resources: CPU cores, memory (RAM and swap),
+           network interfaces, disks, controllers, interconnects.
+        2. For each: ask three questions.
+           - Utilization - what % of time was the resource busy
+             over an interval (vmstat, mpstat, iostat).
+           - Saturation - how much extra work is queued waiting
+             (run-queue length, iowait, swap-in rate).
+           - Errors - error count (netstat -s, dmesg, ifconfig -a,
+             smartctl, ECC counters).
+        3. Errors first - they are easy to interpret and often the
+           actual bug.
+        4. Then saturation - because a resource at 60% utilization
+           with a deep queue is the bottleneck, even when it does
+           not look "full."
+        5. Then utilization - high utilization without saturation
+           may be fine.
+        6. Stop when you find a resource that is saturated or
+           erroring - that is your bottleneck candidate.
+        7. Form a hypothesis tying the saturated resource to the
+           user symptom, then test it.
+      deep: |
+        The trap senior interviewers watch for is the candidate who
+        only looks at utilization. "CPU is 50%, must be fine" misses
+        that 50% on the wrong core, or with a 30-deep run queue, is
+        a CPU-bound box. Saturation is the leading indicator;
+        utilization is lagging.
+
+        USE complements the RED method (Rate / Errors / Duration)
+        which Tom Wilkie defined for services rather than resources.
+        Senior answer: use USE on the host (resources) and RED on
+        the service (requests). They answer different questions -
+        USE asks "what is the box doing," RED asks "what is the
+        service experiencing."
+
+        USE has a known weak spot: distributed systems and cloud
+        instances where you do not own the hypervisor. You cannot
+        see physical-disk saturation on EBS the way you can on a
+        bare-metal disk. You substitute proxy metrics - EBS
+        BurstBalance, throttling counters, queue depth from
+        CloudWatch.
+      common_mistakes: |
+        Junior answer: opens htop, sees CPU low, declares "not a CPU
+        problem" - misses iowait, run-queue length, or per-core
+        saturation. Or runs ten random commands in panic.
+
+        Senior answer: states the method up front, enumerates
+        resources first, then walks the checklist in order.
+        Distinguishes utilization from saturation and explains why
+        the distinction matters.
+      real_world_examples: |
+        Public outages where USE-style analysis surfaced the cause:
+        the Cloudflare 2019 regex CPU outage (per-core saturation on
+        one core that the aggregate dashboard hid), and GitHub's
+        2018 24-hour MySQL incident (network partition + replica
+        saturation, both visible as saturation before utilization
+        was alarming).
+      tradeoffs: |
+        USE is a host-level methodology. For multi-service incidents
+        you also need RED (per-service) and distributed tracing.
+        Picking one and stopping is the failure mode.
+      related_concepts: [use-method, red-method, observability, saturation, performance-methodology]
+    follow_ups:
+      - How would USE change on a Kubernetes pod where the resource is a cgroup quota rather than a physical CPU?
+      - Why is saturation a leading indicator while utilization is lagging?
+      - When would USE be insufficient and you need flame graphs or eBPF?
+
+  - slug: red-method-vs-use-method
+    title: "What is the RED method, and when do you reach for it instead of USE?"
+    difficulty: medium
+    frequency: medium
+    tags: [incident, methodology, red-method, observability]
+    source_repo: brendan-gregg
+    source_url: https://www.brendangregg.com/usemethod.html
+    source_section: "Comparisons (USE vs RED)"
+    body: |
+      An interviewer asks - "you mentioned USE; what about RED?
+      When do you use one and not the other? Could you instrument a
+      brand-new microservice using both?"
+    answer:
+      hint: USE is for resources, RED is for request-driven services.
+      brief: |
+        RED stands for Rate, Errors, Duration. It is a per-service
+        methodology (Tom Wilkie, ex-Weaveworks) and pairs naturally
+        with USE.
+
+        - Rate - requests per second handled by the service.
+        - Errors - failed requests per second.
+        - Duration - distribution of request latency (p50, p95, p99).
+
+        Use RED when you are debugging from the user perspective -
+        is the service meeting its SLO. Use USE when you are
+        debugging the box - is some resource saturated.
+
+        On a new microservice instrument BOTH: USE on container
+        resources (CPU quota, memory, file descriptors, network
+        bandwidth) and RED on each HTTP endpoint and each outbound
+        dependency call. Then you can answer "are users hurt" (RED)
+        and "what is the box doing about it" (USE) simultaneously.
+      deep: |
+        The two methods do not overlap. A box can have all resources
+        green (USE clean) while a service silently fails - bad
+        config returning 500s fast. RED catches that. Conversely a
+        service can meet SLO while one CPU core is pegged - USE
+        catches that before saturation cascades.
+
+        RED's blind spot is background work - a Kafka consumer or
+        cron job is not "requests per second" in the same sense.
+        For those, you reframe Rate as messages/sec consumed, Errors
+        as DLQ pushes, Duration as end-to-end processing time, or
+        you switch to USE on the queue itself (depth = saturation).
+      common_mistakes: |
+        Confusing USE and RED. Saying "RED tells me CPU is hot" -
+        no, RED tells you requests are slow; USE tells you why.
+        Or instrumenting only one and missing whole classes of
+        problems.
+      real_world_examples: |
+        Most modern observability stacks expose both: Prometheus
+        node_exporter feeds USE, Prometheus + Grafana RED
+        dashboards (rate(), error rate, histogram_quantile of
+        duration) are the standard template.
+      tradeoffs: |
+        Instrumenting RED needs application cooperation (middleware,
+        tracing). USE can be added without touching app code. In
+        legacy systems you often start with USE for that reason.
+      related_concepts: [red-method, use-method, slo, observability, distributed-tracing]
+    follow_ups:
+      - "How would you express RED for a stream processor that has no concept of a request?"
+      - "What is the relationship between RED's three numbers and an SLO?"
+      - "Why is the p99 of Duration usually more interesting than the average?"
+
+  - slug: gather-signals-before-acting
+    title: "You're paged at 3am. Your first instinct is to fix it. The senior on-call says: gather signals first. Why?"
+    difficulty: easy
+    frequency: high
+    tags: [incident, methodology, ooda, hypothesis-driven]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/OODA_loop
+    source_section: "Overview / Core Concept"
+    body: |
+      A new engineer in their first on-call shift wants to "just
+      restart it" the moment they read the page. Walk through why
+      the OODA loop or any disciplined approach beats reflexive
+      action, even when seconds count.
+    answer:
+      hint: Acting before observing changes the system and destroys evidence.
+      brief: |
+        Boyd's OODA loop - Observe, Orient, Decide, Act - is the
+        canonical framing. The bug in "act first" is:
+
+        1. Restarting destroys volatile state (thread dumps, heap
+           histograms, in-flight metrics) - root cause is now
+           unknowable.
+        2. The action might escalate. "Restart the leader" during
+           a network partition can cause data loss.
+        3. Acting without a hypothesis means you cannot tell if
+           the action worked, or if the problem self-resolved.
+        4. Repeated reflexive actions create alert fatigue and the
+           same incident recurs weekly.
+
+        The discipline: spend the first 60-120 seconds observing
+        (dashboards, recent deploys, related alerts), orient
+        (what changed, what's the blast radius), form ONE
+        falsifiable hypothesis, then act. Even under pressure.
+      deep: |
+        Wikipedia summarizes Boyd's insight as "getting inside the
+        opponent's decision cycle" - applied to incidents the
+        opponent is the failure mode propagating through your
+        system. If you act faster than you observe, you are the
+        opponent.
+
+        Critique: OODA is sometimes called vague. The aviation
+        historian Michael Hankins quoted in the Wikipedia article
+        argues the framework is "vague enough that its defenders
+        and attackers can each see what they want to see in it."
+        In incident response that critique manifests as: the loop
+        is a reminder, not a procedure. The procedure is your
+        runbook.
+
+        Practical anti-pattern: the "swarm and randomly mash
+        buttons" mode where every engineer takes uncoordinated
+        action. Worse than a single slow responder.
+      common_mistakes: |
+        Junior - "I would restart the service" before reading a
+        single graph.
+
+        Senior - "I would first confirm the alert is real, check
+        if a deploy or infra change happened in the last hour,
+        look at the dashboard, then act based on what I see."
+        Specifies what they would observe and how that constrains
+        their next move.
+      real_world_examples: |
+        The 2017 GitLab database deletion incident is the textbook
+        case of acting without orienting - an engineer running
+        commands on the wrong database under stress. Their public
+        postmortem is a study in the cost of skipping Observe and
+        Orient.
+      tradeoffs: |
+        When customer impact is severe and the mitigation is well
+        understood (e.g., rollback a 5-minute-old deploy), the
+        OODA cycle compresses to seconds. The discipline is to
+        run the cycle, not to skip it.
+      related_concepts: [ooda-loop, incident-response, on-call, hypothesis-driven-debugging]
+    follow_ups:
+      - "How would you compress OODA when you have only 10 seconds before customer impact?"
+      - "What signals must you preserve before any mutating action?"
+      - "How does runbook automation interact with OODA?"
+
+  - slug: hypothesis-driven-debugging
+    title: "Walk me through hypothesis-driven debugging during an outage."
+    difficulty: medium
+    frequency: high
+    tags: [incident, methodology, hypothesis-driven, sre]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Site_reliability_engineering
+    source_section: "Observability"
+    body: |
+      Production is on fire. You have ten dashboards open and a
+      Slack channel of fifty people. What does "hypothesis-driven
+      debugging" actually look like in this moment, concretely?
+    answer:
+      hint: One hypothesis, one test, narrow the search space, log it.
+      brief: |
+        The discipline is binary search by experiment.
+
+        1. State the symptom in one sentence with a number
+           ("checkout p99 jumped from 200ms to 2.3s at 14:02").
+        2. Brainstorm 3-5 candidate causes. Write them down.
+        3. Pick the cause that is cheapest to confirm or falsify.
+        4. Define what evidence would confirm and what would
+           falsify it. If you cannot write that sentence, your
+           hypothesis is too vague.
+        5. Run ONE diagnostic. Record the result in the war room.
+        6. Eliminate or refine the hypothesis. Repeat from step 3.
+        7. Once you have the cause, write the mitigation
+           hypothesis (does this rollback actually help) and
+           apply the same loop.
+
+        The artifact at the end is a timeline of hypotheses,
+        evidence, and decisions - the raw material of the
+        postmortem.
+      deep: |
+        Senior signal: you do NOT shotgun changes. Each change is a
+        test of a hypothesis. If you change three things at once
+        and the symptom goes away, you have learned nothing and
+        cannot write a real postmortem.
+
+        Observability infrastructure exists to make hypothesis-
+        testing cheap. The SRE Wikipedia article defines it as
+        "the ability to ask arbitrary questions about a system
+        without having to know ahead of time what to ask" - that
+        is the hypothesis-driven framing in one sentence.
+
+        When you have NO hypothesis after 10 minutes, that itself
+        is a signal - your observability is insufficient. The
+        post-incident action is "add the metric we wished we had."
+      common_mistakes: |
+        Junior - jumps to a fix, changes three configs, watches
+        the dashboard, claims credit when the symptom abates.
+
+        Senior - "my hypothesis is X because Y; if I check Z and
+        see W I will confirm it; if I see V I will move to the
+        next hypothesis." Explicit, recorded, falsifiable.
+      real_world_examples: |
+        The Google SRE book uses the medical-diagnosis analogy
+        explicitly - good debuggers behave like good clinicians,
+        not like guessers.
+      tradeoffs: |
+        Time pressure pushes toward shotgun debugging. The
+        antidote is having a runbook so common causes don't need
+        bespoke hypothesis-formation - the runbook IS the
+        hypothesis.
+      related_concepts: [hypothesis-driven-debugging, observability, sre, war-room, runbooks]
+    follow_ups:
+      - "What do you do when none of your hypotheses pan out after 30 minutes?"
+      - "How do you keep a war-room hypothesis log without slowing the incident?"
+      - "When is parallel hypothesis testing - splitting engineers across hypotheses - worth it?"
+
+  - slug: blameless-postmortem-principles
+    title: "Define a blameless postmortem and name three things that violate it."
+    difficulty: easy
+    frequency: high
+    tags: [incident, postmortem, culture, sre]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Postmortem_documentation
+    source_section: "Definition / Key Purpose"
+    body: |
+      An engineer at your company writes a postmortem that says
+      "Bob deployed without running tests, which caused the
+      outage. Bob should be more careful." What is wrong with
+      this, and what should it say instead?
+    answer:
+      hint: Blame an individual = no one shares evidence next time.
+      brief: |
+        Blameless means the document focuses on systems and
+        decisions, not on individuals. The Wikipedia entry on
+        postmortem documentation frames the goal as "identify the
+        causes of a project failure (or significant business-
+        impairing downtime), and how to prevent them in the
+        future" - prevention requires honest evidence, and honest
+        evidence requires safety from punishment.
+
+        Three concrete violations in the example:
+
+        1. Naming an individual as the cause. Replace with a
+           role-neutral description: "the deploying engineer."
+        2. "Should be more careful" - moralizing instead of
+           identifying a system fix. The right question is "why
+           did the system allow a deploy without tests."
+        3. Stopping at the human. The deploy pipeline allowed
+           skipping tests - that is the actionable cause.
+
+        Good postmortems answer: what happened, when, impact,
+        root causes (plural), what went well, what went poorly,
+        action items with owners. Each action item must be a
+        change to the SYSTEM, not a change to a person.
+      deep: |
+        The cultural mechanism is psychological safety. If naming
+        Bob gets Bob in trouble, next time Bob will not
+        volunteer that he was the deployer, and the team will
+        lose the most important data source - the operator's
+        own narrative of what they thought and did.
+
+        The Wikipedia Five Whys article notes - "results vary
+        across different people analyzing identical problems" and
+        former Toyota director Teruyuki Minoura called it "too
+        basic a tool to analyze root causes at the depth
+        necessary." Blameless postmortems often default to Five
+        Whys; senior teams use fishbone diagrams, causal trees,
+        or STAMP/CAST when the incident is complex enough to
+        warrant it.
+      common_mistakes: |
+        Confusing blameless with consequence-less. Blameless does
+        not mean "Bob faced no internal feedback"; it means the
+        DOCUMENT is system-focused. Performance management is a
+        separate conversation.
+
+        Also: action items that are "be more careful" or "add
+        more training" - both untestable, both blameful in
+        disguise.
+      real_world_examples: |
+        Public exemplars - Cloudflare, GitHub, Stripe, and
+        Discord publish postmortems where the deploying engineer
+        is unnamed, the system gap is named, and the action
+        items are concrete code or process changes (e.g.,
+        Cloudflare's 2019 regex postmortem - the action item was
+        a CPU-bounded regex engine, not "be more careful with
+        regexes").
+      tradeoffs: |
+        Pure blamelessness can shade into pure structuralism -
+        the human in the loop made a CHOICE under uncertainty
+        and the document should describe that choice
+        sympathetically. Erasing the human entirely is also
+        lossy.
+      related_concepts: [postmortem, blameless-culture, psychological-safety, sre, action-items]
+    follow_ups:
+      - "How do you write a blameless postmortem when leadership demands accountability?"
+      - "When are personal action items appropriate?"
+      - "How do you measure whether your postmortems are actually changing the system?"
+
+  - slug: critique-of-five-whys
+    title: "Critique the '5 Whys' technique. When does it mislead?"
+    difficulty: medium
+    frequency: medium
+    tags: [incident, postmortem, root-cause, methodology]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Five_whys
+    source_section: "Significant Criticisms"
+    body: |
+      Your team's postmortem template ends with "5 Whys." A
+      colleague reads it and complains that the technique itself
+      is the problem. Argue both sides.
+    answer:
+      hint: The number 5 is arbitrary and there is rarely a single root cause.
+      brief: |
+        The Wikipedia article on Five Whys catalogs the standard
+        critiques:
+
+        1. The number five is arbitrary - real causal depth
+           varies. Stopping too early misses the system cause;
+           stopping too late descends into "the universe was
+           created."
+        2. Investigators tend to stop at a satisfying symptom.
+           "Why - because the developer made a mistake" feels
+           conclusive but isn't.
+        3. Results vary across investigators - two teams Five-Why-
+           ing the same incident reach different "root causes."
+        4. Single-cause framing. Real outages have multiple
+           contributing factors (latent bug + traffic spike +
+           degraded dependency). Linear Why-chains hide that.
+
+        Toyota's own Teruyuki Minoura, per the Wikipedia entry,
+        called Five Whys "too basic a tool to analyze root
+        causes at the depth necessary to ensure an issue is
+        fixed."
+
+        Defense - Five Whys is cheap, teaches juniors to push
+        past symptoms, and is better than no analysis. As a
+        starting point, fine; as the whole methodology, no.
+      deep: |
+        Alternatives the Wikipedia article and SRE literature
+        recommend:
+
+        - Fishbone / Ishikawa diagrams - explicitly model multiple
+          contributing causes across categories (people, process,
+          tools, environment).
+        - Causal-tree analysis - branching structure that admits
+          AND/OR relationships between causes.
+        - STAMP / CAST (Leveson) - system-theoretic approach
+          treating accidents as control failures rather than
+          chains of events.
+
+        Senior framing - "root cause" is a useful fiction. The
+        real artifact is a list of CONTRIBUTING factors, each
+        of which, if absent, would have prevented or reduced the
+        incident. Action items target the highest-leverage
+        contributors, not the deepest "Why."
+      common_mistakes: |
+        Junior - Five Whys till they hit "the developer." Stop.
+        Action item - tell the developer to be careful.
+
+        Senior - lists multiple causes, scores them by leverage,
+        and proposes structural changes (test infrastructure,
+        guardrails, observability gaps) rather than one
+        cathartic single root cause.
+      real_world_examples: |
+        The SRE workbook explicitly discourages "the root cause"
+        framing in favor of "contributing factors." Stripe's
+        public incident retrospectives also use multi-cause
+        framing.
+      tradeoffs: |
+        Multi-cause analysis is slower and harder to
+        executive-summary. Five Whys gives leadership a tidy
+        story; the tidy story is often wrong.
+      related_concepts: [five-whys, root-cause-analysis, fishbone-diagram, contributing-factors, postmortem]
+    follow_ups:
+      - "When is single-root-cause framing acceptable?"
+      - "How would you teach a junior to push past Five Whys?"
+      - "How does STAMP / CAST differ from a fishbone diagram?"
+
+  - slug: incident-command-roles
+    title: "Explain the Incident Commander role and why it must be separate from the lead investigator."
+    difficulty: medium
+    frequency: medium
+    tags: [incident, ics, roles, incident-response]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Incident_Command_System
+    source_section: "Key Roles"
+    body: |
+      During a multi-team outage your most senior engineer wants
+      to both debug the issue and coordinate communications,
+      stakeholder updates, and escalations. Why is that a bad
+      idea, and what is the standard model?
+    answer:
+      hint: Investigation needs deep focus; command needs broad attention. Same brain cannot do both.
+      brief: |
+        The Incident Command System (ICS), per Wikipedia, defines
+        roles - Incident Commander, Operations, Communications -
+        with a core principle - "Each individual participating in
+        the operation reports to only one supervisor."
+
+        Software-incident adaptation:
+
+        - Incident Commander (IC) - owns the incident timeline,
+          decisions, and stakeholder updates. Does NOT debug.
+          Holds the "what do we know" picture.
+        - Investigation Lead / Operations - drives technical
+          debugging. Reports findings to the IC.
+        - Communications / Comms Lead - status pages, customer
+          emails, exec updates. Frees the IC and investigators
+          from being interrupted by every stakeholder.
+        - Scribe - records the timeline live for the postmortem.
+
+        Why separation matters: debugging is a deep-focus
+        activity; command is a broad-attention activity. Asking
+        one person to do both means the IC misses signals (a new
+        alert, a stakeholder update) and the investigator loses
+        flow. Throughput drops.
+      deep: |
+        ICS originated in 1968 (FIRESCOPE wildfire response) to
+        fix a specific failure mode - the famous quote from the
+        Wikipedia article that the system addressed "communication
+        and management deficiencies rather than a lack of
+        resources." Software incidents replicate that exact
+        failure mode: enough engineers, no coordination.
+
+        Practical anti-patterns:
+
+        - "Everyone is IC" - no one owns decisions.
+        - IC also debugs - misses the comms cadence and
+          stakeholders escalate around them.
+        - Heroic single-engineer mode - works for a 10-minute
+          incident, falls apart at hour 3.
+
+        The handoff protocol matters - explicit "IC handing over
+        to Y at 16:00" in the channel, with the new IC stating
+        the current understanding back. Continuity of context
+        prevents the new IC from re-running solved hypotheses.
+      common_mistakes: |
+        Junior - "the most technical person should run it" -
+        conflates technical authority with command. They are
+        different jobs.
+
+        Senior - explicitly names roles, even in small incidents.
+        "I'll IC, you investigate, you write status updates."
+      real_world_examples: |
+        PagerDuty's public Incident Response documentation and
+        Google's SRE book both adapt ICS for software with the
+        IC / Ops / Comms split.
+      tradeoffs: |
+        Overhead for small incidents - a 5-minute disk-full alert
+        does not need three roles. Pick a threshold (sev2 and
+        above) for full ICS.
+      related_concepts: [incident-command-system, ic-role, on-call, comms-lead, scribe]
+    follow_ups:
+      - "How do you train engineers to IC without prior experience?"
+      - "What does handoff look like for an incident that crosses time zones?"
+      - "When does ICS overhead exceed the benefit?"
+
+  - slug: control-plane-overload-back-pressure
+    title: "Your large data plane just took down your small control plane. Explain what happened and how to prevent it."
+    difficulty: hard
+    frequency: medium
+    tags: [incident, distributed-systems, back-pressure, retry-storm, aws-builders-library]
+    source_repo: aws-builders-library
+    source_url: https://aws.amazon.com/builders-library/avoiding-overload-in-distributed-systems-by-putting-the-smaller-service-in-control/
+    source_section: "Solving the problem of scale mismatch"
+    body: |
+      You operate a control plane that publishes config to 5,000
+      data-plane nodes. After a network blip all 5,000 nodes
+      simultaneously retry their config fetch. The control plane
+      falls over. Walk through the AWS Builders Library framing
+      and the fix.
+    answer:
+      hint: The smaller service should be in control, not the larger one.
+      brief: |
+        Per the AWS Builders Library article, this is the
+        canonical "scale mismatch" failure - a small control
+        plane being driven by a large data plane. The cascade:
+
+        1. Network blip - all 5,000 nodes lose their last config.
+        2. All 5,000 retry at roughly the same time (correlated
+           failure - the trigger was shared).
+        3. The control plane sees a 5,000x burst, saturates, and
+           starts erroring.
+        4. Errors cause retries. Retries cause more load. Load
+           causes more errors. Retry storm.
+        5. The control plane is now in a death spiral even after
+           the original network blip is over.
+
+        Fixes the article recommends:
+
+        - Invert control flow - control plane PUSHES updates over
+          long-lived connections rather than data plane polling.
+          Control plane sets the pace.
+        - Load shedding at the control plane - reject excess
+          requests fast so they cost less than serving them.
+        - Jittered exponential backoff on the data plane - so
+          5,000 retries do not align.
+        - S3-style intermediation - publish to durable storage,
+          data plane reads from there. The blast radius of any
+          control-plane outage is bounded.
+      deep: |
+        The article calls this approach "inversion of scale" -
+        when you have a 100:1 or 1000:1 ratio, do not try to
+        scale the small side proportionally. Architect so the
+        small side controls the rate of work.
+
+        The retry-storm dynamic is what the article means by
+        correlated load: "A small number of failed API calls
+        that cause retries, which causes increased load on the
+        control plane, which causes even more failures and more
+        retries." The mathematical structure is identical to
+        thundering-herd-on-cache-expiry - both are correlated
+        bursts hitting a shared bottleneck.
+
+        Without back-pressure the system has no way to tell the
+        data plane to slow down. With long-lived connections the
+        control plane can simply stop sending - flow control
+        comes for free with TCP.
+      common_mistakes: |
+        Junior - "scale the control plane" - misses that any
+        finite scaling factor can be saturated by a large enough
+        data plane retry storm.
+
+        Senior - structural fix (inversion + intermediation +
+        backoff + load shedding), not a capacity fix.
+      real_world_examples: |
+        AWS S3's 2017 us-east-1 outage involved control-plane
+        overload during recovery. AWS publicly redesigned to
+        reduce blast radius of control-plane operations after
+        that incident.
+      tradeoffs: |
+        Push-based control planes are harder to debug (the data
+        plane is passive). Long-lived connections need careful
+        management (connection storms on cold start). The
+        intermediation pattern adds a hop and a failure mode.
+      related_concepts: [back-pressure, retry-storm, load-shedding, thundering-herd, blast-radius, control-plane]
+    follow_ups:
+      - "How would you bound the blast radius if the control plane is genuinely down?"
+      - "What jitter distribution do you choose for backoff and why?"
+      - "When does a push model fail and you must use pull?"
+    related_to: ["backend-engineer/production-debugging/thundering-herd-on-cache-expiry", "backend-engineer/production-debugging/cascading-timeout-failure"]

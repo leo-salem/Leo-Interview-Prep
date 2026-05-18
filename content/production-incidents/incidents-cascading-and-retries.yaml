@@ -1,0 +1,616 @@
+section: production-incidents
+topic:
+  slug: incidents-cascading-and-retries
+  name: Cascading Failures, Retry Storms, Thundering Herds
+  description: Real-world incident narratives - retry amplification, jitter-less backoff, circuit-breaker stampedes, DNS TTL, health-check storms, queue overflow.
+  sort_order: 60
+
+# DO-NOT-DUPLICATE (covered in backend-engineer/production-debugging):
+#   - cascading-timeout-failure
+#   - thundering-herd-on-cache-expiry
+#   - kafka-consumer-lag-after-rebalance
+#   - database-deadlock-investigation
+#   - stale-cache-after-deploy
+
+resources:
+  - title: AWS Builders Library - Timeouts, Retries, and Backoff with Jitter
+    url: https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
+    description: Marc Brooker on capped exponential backoff, jitter, retry-budget token buckets, and the 243x multiplicative amplification across 5 layers with 3 retries each.
+  - title: AWS Builders Library - Avoiding Overload by Putting the Smaller Service in Control
+    url: https://aws.amazon.com/builders-library/avoiding-overload-in-distributed-systems-by-putting-the-smaller-service-in-control/
+    description: David Yanaceks article on data-plane vs control-plane scale mismatch, S3-intermediary patterns, inverted control flow, and load shedding.
+  - title: Netflix Hystrix Wiki
+    url: https://github.com/Netflix/Hystrix/wiki
+    description: Hystrix design principles - circuit breaker, bulkhead, semaphore vs thread-pool isolation, fallback semantics.
+  - title: Dan Luu - Postmortems Collection
+    url: https://github.com/danluu/post-mortems
+    description: Curated list of public postmortems - includes Spotifys cascading-failure incident from lack of exponential backoff, GitHub DNS outage, Stack Exchange load balancer DDoS.
+
+questions:
+  - slug: retry-amplification-five-layers
+    title: Your downstream DB is at 243x its normal QPS during a partial failure. How did one bad service generate that much load?
+    difficulty: hard
+    frequency: high
+    tags: [incident, retry-storm, amplification, cascading-failure]
+    source_repo: aws-builders-library
+    source_url: https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
+    source_section: "Retries and backoff"
+    body: |
+      You have a stack - client -> edge -> BFF -> orders-service ->
+      payments-service -> database. Each layer retries failed
+      requests 3 times. During a brief payments-service slowdown,
+      DB QPS jumped from 5000 to 1.2 million and stayed there
+      until you cut traffic at the edge. Explain the math and the
+      fix.
+    answer:
+      hint: Per the AWS article - 3 retries at each of 5 layers means 3^5 = 243x amplification at the bottom layer.
+      brief: |
+        1. Math - per the AWS Builders article on retries and
+           backoff, "If each layer retries independently, the load
+           on the database will increase 243x." Each layer above
+           multiplies the requests it sends down.
+        2. Symptom recognition - downstream QPS jumps by orders
+           of magnitude during what looks like a brief blip
+           upstream. The blip never resolves because the
+           downstream is now in overload.
+        3. Mitigation during the incident - cut retries at the
+           edge layer (the highest-cost source of amplification).
+           Even disabling retries entirely is often better than
+           letting them compound.
+        4. Permanent fix - retry budgets (token buckets) per the
+           AWS article, so retries are capped as a fraction of
+           total request volume.
+        5. Permanent fix - retry only at ONE layer, ideally the
+           one closest to the user. Lower layers should fail
+           fast.
+        6. Use jitter on the backoff so the 243x is not also
+           synchronized into bursts.
+      deep: |
+        The retry-amplification trap is structural - each layer
+        thinks "a few retries cant hurt", but the combinatorial
+        explosion is exactly what kills the system that is
+        already in trouble.
+
+        The AWS article is explicit - "Retries at each layer
+        multiply." A single retry per layer is not safe either;
+        with 5 layers, one retry per layer is 32x amplification.
+
+        Idempotency matters here too - retrying a non-idempotent
+        write at every layer also multiplies side effects, not
+        just load.
+      common_mistakes: |
+        Junior: adds MORE retries to recover from the slowdown.
+
+        Senior: cuts retries from outside in, adds retry budgets,
+        consolidates retry to a single layer.
+      real_world_examples: |
+        From the Dan Luu postmortems collection - Spotify
+        published an incident report where "lack of exponential
+        backoff in a microservice caused a cascading failure,
+        leading to notable service degradation." The same shape.
+      tradeoffs: |
+        No retries - lower amplification, higher per-request
+        failure rate visible to users.
+        Retries at one layer only - bounded amplification, may
+        lose intermediate state.
+        Retry budgets - bounded amplification, requires
+        coordinated tuning.
+      related_concepts: [retry-amplification, token-bucket, retry-budget, capped-exponential-backoff, idempotency]
+    follow_ups:
+      - Why is a token-bucket retry budget better than a per-call retry counter?
+      - At which layer in a 5-layer stack would you put retries, and why only one?
+
+  - slug: synchronized-backoff-storm
+    title: A service had an outage. After it came back, traffic flatlined for a moment, then everyone retried at the same instant and crashed it again. What did the clients do wrong?
+    difficulty: medium
+    frequency: high
+    tags: [incident, backoff, jitter, retry-storm, thundering-herd]
+    source_repo: aws-builders-library
+    source_url: https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
+    source_section: "Jitter"
+    body: |
+      Service S went down at 14:00:00. At 14:00:30 it came back
+      up. At 14:00:31 every client in the fleet retried
+      simultaneously and immediately overwhelmed S again. S went
+      down a second time. This bounced for 8 minutes. What
+      pattern were the clients missing?
+    answer:
+      hint: Per the AWS Jitter section - when failures cause overload, synchronized backoff fails because all failed calls back off to the same time and contend on retry.
+      brief: |
+        1. Cause - clients implemented exponential backoff
+           without jitter. When the outage happened, every
+           client started backing off on the same schedule.
+           When the service recovered, they all retried at the
+           same instant.
+        2. The AWS Builders article on jitter is explicit -
+           "all the failed calls back off to the same time, they
+           cause contention or overload again when they are
+           retried."
+        3. Fix - add jitter. Either full jitter (random delay
+           between 0 and backoff) or equal jitter (half fixed,
+           half random).
+        4. Also - "clients sending requests on a regular
+           interval, like once per minute" frequently align,
+           triggering simultaneous requests. Jitter the
+           interval too.
+        5. Mitigation during the incident - manual traffic
+           shaping at the edge, releasing clients in batches.
+        6. Postmortem - mandatory jitter in shared HTTP client
+           libraries, audit polling jobs for cron alignment.
+      deep: |
+        The math - exponential backoff WITHOUT jitter just
+        spreads the storm out evenly across time. If 10k clients
+        all backoff for 1s, 2s, 4s, 8s, they all retry at
+        t=1, t=3, t=7, t=15. Each retry wave is the same size.
+        Jitter spreads the wave into a smooth distribution.
+
+        Cron alignment is a related shape. Every server runs a
+        cleanup job at 02:00:00. They all hit the same DB at
+        the same moment. Stagger crons by hash(hostname) % 60s.
+      common_mistakes: |
+        Junior: thinks exponential backoff alone is enough.
+
+        Senior: knows jitter is the actual fix, audits
+        polling and cron alignment.
+      real_world_examples: |
+        From the Dan Luu postmortems collection - Spotifys
+        cascading failure incident is described as caused by
+        "lack of exponential backoff." Many post-mortems
+        across the collection share this shape.
+      tradeoffs: |
+        Full jitter - maximum spread, occasionally retries
+        quickly under accident.
+        Equal jitter - bounded minimum wait, still spread.
+        No jitter - simple, but storms.
+      related_concepts: [full-jitter, equal-jitter, capped-exponential-backoff, cron-alignment, traffic-shaping]
+    follow_ups:
+      - What is the difference between full jitter, equal jitter, and decorrelated jitter?
+      - Why does aligned cron also cause this shape, and how do you fix it?
+
+  - slug: circuit-breaker-half-open-stampede
+    title: Your circuit breaker opened during an outage. When it half-opens, EVERY pod tries one probe request at the same time and the breaker reopens. Why?
+    difficulty: hard
+    frequency: medium
+    tags: [incident, circuit-breaker, half-open, stampede, hystrix]
+    source_repo: netflix-hystrix
+    source_url: https://github.com/Netflix/Hystrix/wiki
+    source_section: "What Design Principles Underlie Hystrix?"
+    body: |
+      You use a Hystrix-style circuit breaker. Service X failed,
+      breakers opened across all 200 pods at roughly the same
+      time. After the configured sleep window, every breaker
+      transitioned to half-open at the same time and each pod
+      sent one probe. 200 simultaneous probes hit a barely-
+      recovering service and reopened all breakers. How do you
+      avoid this?
+    answer:
+      hint: Half-open is per-pod and is meant to send a TRICKLE of requests. Per-pod sleep windows synchronize across the fleet if the breaker opened from a shared event.
+      brief: |
+        1. Cause - circuit breakers in the same fleet often open
+           from the same event (downstream outage). After the
+           same sleep window, they all half-open together.
+        2. Per the Hystrix wiki principles - the design intent
+           is bulkhead isolation, but the half-open transition
+           itself is not jittered across the fleet by default.
+        3. Fix - jitter the sleep window per pod (Hystrix has
+           circuitBreakerSleepWindowInMilliseconds; randomize
+           plus or minus 30 percent per pod).
+        4. Fix - allow only a small fraction of half-open
+           requests per unit time at the FLEET level (centralized
+           rate limit on the recovery path).
+        5. Fix - graduated recovery (allow 1 percent, then 10
+           percent, then 100 percent of traffic, monitoring
+           error rate at each step).
+        6. Architectural - put the smaller service in control,
+           per the AWS article - let the downstream signal
+           "I am ready for X more rps" rather than letting
+           callers discover it by overload.
+      deep: |
+        The half-open stampede is a meta-shape - the very
+        mechanism designed to prevent retry storms (circuit
+        breakers) can itself create one if every breaker
+        decides to probe at the same instant.
+
+        The Hystrix wiki emphasizes isolation - thread pools
+        per dependency, fail-fast rejection, fallback. But
+        coordination across many breaker instances is left to
+        the operator.
+      common_mistakes: |
+        Junior: shortens the sleep window so the system "recovers
+        faster" - actually accelerates the stampede.
+
+        Senior: jitters per-pod, adds graduated recovery,
+        consider centralized rate limit on the recovery path.
+      tradeoffs: |
+        Per-pod jitter - simple, smooths the stampede.
+        Centralized recovery rate limit - requires coordination
+        infrastructure but tightly bounds the recovery surge.
+        Slow graduated recovery - safer, longer to fully recover.
+      related_concepts: [hystrix, circuit-breaker-states, half-open, fleet-coordination, graduated-recovery]
+    follow_ups:
+      - Why does Hystrix use thread-pool isolation per dependency rather than a global pool?
+      - How would you coordinate half-open recovery across 200 pods without adding a single point of failure?
+
+  - slug: dns-ttl-stampede-after-deploy
+    title: You changed a DNS record with TTL=30s. At T+30s, every client refreshed simultaneously and the DNS server got hammered. What is the fix?
+    difficulty: medium
+    frequency: medium
+    tags: [incident, dns, ttl, stampede, deploy]
+    source_repo: danluu-postmortems
+    source_url: https://github.com/danluu/post-mortems
+    source_section: "Config Errors"
+    body: |
+      You changed the A record for api.example.com to point to a
+      new ingress IP. TTL on the record is 30s. At T+30 seconds,
+      every client across the fleet refreshed the DNS at the same
+      instant. The DNS server got 80k QPS in one second and
+      dropped requests; some clients couldnt resolve and saw
+      timeouts. What pattern is this and how do you prevent it?
+    answer:
+      hint: TTL synchronizes refresh. Low TTLs are not free - they create coordinated cache-expiry storms.
+      brief: |
+        1. Cause - every client cached the record at the moment
+           of last lookup. With a 30s TTL, they all expire and
+           refresh in lockstep on a 30s cycle.
+        2. From the Dan Luu postmortems collection - GitHubs
+           DNS outage describes a Puppet manifest bug "causing
+           query timeouts" with the same shape of synchronized
+           failure on DNS.
+        3. Mitigations - raise TTL (smooth refresh, slow
+           rollback), client-side jitter on TTL expiry
+           (refresh at TTL minus random offset), use DNS
+           resolvers that themselves cache and refresh
+           asynchronously (Unbound, dnsmasq).
+        4. Permanent solution - do not use DNS for
+           load-balancing; use a real LB layer (ALB / NLB / Envoy)
+           with stable DNS pointing at it and rapid IP
+           rotation behind the LB.
+        5. For deploys - blue-green at the LB level, not at the
+           DNS level.
+      deep: |
+        The DNS-stampede shape is a special case of the
+        synchronized-retry storm pattern from the AWS jitter
+        article. The mechanism that synchronizes here is the
+        TTL itself - clients are honest about expiry and expire
+        together.
+
+        A common related shape - service discovery clients
+        polling Consul or etcd at fixed intervals. Same fix -
+        randomize the interval.
+      common_mistakes: |
+        Junior: lowers TTL further to "make rollback faster" -
+        worsens the stampede.
+
+        Senior: uses LB-level rotation, adds jitter, uses a
+        recursive DNS layer that smooths refresh.
+      real_world_examples: |
+        GitHubs DNS outage from the Dan Luu collection
+        describes "query timeouts" caused by a Puppet manifest
+        bug, ending in NXDOMAIN responses. DNS failures are
+        always painful because they cascade to every dependent
+        service.
+      tradeoffs: |
+        Low TTL - fast change propagation, more refresh load
+        and stampede risk.
+        High TTL - smooth refresh, slow rollback or change.
+        LB-level routing - decouple DNS TTL from deploy speed.
+      related_concepts: [dns-ttl, dns-stampede, jitter-on-expiry, blue-green-at-lb, service-discovery]
+    follow_ups:
+      - Why is rapid IP rotation behind an LB better than rapid DNS rotation?
+      - How does a recursive DNS resolver like Unbound smooth this stampede?
+
+  - slug: load-balancer-health-check-storm
+    title: Your LB health checks every 5s. When the upstream service is slightly slow, health checks fail, the LB pulls all instances out, then the service has zero traffic and "recovers". Loop. What is wrong?
+    difficulty: hard
+    frequency: medium
+    tags: [incident, load-balancer, health-check, cascading-failure]
+    source_repo: aws-builders-library
+    source_url: https://aws.amazon.com/builders-library/avoiding-overload-in-distributed-systems-by-putting-the-smaller-service-in-control/
+    source_section: "Solving the problem of scale mismatch"
+    body: |
+      Your ALB health-checks each backend every 5s. During a
+      momentary 8s slow-down on the backends (all of them, due
+      to GC), every health check timed out. The ALB pulled every
+      backend out of rotation. With no traffic, the backends
+      recovered. Health checks passed again. They came back. The
+      flood resumed. Slow-down. Health check fail. Loop. Explain
+      and fix.
+    answer:
+      hint: Hard health checks plus zero-tolerance unhealthy threshold creates a flapping loop. The LB is both detector and amplifier.
+      brief: |
+        1. The system has positive feedback - load makes
+           backends slow, slow backends fail health checks,
+           LB removes them, no traffic makes them fast,
+           backends pass health checks, LB adds them, load
+           returns, repeat.
+        2. The AWS Builders article on putting the smaller
+           service in control argues that scale mismatch
+           between the controlling layer (LB) and the
+           controlled layer (backends) is the source of
+           overload patterns.
+        3. Mitigation during the incident - manually freeze
+           the LB to keep some backends in rotation; do not
+           let it pull them all.
+        4. Fix - separate liveness from readiness from "should
+           receive traffic". Even a slow backend is better than
+           zero backends.
+        5. Fix - use connection-draining health checks
+           (response under load) rather than synthetic
+           /healthz that always returns 200.
+        6. Fix - never let the LB go to zero healthy targets.
+           Always keep at least N percent in service even if
+           they are slow. AWS Network Load Balancer has
+           "minimum healthy threshold".
+      deep: |
+        The deepest fix is conceptual - health checks should be
+        "is this instance USABLE" not "is this instance perfect".
+        Removing slow instances during overload makes the
+        overload worse by concentrating load on the remaining
+        ones.
+
+        Related - the AWS putting-the-smaller-service-in-control
+        article describes the same shape from a different angle.
+        When the controlling layer (LB) reacts faster than the
+        controlled layer (backends) can stabilize, you get
+        oscillation.
+      common_mistakes: |
+        Junior: makes the health check stricter to "catch
+        problems faster" - makes the loop tighter.
+
+        Senior: realizes health checks are a control loop,
+        adds hysteresis, refuses to remove the last N percent
+        of backends.
+      real_world_examples: |
+        From the Dan Luu postmortems collection - Stack
+        Exchange experienced a similar shape with "heavy load
+        on load balancers" causing a self-DDoS.
+      tradeoffs: |
+        Strict health check - faster failure detection,
+        flapping under stress.
+        Lax health check - slower detection, no flapping.
+        Minimum-in-service threshold - guaranteed availability
+        even if degraded.
+      related_concepts: [health-check, hysteresis, liveness-vs-readiness, connection-draining, ALB-target-health]
+    follow_ups:
+      - What is the difference between liveness, readiness, and "should receive traffic" health checks?
+      - Why is keeping a minimum number of backends in service even under failure better than removing all of them?
+
+  - slug: queue-based-load-leveling-overflow
+    title: You added a queue in front of your service to absorb spikes. Last Black Friday the queue grew to 200 GB and the broker OOMed. Why did the safety net fail?
+    difficulty: hard
+    frequency: medium
+    tags: [incident, queue, backpressure, load-leveling, cascading-failure]
+    source_repo: aws-builders-library
+    source_url: https://aws.amazon.com/builders-library/avoiding-overload-in-distributed-systems-by-putting-the-smaller-service-in-control/
+    source_section: "Solving the problem of scale mismatch"
+    body: |
+      You inserted SQS/RabbitMQ/Kafka between the API and the
+      orders worker so traffic spikes would queue. During Black
+      Friday, the producers wrote at 20k msg/s and the workers
+      processed at 4k msg/s for 6 hours. The queue accumulated.
+      The broker ran out of memory / disk. The whole pipeline
+      stopped. Why did the safety net make things worse?
+    answer:
+      hint: An unbounded queue is not a safety net - it is a delay mechanism. If average produce rate > average consume rate, the queue is doomed.
+      brief: |
+        1. Queues smooth temporary bursts. If sustained
+           producer rate exceeds consumer rate, the queue grows
+           without bound. Eventually it hits a hard limit
+           (broker memory, disk).
+        2. The AWS Builders article on putting the smaller
+           service in control argues for INVERTING this - the
+           smaller / slower consumer pulls work at its own pace,
+           the larger producer is throttled. This avoids the
+           queue-as-time-bomb shape.
+        3. Mitigation during the incident - shed traffic at the
+           producer side (return 503 to clients), drain the
+           queue manually, scale out workers if possible.
+        4. Long-term fixes - bounded queue with reject-on-full
+           backpressure (producer sees 429 / SubmissionRejected
+           and must retry or drop), provisioned consumer
+           capacity that matches expected peak produce.
+        5. Per the AWS Builders article, "mechanisms like load
+           shedding can help the system continue to make
+           progress, even in the face of unexpected load
+           shifts" - shed early, not late.
+        6. Monitor queue DEPTH and AGE separately. Old messages
+           are usually stale and worth less; drop them first.
+      deep: |
+        The fundamental misconception - queues turn time-pressure
+        into space-pressure. They do not make consumers faster.
+        They just delay the moment of failure.
+
+        Littles Law - L = lambda * W. If arrival rate is fixed
+        and you want bounded queue length, you must bound wait
+        time, which means bounded service rate. If service rate
+        is too low, queue must grow without bound.
+
+        Backpressure is the only real fix - propagate the
+        bottleneck signal back to the producer.
+      common_mistakes: |
+        Junior: makes the queue bigger to "buy more time" -
+        makes the eventual failure bigger.
+
+        Senior: bounds the queue, sheds load at the producer,
+        treats queue depth as a leading indicator not a
+        capacity buffer.
+      tradeoffs: |
+        Unbounded queue - smooths spikes, but cannot survive
+        sustained overload.
+        Bounded queue with backpressure - producer sees the
+        bottleneck, but must handle 429 / reject.
+        Drop-oldest policy - bounded queue, lose old messages.
+      related_concepts: [backpressure, littles-law, load-shedding, bounded-queue, queue-based-load-leveling]
+    follow_ups:
+      - Why does Littles Law guarantee unbounded queues will fail under sustained overload?
+      - What is the difference between "drop newest" and "drop oldest" eviction in a bounded queue, and when would you choose each?
+
+  - slug: thundering-herd-on-leader-election
+    title: A coordination cluster (ZK / etcd / Consul) had a brief partition. When it healed, 5000 clients all re-registered watches simultaneously. Why is this a problem?
+    difficulty: hard
+    frequency: low
+    tags: [incident, coordination, thundering-herd, zookeeper, etcd]
+    source_repo: danluu-postmortems
+    source_url: https://github.com/danluu/post-mortems
+    source_section: "Database"
+    body: |
+      You use ZooKeeper for service discovery. During a 30-second
+      network partition between AZs, 5000 service instances lost
+      their ZK sessions. When the partition healed, every
+      instance reconnected and re-registered watches at the same
+      moment. ZK queue depth shot up, latency exploded, and ZK
+      itself fell over. What is the underlying pattern?
+    answer:
+      hint: A coordination service is itself a small-service in the AWS sense - it cannot scale linearly with its clients. Recovery is the most dangerous moment.
+      brief: |
+        1. Pattern - synchronized reconnect after a coordination
+           failure. The very moment ZK heals is when ZK gets the
+           most load.
+        2. From the Dan Luu postmortems collection - GitHubs
+           October 2020 incident describes two distinct ZooKeeper
+           clusters during maintenance causing controller split-
+           brain on Kafka. Recovery scenarios from coordination
+           failures are notoriously fragile.
+        3. Per the AWS Builders article on putting the smaller
+           service in control - the coordination service is the
+           smaller service in the system, but every client
+           wants to "ask permission" simultaneously.
+        4. Mitigations - clients should jitter their reconnect
+           delay (per the AWS jitter article), do exponential
+           backoff with full jitter on session reconnect, and
+           re-register watches in batches rather than all at
+           once.
+        5. Server-side - request rate limiting at ZK / etcd,
+           connection rate limiting at the network layer,
+           larger ensemble (more nodes to handle the surge).
+         6. Architecturally - cache discovery results locally
+            so reconnect is not always a full re-fetch.
+      deep: |
+        ZK and etcd are designed for steady-state coordination,
+        not for surge. They use Raft / ZAB, which is
+        deliberately not horizontally scalable on writes -
+        adding nodes makes the write quorum slower, not faster.
+
+        This is exactly the case the AWS article addresses -
+        scale mismatch between control plane (small ZK cluster)
+        and data plane (5000 service instances). The fix is to
+        invert the relationship - ZK pushes updates, clients
+        do not poll or constantly re-register.
+      common_mistakes: |
+        Junior: adds more ZK nodes - makes write quorum slower
+        and does not help with the reconnect storm.
+
+        Senior: jitters client reconnects, reduces watch
+        cardinality, caches discovery results.
+      real_world_examples: |
+        From the Dan Luu collection - GitHubs October 2020
+        Kafka incident traces back to ZooKeeper coordination
+        issues during maintenance, with split-brain on the
+        Kafka controller as the visible consequence.
+      tradeoffs: |
+        Larger ZK ensemble - higher availability, lower write
+        throughput due to quorum size.
+        Client-side reconnect jitter - smooths reconnect storm,
+        slightly slower convergence.
+        Cached discovery - faster reconnect, possible stale
+        routing.
+      related_concepts: [zookeeper, etcd, raft-quorum, control-plane, jittered-reconnect]
+    follow_ups:
+      - Why does adding more ZK nodes not help with write throughput?
+      - How does a cache layer in front of service discovery (Envoy SDS, sidecar) reduce this storm?
+
+  - slug: retry-budget-exhausted-everyone-fails
+    title: You configured a retry budget at 10 percent of base RPS. During a downstream brownout, the budget exhausted and now no retries get through. Was that the right call?
+    difficulty: hard
+    frequency: medium
+    tags: [incident, retry-budget, token-bucket, brownout, backpressure]
+    source_repo: aws-builders-library
+    source_url: https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
+    source_section: "Retries and backoff"
+    body: |
+      Your service had a token-bucket retry budget capped at 10
+      percent of base RPS, per the AWS Builders pattern. During a
+      30-minute downstream brownout, the budget drained and stayed
+      empty. Every retry request was rejected with "RetryBudgetExceeded".
+      Customer requests that would have succeeded on the second
+      attempt instead failed. Was the cap too low? Walk me through
+      how to reason about the budget.
+    answer:
+      hint: Per the AWS article, the token-bucket budget exists to prevent retries from amplifying load. Drained equals working as intended - the question is "what should happen to the request that did not get a retry token?".
+      brief: |
+        1. Recall the purpose - per the AWS article on retries and
+           backoff, a token bucket caps retries as a fixed rate
+           so a downstream blip cannot trigger a 243x storm.
+        2. When the bucket drains, the system is in the
+           protective mode it was designed for - failing fast
+           upward rather than amplifying down.
+        3. Diagnose - did the bucket drain because (a) the
+           downstream failure was sustained, exceeding the
+           normal retry rate, or (b) the bucket was sized for
+           a steady-state failure rate of 1 percent but the
+           brownout took it to 30 percent?
+        4. The correct sizing question - "what fraction of
+           requests do we expect to retry in normal operation,
+           and how much headroom for brownouts?". 10 percent of
+           base RPS is fine if baseline retry rate is 1 percent
+           and you want 10x headroom. If baseline is already 5
+           percent, 10 percent is too tight.
+        5. What customers see when the budget drains - they
+           get fast failures. That is BETTER than slow failures
+           during a downstream collapse, but only if upstream
+           handles the error.
+        6. Long-term - tier the budget per request criticality.
+           Critical requests get more retry tokens than
+           best-effort.
+      deep: |
+        The deep insight from the AWS article - retries cost
+        load on the downstream. A retry budget acknowledges
+        that beyond some rate, retries are doing more harm than
+        good. So during a brownout, the budget is SUPPOSED to
+        drain. That is the safety property.
+
+        What people miss - the budget exists to protect the
+        DOWNSTREAM, not to optimize the upstream caller. The
+        caller experience under a drained budget is "fail fast"
+        which is a feature.
+
+        Pairs naturally with circuit breakers - the breaker is
+        a per-instance binary, the budget is fleet-wide
+        continuous.
+      common_mistakes: |
+        Junior: raises the budget to 100 percent to "let
+        retries get through" - removes the protection entirely.
+
+        Senior: validates the bucket size against the actual
+        baseline retry rate, tiers by criticality, and accepts
+        that drained-budget equals working-as-intended during
+        a downstream brownout.
+      real_world_examples: |
+        The AWS Builders article notes "AWS added this behavior
+        to the AWS SDK in 2016" - reference implementation of
+        the token-bucket retry pattern. Many Spotify and
+        Netflix postmortems from the Dan Luu collection
+        reference retry storm mitigation along these lines.
+      tradeoffs: |
+        Larger budget - more retries get through, less
+        protection for the downstream.
+        Smaller budget - tighter protection, more upstream
+        fast-failures during brownouts.
+        Per-tier budget - critical requests retry, best-effort
+        does not, requires request classification.
+      related_concepts: [token-bucket, retry-budget, fail-fast, request-criticality, brownout]
+    follow_ups:
+      - Why is a drained retry budget actually a GOOD signal during a downstream brownout?
+      - How does a retry budget interact with a circuit breaker - are they redundant?
+
+  # Cross-reference stubs (canonical questions in backend-engineer/production-debugging)
+  # Note: thundering-herd-on-cache-expiry stub lives in incidents-cache-and-messaging.yaml
+  # to avoid duplicating the same cross-reference across two files in the same section.
+  - slug: cascading-timeout-failure
+    title: A 100ms timeout in one service caused a 30-minute outage across the whole platform. Walk me through how that happens.
+    difficulty: hard
+    tags: [cross-reference, cascading-failure, timeouts]
+    related_to: ["backend-engineer/production-debugging/cascading-timeout-failure"]
+    answer:
+      brief: |
+        Covered in depth at backend-engineer/production-debugging/cascading-timeout-failure. The canonical answer covers how upstream timeouts shorter than downstream timeouts cause wasted work, how connection pools fill with abandoned requests, and the "timeout budget" pattern.

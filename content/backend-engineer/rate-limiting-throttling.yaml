@@ -1,0 +1,382 @@
+section: backend-engineer
+topic:
+  slug: rate-limiting-throttling
+  name: Rate Limiting and Throttling
+  description: Token bucket, leaky bucket, sliding window, distributed rate limiting, hot keys, rejection vs queueing.
+  sort_order: 85
+
+resources:
+  - title: "Token Bucket - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Token_bucket
+    description: Canonical description of the token bucket algorithm, refill rate, burst size, and its relationship to leaky bucket.
+  - title: "Leaky Bucket - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Leaky_bucket
+    description: Leaky bucket as a meter vs as a queue, delay variation tolerance, and applications including Nginx.
+  - title: "Rate Limiting - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Rate_limiting
+    description: Overview listing fixed window, sliding window log, sliding window counter, token bucket, leaky bucket.
+  - title: "AWS API Gateway - Request Throttling"
+    url: https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-request-throttling.html
+    description: Production example of token-bucket throttling with account, stage, method, and per-client tiers.
+
+questions:
+  - slug: token-bucket-algorithm
+    title: How does the token bucket algorithm actually work?
+    difficulty: medium
+    frequency: high
+    tags: [token-bucket, rate-limiting]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Token_bucket
+    source_section: "Token Bucket"
+    body: |
+      You're implementing per-user rate limiting and the team picks
+      token bucket. Walk through the algorithm and what the two
+      parameters control.
+    answer:
+      hint: One token per request; refill at rate r; burst up to capacity b.
+      brief: |
+        Each user has a bucket holding up to **b tokens**. Tokens are
+        added at rate **r per second** up to the cap. Every incoming
+        request must consume one token (or N tokens, for weighted
+        requests). If a token is available, the request proceeds and
+        the token is removed. If not, the request is rejected (typical
+        for HTTP APIs) or queued (for traffic shaping).
+
+        The **average sustained rate** is exactly r requests per
+        second over the long run - per Wikipedia, "the output of
+        conformant packets is limited by the token rate r." The
+        **burst size** is b: a user who has been idle accumulates up
+        to b tokens and can fire b requests back-to-back before being
+        throttled.
+
+        In practice you implement it as two numbers stored per user
+        (`tokens`, `last_refill_ts`). On request, compute
+        `tokens = min(b, tokens + (now - last_refill_ts) * r)`,
+        decrement if positive, otherwise reject. No background timer
+        needed - the refill is computed lazily.
+      tradeoffs: |
+        Larger b is more permissive of bursts (better UX, more abuse
+        surface). Smaller b is stricter (smoother traffic, more
+        rejection of legitimate bursts).
+      related_concepts: [leaky-bucket, burst, refill-rate]
+    follow_ups:
+      - How does AWS API Gateway expose token bucket parameters?
+      - What happens to fairness across users when one user is malicious?
+
+  - slug: token-vs-leaky-bucket
+    title: Token bucket vs leaky bucket - same thing or different?
+    difficulty: medium
+    frequency: medium
+    tags: [token-bucket, leaky-bucket, traffic-shaping]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Leaky_bucket
+    source_section: "Comparison with Token Bucket"
+    body: |
+      In an interview you're asked whether token bucket and leaky
+      bucket are equivalent. The honest answer is "it depends on which
+      leaky bucket." Explain.
+    answer:
+      hint: Leaky bucket as a meter = mirror image of token bucket; as a queue, different.
+      brief: |
+        Per Wikipedia, the **leaky bucket as a meter** is the mirror
+        image of token bucket: water (requests) is added; the bucket
+        leaks at a fixed rate; if the level would overflow, the new
+        request is non-conforming. Given equivalent parameters, both
+        algorithms classify the same packet stream identically.
+
+        The **leaky bucket as a queue** is different. Here requests
+        are actually enqueued in a FIFO and dequeued at a fixed rate.
+        The output stream has zero burstiness and zero jitter because
+        every request leaves at the configured rate. There is no
+        burst capability at all. Wikipedia notes Nginx's
+        `limit_req` uses this form for per-IP rate limiting.
+
+        Practical implication: for HTTP rate limiting where you reject
+        excess requests with 429, token bucket and leaky-bucket-meter
+        are interchangeable. For traffic shaping where you want to
+        smooth a bursty input into a steady output (queueing requests
+        rather than rejecting them), use leaky-bucket-as-a-queue.
+      related_concepts: [traffic-shaping, traffic-policing, nginx-limit-req]
+    follow_ups:
+      - When is "smooth output" worth the added latency of queueing?
+      - Why does ATM networking use leaky bucket as the canonical form?
+
+  - slug: fixed-vs-sliding-window
+    title: "Fixed window vs sliding window rate limiting: what's the difference?"
+    difficulty: medium
+    frequency: high
+    tags: [fixed-window, sliding-window, rate-limiting]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Rate_limiting
+    source_section: "Rate Limiting Algorithms"
+    body: |
+      Limit: 100 requests per minute per user. Your colleague's naive
+      implementation lets users do 200 requests in one second at the
+      minute boundary. Walk through fixed window, sliding window log,
+      and sliding window counter.
+    answer:
+      hint: Fixed window allows boundary bursts; sliding fixes that with cost tradeoff.
+      brief: |
+        **Fixed window**: bucket per (user, minute). Each request
+        increments the counter; reject when it exceeds the limit. The
+        counter resets to zero at the start of each minute. This is
+        what causes the boundary problem - a user can send 100
+        requests in the last second of minute N and 100 more in the
+        first second of minute N+1: 200 requests in 2 seconds, well
+        above 100/min.
+
+        **Sliding window log**: store a timestamp per request in a
+        sorted list. On each request, drop entries older than the
+        window, count the rest, accept or reject. Exact - no
+        boundary effect - but memory is O(requests) per user, bad at
+        high QPS.
+
+        **Sliding window counter**: a compromise. Track per-minute
+        counters and weight the previous bucket by how much of it
+        overlaps the rolling window: `count = current_minute_count +
+        previous_minute_count * (1 - elapsed_in_current / 60)`.
+        Approximate (assumes uniform distribution within a minute) but
+        O(1) memory and very close to correct for bursty traffic.
+
+        Production systems often use sliding window counter for high
+        QPS and token bucket for explicit burst budgets.
+      common_mistakes: |
+        - Choosing fixed window for security-sensitive limits (login,
+          password reset) and getting bypassed at boundaries.
+        - Choosing sliding window log at huge scale and watching
+          Redis memory explode.
+      related_concepts: [sliding-window-log, sliding-window-counter, boundary-effect]
+    follow_ups:
+      - Why is sliding window counter "approximate but good enough"?
+      - When would you accept the boundary effect of fixed window?
+
+  - slug: distributed-rate-limiting
+    title: How do you do rate limiting across a cluster of API servers?
+    difficulty: hard
+    frequency: high
+    tags: [distributed, redis, rate-limiting]
+    source_repo: aws-docs
+    source_url: https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-request-throttling.html
+    source_section: "How throttling limit settings are applied in API Gateway"
+    body: |
+      Your API runs on 50 pods behind a load balancer. Each pod has its
+      own in-memory token bucket per user. Users are getting 50x their
+      configured limit because each pod thinks it's the only one.
+      What's the fix?
+    answer:
+      hint: Centralize the counter in a shared store, or move limiting to a gateway.
+      brief: |
+        Per-pod in-memory limits don't compose. Three real options:
+
+        **Centralized counter** in Redis (or similar). Each request
+        does an atomic `INCR` (or a Lua script implementing token
+        bucket) keyed on the user. Adds a network hop per request but
+        gives an exact global view. Most rate limiters at scale use
+        this with sliding-window-counter or token bucket in Lua to
+        keep the operation atomic.
+
+        **Gateway-level rate limiting** moves the check to a single
+        upstream layer (AWS API Gateway, Kong, Envoy, Cloudflare).
+        AWS API Gateway, for example, applies a token-bucket throttle
+        across all APIs in your account per Region, then per-stage and
+        per-client tiers underneath. The application pods see only
+        traffic that's already conformant.
+
+        **Approximate local with periodic reconciliation**: each pod
+        rate-limits locally to (global_limit / num_pods) and
+        periodically gossips its consumption to converge. Fast and
+        cheap, inaccurate at the edges (one user pinning one pod gets
+        their slice; a hot user across all pods can overshoot before
+        gossip converges). Reasonable for non-critical limits.
+      common_mistakes: |
+        - Hash-routing users to a single pod for "sticky local limits"
+          and creating hot pods.
+        - Using Redis without atomic Lua and racing the
+          read-modify-write under load.
+      tradeoffs: |
+        Centralized = accurate, latency hit, Redis is now critical.
+        Gateway = clean separation, vendor lock-in. Local + gossip =
+        fast, inaccurate, complex.
+      related_concepts: [redis-lua, envoy-ratelimit, api-gateway]
+    follow_ups:
+      - How does a Redis Lua script keep token bucket atomic?
+      - What's the failure mode if the Redis rate-limiter goes down?
+
+  - slug: rejection-vs-queueing
+    title: Should over-limit requests be rejected (429) or queued?
+    difficulty: medium
+    frequency: medium
+    tags: [429, backpressure, queueing]
+    source_repo: aws-docs
+    source_url: https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-request-throttling.html
+    source_section: "How throttling limit settings are applied in API Gateway"
+    body: |
+      A client team complains your API returns 429 too aggressively
+      and asks if you can "just queue and slow them down instead." Walk
+      through the tradeoff and what a serious API does.
+    answer:
+      hint: Reject fast for sync APIs; queue only when you control the worker pool.
+      brief: |
+        For request/response APIs, **reject with 429** plus
+        `Retry-After`. Queueing requests inside the server seems
+        polite but adds latency to the user, holds connections and
+        memory, and creates a queue that itself becomes a failure
+        mode (full queue → drop, or worse, OOM). AWS API Gateway's
+        documented behavior is exactly this: when the token bucket
+        empties, clients get `429 Too Many Requests` and are expected
+        to back off.
+
+        **Queue** when:
+        - The client is an internal service producing work for a
+          worker pool you control (e.g., enqueue into Kafka/SQS, let
+          consumers process at sustainable rate).
+        - You can give the client a job ID and let them poll - that's
+          queueing made explicit at the API contract level.
+
+        For HTTP rate limits, the protocol-level signal is the
+        right answer: 429 with `Retry-After` header tells well-behaved
+        clients exactly when to come back. Combine with exponential
+        backoff and jitter on the client side to avoid synchronized
+        retries.
+      common_mistakes: |
+        - 200 OK with `{error: "rate limited"}` - clients can't tell
+          it's a throttle, retries don't trigger.
+        - No `Retry-After` header - clients guess, often hammer at
+          1-second intervals.
+      related_concepts: [429-too-many-requests, retry-after, backpressure]
+    follow_ups:
+      - How do clients implement exponential backoff with jitter correctly?
+      - When should the server use 503 Service Unavailable instead of 429?
+
+  - slug: hot-key-protection
+    title: How do you protect against hot keys / hot users?
+    difficulty: hard
+    frequency: medium
+    tags: [hot-key, fairness, shedding]
+    source_repo: aws-docs
+    source_url: https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-request-throttling.html
+    source_section: "Per-client throttling limits"
+    body: |
+      Your global rate limit is high, but one customer's runaway script
+      consumes 80% of your capacity, starving every other customer.
+      Rate-limiting per global isn't helping. What patterns address
+      this?
+    answer:
+      hint: Per-tenant limits, fair scheduling, and isolation.
+      brief: |
+        Step one is **per-tenant (per-API-key, per-user) limits**.
+        AWS API Gateway expresses this as "usage plans" applying
+        per-client throttles in addition to the account-level cap, so
+        no single client can spend more than its share even when
+        global capacity is available.
+
+        Beyond that, you can fair-schedule at the gateway layer (give
+        each tenant a slot of capacity per second; idle slots go to a
+        shared pool). For very large tenants, **isolate** them onto
+        dedicated infrastructure - separate pods, separate Redis
+        cluster, separate database connection pool - so their abuse
+        doesn't cross-contaminate.
+
+        At the service layer, **load shedding** based on observed
+        resource pressure (queue depth, p99 latency) starts dropping
+        requests when the system is in distress, weighted to drop the
+        highest-consuming clients first. This complements the
+        configured rate limit because it kicks in when something
+        unmodeled is happening (a slow downstream, a runaway query).
+      common_mistakes: |
+        - One global limit, no per-tenant - the loudest customer
+          always wins.
+        - Per-IP limit when many users share an IP (corporate NAT,
+          mobile carriers) - innocent users get blocked.
+      related_concepts: [load-shedding, fair-queueing, multi-tenancy]
+    follow_ups:
+      - How does the "Stripe rate limiter" use multiple limiters in series?
+      - When is "noisy neighbor" a customer-facing problem you must architect around?
+
+  - slug: per-user-vs-per-api-limits
+    title: How do you layer per-user, per-endpoint, and global rate limits?
+    difficulty: medium
+    frequency: medium
+    tags: [layered-limits, api-gateway]
+    source_repo: aws-docs
+    source_url: https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-request-throttling.html
+    source_section: "How throttling limit settings are applied"
+    body: |
+      Designing limits for a real API: some endpoints are cheap
+      (`GET /me`), some are expensive (`POST /export`). Users have
+      tiers. There's a hard backend capacity ceiling. How do you layer
+      the limits?
+    answer:
+      hint: Cheapest, narrowest limit wins; global ceiling protects the system.
+      brief: |
+        AWS API Gateway documents the order of evaluation explicitly:
+        per-client (usage plan) → per-method → account → AWS regional.
+        The most specific limit hits first; the most general protects
+        the system as a whole.
+
+        Concretely, for the described API:
+
+        - **Global ceiling** matching real backend capacity. Protects
+          the database. Hard cap, all traffic counts.
+        - **Per-endpoint limits** for expensive routes (POST /export
+          gets 10 RPS even though /me gets 1000 RPS). Reflects the
+          cost of the operation.
+        - **Per-tenant limits**, varying by tier (free=10/min,
+          pro=1000/min). Both fair and a monetization lever.
+        - **Per-tenant-per-endpoint** for very abuse-prone endpoints
+          (password reset: 5/hour/user even on the highest tier).
+
+        Each layer enforces independently; a request that passes a
+        loose layer can still be rejected by a tighter one. Surface
+        which limit was hit in the response (header or error body)
+        so clients can debug "am I hitting my user cap or the global
+        cap?"
+      related_concepts: [usage-plan, per-endpoint-throttle, quotas]
+    follow_ups:
+      - How do you price tiers as a function of the underlying capacity?
+      - Why should rate-limit responses tell the client which dimension was exceeded?
+
+  - slug: communicating-limits
+    title: How should an API communicate rate limits to clients?
+    difficulty: easy
+    frequency: medium
+    tags: [headers, 429, retry-after]
+    source_repo: aws-docs
+    source_url: https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-request-throttling.html
+    source_section: "Account-level throttling per Region"
+    body: |
+      A client developer says "I get 429s randomly and have no idea
+      why." Design the response contract for a well-behaved
+      rate-limited API.
+    answer:
+      hint: Headers on every response; 429 + Retry-After + body explaining which limit.
+      brief: |
+        Three things to communicate, on **every** response (not just
+        on rejections):
+
+        - **`X-RateLimit-Limit`** - the configured cap for this
+          dimension.
+        - **`X-RateLimit-Remaining`** - how many requests the client
+          can still make.
+        - **`X-RateLimit-Reset`** - the time (Unix timestamp or
+          seconds) until the window resets.
+
+        On rejection, return **HTTP 429 Too Many Requests** with a
+        **`Retry-After`** header specifying seconds (or HTTP-date) to
+        wait. The response body should follow the rest of your error
+        contract (e.g. RFC 7807 Problem Details) and identify which
+        limit was hit (per-user, per-endpoint, global).
+
+        This lets clients self-throttle proactively (slow down as
+        Remaining approaches zero) instead of crashing into the limit
+        and retrying blindly. Well-behaved SDKs read these headers and
+        implement backoff automatically.
+      common_mistakes: |
+        - 429 with no `Retry-After` - clients pick a number out of
+          a hat.
+        - Inconsistent header names across services in the same org -
+          every SDK needs a different parser.
+      related_concepts: [retry-after, x-ratelimit, exponential-backoff]
+    follow_ups:
+      - How do you decide whether `Retry-After` should be a number or a date?
+      - What does GitHub's rate-limit header model look like in practice?

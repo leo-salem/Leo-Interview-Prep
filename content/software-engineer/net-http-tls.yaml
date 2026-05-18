@@ -1,0 +1,398 @@
+section: software-engineer
+topic:
+  slug: net-http-tls
+  name: Networks - HTTP, TLS, DNS
+  description: HTTP/1.1 vs 2 vs 3, multiplexing, QUIC, TLS handshake and certificates, DNS resolution.
+  sort_order: 75
+
+resources:
+  - title: "HTTP Overview - MDN"
+    url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Overview
+    description: HTTP request/response model, methods, headers, connection management.
+  - title: "HTTP/2 - Wikipedia"
+    url: https://en.wikipedia.org/wiki/HTTP/2
+    description: Binary framing, multiplexing, HPACK, server push, TCP HoL blocking.
+  - title: "HTTP/3 - Wikipedia"
+    url: https://en.wikipedia.org/wiki/HTTP/3
+    description: QUIC over UDP, eliminates TCP head-of-line blocking.
+  - title: "Transport Layer Security - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Transport_Layer_Security
+    description: TLS handshake, certificates, TLS 1.2 vs 1.3, 0-RTT.
+  - title: "Domain Name System - Wikipedia"
+    url: https://en.wikipedia.org/wiki/Domain_Name_System
+    description: Recursive resolution, caching, record types.
+
+questions:
+  - slug: http1-vs-http2-vs-http3
+    title: Summarize the differences between HTTP/1.1, HTTP/2, and HTTP/3.
+    difficulty: medium
+    frequency: high
+    tags: [http, http2, http3, evolution]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/HTTP/2
+    source_section: "Differences from HTTP/1.1"
+    body: |
+      A teammate asks "why bother with HTTP/2 or HTTP/3 when 1.1 already
+      works?" Give a high-level comparison along the axes of transport,
+      framing, and concurrency.
+    answer:
+      hint: 1.1 = text over TCP, one request at a time per connection. 2 = binary multiplexed over TCP. 3 = QUIC over UDP, removes TCP HoL.
+      brief: |
+        **HTTP/1.1** is text-based over TCP. One request at a time per
+        connection; pipelining was specified but proved unreliable in
+        practice. Browsers opened 6+ parallel TCP connections per origin
+        to work around the limit, each paying its own handshake cost.
+
+        **HTTP/2** keeps TCP but adds binary framing, header compression
+        (HPACK), and stream multiplexing — many concurrent requests and
+        responses interleave on one connection. Server push lets the
+        server preemptively send resources. Major win for page load
+        time, but suffers from TCP-level head-of-line blocking: a
+        single lost packet stalls every stream on that connection.
+
+        **HTTP/3** moves to QUIC over UDP. QUIC implements its own
+        streams, encryption, and reliability in user space. Lost
+        packets only stall the affected stream. The transport and
+        crypto handshake are folded together, often delivering data in
+        one round trip (or zero on resumed sessions).
+      tradeoffs: |
+        HTTP/2 wins on most networks with rare loss. HTTP/3 wins on
+        lossy or high-latency links (mobile, intercontinental). Both
+        require TLS in practice.
+      related_concepts: [multiplexing, hpack, quic]
+    follow_ups:
+      - Why did HTTP/1.1 pipelining fail in practice?
+
+  - slug: http2-multiplexing
+    title: How does HTTP/2 multiplexing work and why is it faster than HTTP/1.1?
+    difficulty: medium
+    frequency: high
+    tags: [http2, multiplexing, streams]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/HTTP/2
+    source_section: "Binary framing layer"
+    body: |
+      Explain HTTP/2's multiplexing model and contrast it with HTTP/1.1's
+      "one request at a time per connection" plus parallel connections.
+    answer:
+      hint: One TCP connection carries many independent streams; binary frames are interleaved.
+      brief: |
+        HTTP/2 wraps each request and response in a stream identified by
+        a numeric stream id. Each message is broken into binary frames
+        (HEADERS, DATA, etc.) and frames from different streams can be
+        interleaved on the wire. The receiver reassembles them by stream
+        id.
+
+        That eliminates HTTP/1.1's head-of-line blocking at the
+        application layer: a slow response on one stream does not block
+        responses on others. Browsers no longer need to open 6+ parallel
+        TCP connections per origin; one connection is enough.
+
+        Additional wins: HPACK compresses repetitive header fields
+        across requests, and prioritization lets the client hint which
+        streams matter most for first paint.
+
+        Caveat: streams still share one TCP connection. A packet loss
+        on the TCP layer stalls every stream until the kernel reorders
+        — the TCP head-of-line problem that HTTP/3 solves.
+      related_concepts: [stream-id, hpack, head-of-line]
+    follow_ups:
+      - What is HPACK and how does it stay safe against compression-oracle attacks?
+
+  - slug: head-of-line-blocking
+    title: Explain head-of-line blocking at the HTTP layer and at the TCP layer.
+    difficulty: hard
+    frequency: medium
+    tags: [hol, http2, tcp, performance]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/HTTP/2
+    source_section: "Limitations"
+    body: |
+      Head-of-line blocking comes up at two different layers. Distinguish
+      HTTP-layer HoL (the HTTP/1.1 problem) from TCP-layer HoL (the
+      HTTP/2 problem) and say what HTTP/3 does about each.
+    answer:
+      hint: HTTP/1.1 HoL = pipelined requests must finish in order. TCP HoL = one lost packet stalls every multiplexed stream.
+      brief: |
+        **HTTP/1.1 HoL** — one request occupies one TCP connection at a
+        time. If response one is slow, response two waits even though
+        it might be ready. Pipelining attempted to send a queue of
+        requests in advance, but the server still had to return
+        responses in order, so a single slow response blocked the line.
+
+        **TCP HoL** — TCP is a single ordered byte stream. Even though
+        HTTP/2 multiplexes many streams over one connection, if the
+        kernel is missing one TCP segment, every byte after that segment
+        (including bytes for other streams) waits in the kernel buffer
+        until retransmission arrives. The application sees nothing.
+
+        **HTTP/3 fix** — QUIC implements streams in user space over UDP.
+        Each stream has its own ordering and retransmission, so a lost
+        packet on stream A does not delay stream B. That removes both
+        layers of HoL blocking.
+      related_concepts: [pipelining, quic, retransmission]
+    follow_ups:
+      - Why can't TCP itself just be patched to support multiple ordered streams?
+
+  - slug: quic-and-http3
+    title: What is QUIC and why does it run over UDP?
+    difficulty: hard
+    frequency: medium
+    tags: [quic, http3, udp]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/HTTP/3
+    source_section: "Overview"
+    body: |
+      Explain QUIC, why it sits on top of UDP rather than being a new
+      transport protocol, and the latency wins it offers.
+    answer:
+      hint: QUIC is a multiplexed encrypted transport in user space over UDP; UDP is the only thing middleboxes reliably pass through.
+      brief: |
+        QUIC implements connection setup, streams, flow control,
+        congestion control, and encryption (TLS 1.3 baked in) in user
+        space, on top of UDP. It is the transport HTTP/3 uses.
+
+        Why UDP and not a new IP-level transport? Routers, firewalls,
+        and NATs across the internet drop anything that is not TCP or
+        UDP. Deploying a new layer-4 protocol globally is a decade-long
+        project; UDP is universally allowed and gives QUIC the raw
+        datagrams it needs.
+
+        Latency wins: the transport and TLS handshake combine into one
+        round trip (or zero on a resumed session with 0-RTT). Per-stream
+        loss recovery avoids TCP head-of-line blocking. Connection
+        migration lets a connection survive an IP change (Wi-Fi to
+        cellular) because the connection id, not the (ip, port) tuple,
+        identifies it.
+      tradeoffs: |
+        UDP datagrams are sometimes rate-limited or dropped more
+        aggressively than TCP by middleboxes; QUIC must fall back to
+        TCP/TLS where blocked.
+      related_concepts: [tls13, 0-rtt, connection-migration]
+    follow_ups:
+      - What does QUIC's connection migration buy a mobile client?
+
+  - slug: tls-handshake
+    title: Walk through a TLS 1.3 handshake.
+    difficulty: medium
+    frequency: high
+    tags: [tls, handshake, security]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Transport_Layer_Security
+    source_section: "TLS 1.3 handshake"
+    body: |
+      Describe what happens in a TLS 1.3 handshake — what the client and
+      server exchange and how they agree on a shared secret without ever
+      sending it on the wire.
+    answer:
+      hint: ClientHello with key share, ServerHello with key share and certificate, both derive a shared secret via ECDHE, then encrypted application data. One round trip.
+      brief: |
+        TLS 1.3 collapses what TLS 1.2 did in two round trips into one.
+
+        1. **ClientHello** — client sends supported cipher suites, a
+           list of supported groups, and a tentative key share (an
+           ECDHE public value) for its guessed group.
+        2. **ServerHello** — server picks the cipher and group, sends
+           its own ECDHE public value, and from this point on every
+           message including its certificate is encrypted with the
+           derived handshake traffic key.
+        3. The server sends its **Certificate** and a
+           **CertificateVerify** signature proving it holds the private
+           key. The client validates the cert chain to a trusted CA.
+        4. Both derive the application traffic keys; the client sends
+           its **Finished** and starts sending application data.
+
+        ECDHE provides forward secrecy: even if the server's long-term
+        private key leaks later, past sessions stay confidential because
+        the ephemeral DH keys were never stored. Resumed sessions use
+        a PSK and can deliver data in zero round trips (0-RTT).
+      common_mistakes: |
+        Conflating "encryption" with "authentication". The certificate
+        proves identity; the ECDHE exchange creates the secret. Both
+        are needed.
+      related_concepts: [ecdhe, forward-secrecy, 0-rtt]
+    follow_ups:
+      - Why is 0-RTT data weaker against replay attacks?
+
+  - slug: certificate-chain-of-trust
+    title: How does the browser decide that an HTTPS certificate is valid?
+    difficulty: medium
+    frequency: medium
+    tags: [tls, certificates, pki]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Transport_Layer_Security
+    source_section: "Certificate authorities"
+    body: |
+      The server sends a certificate during the TLS handshake. Walk
+      through the validation steps the browser performs to decide
+      "trust" versus "warning".
+    answer:
+      hint: Chain to a trusted root CA, valid signatures, matching hostname, within validity window, not revoked.
+      brief: |
+        The server presents its leaf certificate plus any intermediate
+        CA certificates. The browser walks the chain from leaf upward,
+        verifying:
+
+        - Each certificate's signature was made by the next one's
+          public key — a valid cryptographic chain.
+        - The chain terminates in a root CA the browser already trusts
+          (shipped in the OS or browser root store).
+        - The leaf's `Subject Alternative Name` matches the hostname
+          the user typed.
+        - All certificates are within their `notBefore`/`notAfter`
+          validity window.
+        - None has been revoked, per OCSP / CRL / CRLite.
+        - The key usage extensions allow TLS server authentication.
+
+        Any failure breaks trust and the browser shows a warning. The
+        trust model relies on the root CAs behaving honestly; a
+        compromised or coerced CA can issue a valid-looking certificate
+        for any name, which is why mechanisms like Certificate
+        Transparency exist to make all issued certs publicly auditable.
+      related_concepts: [pki, ocsp, certificate-transparency]
+    follow_ups:
+      - What is Certificate Transparency and what problem does it address?
+
+  - slug: dns-resolution-flow
+    title: Walk through what happens when a browser resolves example.com.
+    difficulty: medium
+    frequency: high
+    tags: [dns, resolution, recursive]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Domain_Name_System
+    source_section: "DNS resolvers / Recursive and authoritative"
+    body: |
+      You type `example.com` in the address bar and the OS has nothing
+      cached. Walk through the DNS resolution path, layer by layer.
+    answer:
+      hint: Browser cache -> OS cache -> recursive resolver -> root -> TLD -> authoritative.
+      brief: |
+        1. Browser checks its own cache.
+        2. OS checks its resolver cache and `hosts` file.
+        3. If still unresolved, OS sends a query to the configured
+           recursive resolver (often the ISP or 1.1.1.1, 8.8.8.8).
+        4. The recursive resolver checks its cache. On miss, it asks
+           a root name server, which returns a referral to the `.com`
+           TLD servers.
+        5. The resolver asks a `.com` TLD server, which returns a
+           referral to the authoritative name servers for `example.com`.
+        6. The resolver asks an authoritative server for the A or AAAA
+           record. The authoritative server answers definitively.
+        7. The resolver caches the answer per the record's TTL and
+           returns it to the OS, which returns it to the browser.
+
+        Caching at every layer is what keeps DNS feasible. Root and
+        TLD servers see far less traffic than they otherwise would.
+      related_concepts: [ttl, recursive-resolver, authoritative-server]
+    follow_ups:
+      - Why is the root name server set so small (13 logical servers)?
+
+  - slug: dns-record-types
+    title: Name the common DNS record types and what each is for.
+    difficulty: easy
+    frequency: medium
+    tags: [dns, records]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Domain_Name_System
+    source_section: "Resource records"
+    body: |
+      A junior asks "what is the difference between A, CNAME, and MX
+      records?". Walk through the common record types with one job each.
+    answer:
+      hint: A = IPv4. AAAA = IPv6. CNAME = alias. MX = mail server. NS = name server. TXT = arbitrary text.
+      brief: |
+        - **A** — maps a name to an IPv4 address.
+        - **AAAA** — maps a name to an IPv6 address.
+        - **CNAME** — alias one name to another canonical name; the
+          resolver re-resolves the target. Cannot coexist with other
+          records on the same name.
+        - **MX** — mail exchanger for the domain, with a priority.
+        - **NS** — which name servers are authoritative for this zone.
+        - **TXT** — arbitrary text, used for SPF, DKIM, domain
+          verification.
+        - **SOA** — start of authority, zone metadata (refresh, TTL).
+        - **PTR** — reverse DNS, IP to name.
+        - **SRV** — service location records (host, port for a service).
+
+        TLS-related records (CAA, TLSA) and DNSSEC records (RRSIG,
+        DNSKEY, DS) round out the modern set.
+      common_mistakes: |
+        Setting a CNAME at the apex of a domain (root). Most providers
+        disallow it because the apex needs an SOA and NS, and CNAMEs
+        forbid coexistence. Workarounds include ALIAS or ANAME records.
+      related_concepts: [spf, dkim, dnssec]
+    follow_ups:
+      - Why can't you put a CNAME at the zone apex?
+
+  - slug: dns-caching-ttl
+    title: How does DNS caching work and what role does TTL play?
+    difficulty: medium
+    frequency: medium
+    tags: [dns, caching, ttl]
+    source_repo: wikipedia
+    source_url: https://en.wikipedia.org/wiki/Domain_Name_System
+    source_section: "Caching / TTL"
+    body: |
+      You change your A record to point at a new server but users keep
+      hitting the old IP for hours. Explain what TTL means and how DNS
+      caching causes this.
+    answer:
+      hint: Every record has a TTL; resolvers cache the answer for that long before re-querying.
+      brief: |
+        Every DNS record is served with a TTL (time to live) in seconds.
+        Any resolver that fetches the record may cache it until the TTL
+        expires; only then does it re-ask the authoritative server.
+        Browsers, OSes, and the recursive resolver all cache
+        independently.
+
+        That means a record change does not propagate instantly. If the
+        old record had TTL 3600, clients that cached it just before the
+        change may keep using the old answer for up to an hour. Some
+        resolvers also hold on longer than the TTL claims, or serve
+        stale data on errors.
+
+        The standard playbook for planned IP changes: lower the TTL
+        well in advance (to a minute or two), wait for the old long
+        TTL to expire from caches, then make the change with low TTL
+        in flight, and raise it back afterward.
+      related_concepts: [negative-caching, ttl, stale-while-revalidate]
+    follow_ups:
+      - What is negative caching and why does it have its own TTL?
+
+  - slug: https-vs-http
+    title: What exactly does HTTPS add on top of HTTP?
+    difficulty: easy
+    frequency: high
+    tags: [https, tls, http]
+    source_repo: mdn
+    source_url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Overview
+    source_section: "HTTP-based components / Security"
+    body: |
+      A junior asks "is HTTPS just HTTP plus encryption?". Give a precise
+      answer covering the three properties TLS adds.
+    answer:
+      hint: Confidentiality, integrity, and server authentication via TLS.
+      brief: |
+        HTTPS is HTTP layered over TLS instead of raw TCP. TLS adds
+        three properties:
+
+        - **Confidentiality** — bulk data is encrypted with a symmetric
+          cipher (AES-GCM, ChaCha20-Poly1305) using keys derived during
+          the handshake. Eavesdroppers see only ciphertext.
+        - **Integrity** — every TLS record carries an authentication tag
+          (AEAD), so any tampering in flight is detected.
+        - **Authentication** — the server proves it owns the certificate
+          for the requested hostname via the TLS handshake. Optionally,
+          client certificates can authenticate the client.
+
+        Cost: a TLS handshake adds round trips on connection setup
+        (one with TLS 1.3, two with TLS 1.2). Session resumption and
+        0-RTT amortize this on repeat visits. HTTP/3 collapses the
+        transport and TLS handshakes together for further savings.
+      common_mistakes: |
+        Calling HTTPS "secure" without qualification. It guarantees the
+        channel; it says nothing about whether the server is honest or
+        the application is safe from XSS, CSRF, or data leaks.
+      related_concepts: [aead, certificate, mitm]
+    follow_ups:
+      - What is HSTS and what attack does it prevent?
